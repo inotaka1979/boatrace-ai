@@ -173,6 +173,7 @@ export default [
       'src/reporting/race_detail_bets.js',
       'src/reporting/stadium_results.js',
       'src/reporting/stadium_day.js',
+      'src/reporting/race_name.js',
     ],
     languageOptions: {
       ecmaVersion: 2022,

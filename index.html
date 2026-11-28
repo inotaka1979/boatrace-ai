@@ -57,8 +57,8 @@
 <!-- PI-fix: critical + rest の両方を preload して起動を確実にする
      （rest 内に renderStats / predictRace / openRace / calcTodayStats 等
       ユーザ操作で即必要な関数があり、lazy load では race condition の温床） -->
-<link rel="preload" href="assets/app-critical.min.js?v=6ac2b91a" as="script">
-<link rel="preload" href="assets/app-rest.min.js?v=6ac2b91a" as="script">
+<link rel="preload" href="assets/app-critical.min.js?v=8cf80771" as="script">
+<link rel="preload" href="assets/app-rest.min.js?v=8cf80771" as="script">
 <!-- PG-8: critical data fetch を preload で先行（HTML parse と並列化） -->
 <link rel="preload" href="https://boatraceopenapi.github.io/programs/v2/today.json" as="fetch" crossorigin>
 <link rel="preload" href="https://boatraceopenapi.github.io/previews/v2/today.json" as="fetch" crossorigin>
@@ -251,7 +251,7 @@ table.lg td{white-space:nowrap}table.lg .lg-v{text-align:left}table.lg .pl{margi
 .race-table{width:100%;border-collapse:collapse;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.04)}
 .race-table th{padding:6px 2px;font-size:11px;font-weight:700;text-align:center;border-bottom:2px solid var(--border)}
 .race-table th.boat-col{width:auto}
-.race-table th.race-col{width:40px;background:var(--header-bg);color:#fff}
+.race-table th.race-col{width:48px;background:var(--header-bg);color:#fff}
 .boat-header-1{background:var(--boat1);color:var(--boat1-text);border:1px solid #ccc}
 .boat-header-2{background:var(--boat2);color:var(--boat2-text)}
 .boat-header-3{background:var(--boat3);color:var(--boat3-text)}
@@ -264,6 +264,23 @@ table.lg td{white-space:nowrap}table.lg .lg-v{text-align:left}table.lg .pl{margi
 .racer-cell .name-bold{font-weight:700;color:var(--accent)}
 .race-table .race-num-cell{font-weight:700;font-size:13px;color:var(--header-bg);position:relative}
 .race-type-icon{font-size:11px;display:block;margin-top:1px}
+/* 2026-11-29: レース名（予選 / 一般 / 準優勝戦 / 優勝戦 …。src/reporting/race_name.js）。
+   縦に積む部品なので line-height は px（単位なしだと高さが小数になり、下の部品が 1px ずれる） */
+.race-kind{display:block;font-size:10px;font-weight:400;line-height:13px;color:var(--text-sub);margin:2px 0 1px;word-break:break-all}
+.rk-final{background:#FFD54F;color:#3E2723;font-weight:700;border-radius:3px}
+.rk-semi{background:#CFD8DC;color:#263238;font-weight:700;border-radius:3px}
+.rk-chip{display:inline-block;font-size:12px;line-height:18px;padding:0 6px;border-radius:4px;font-weight:700;vertical-align:middle;white-space:nowrap}
+.rk-chip.rk-plain{background:#E3F2FD;color:#0D47A1}
+.rh-grade{display:inline-block;font-size:12px;line-height:18px;padding:0 6px;border-radius:4px;font-weight:700;vertical-align:middle}
+.rh-grade.grade-general{background:#ECEFF1;color:#455A64}
+.rh-day{display:inline-block;font-size:12px;line-height:18px;font-weight:700;color:var(--text-sub);margin-left:6px;vertical-align:middle}
+.rh-day.day-final{background:#FFD54F;color:#3E2723;border-radius:4px;padding:0 6px}
+.rh-day.day-cancel{background:#C62828;color:#fff;border-radius:4px;padding:0 6px}
+.rh-title{font-size:12px;line-height:18px;font-weight:400;color:var(--text-sub);margin-top:2px}
+#detailRaceInfo{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:-2px 0 8px;font-size:12px;line-height:18px;color:var(--text-sub)}
+#detailRaceInfo:empty{display:none}
+#detailRaceInfo .rh-day{margin-left:0}
+.ri-dist{font-weight:700;color:var(--danger)}
 .race-result-cell{font-size:11px;font-weight:700}
 .hit{color:var(--success)}
 .miss{color:var(--danger)}
@@ -276,13 +293,14 @@ table.lg td{white-space:nowrap}table.lg .lg-v{text-align:left}table.lg .pl{margi
 /* Makool-style per-venue results list */
 .rl-summary{font-size:11px;color:var(--text-dim);margin-bottom:6px;text-align:right}
 .result-list{background:var(--card-bg);border:1px solid var(--border);border-radius:8px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,0.04)}
-.result-row{display:grid;grid-template-columns:42px minmax(0,1fr) auto auto;align-items:center;gap:6px;padding:8px;border-bottom:1px solid var(--border);cursor:pointer;min-height:52px}
+.result-row{display:grid;grid-template-columns:48px minmax(0,1fr) auto auto;align-items:center;gap:6px;padding:8px;border-bottom:1px solid var(--border);cursor:pointer;min-height:52px}
 .result-row:last-child{border-bottom:none}
 .result-row:nth-child(even){background:#FAFBFD}
 .result-row:active{background:#F0F7FF}
 .rl-head{display:flex;flex-direction:column;align-items:flex-start;line-height:1.2}
 .rl-rn{font-weight:700;font-size:14px;color:var(--accent)}
 .rl-time{font-size:11px;color:var(--text-dim);font-weight:400}
+.rl-head .race-kind{align-self:stretch;margin:2px 0 0}.rl-head .rk-final,.rl-head .rk-semi{text-align:center}
 .rl-fin{display:flex;flex-wrap:wrap;align-items:center;gap:2px;min-width:0}
 .rl-boat{display:inline-flex;align-items:center;gap:3px;margin-right:2px}
 .rl-badge{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:4px;font-size:12px;font-weight:700;flex-shrink:0}
@@ -609,6 +627,8 @@ button.action-btn:active{background:#F0F0F0}
     <button class="odds-refresh-btn" id="oddsRefreshBtn" data-action="refreshThisRace" data-i18n="race.refresh_this">🔄 このレースを更新</button>
     <span class="odds-stale" id="oddsStaleMsg"></span>
   </div>
+  <!-- 2026-11-29: レース名（予選 / 準優勝戦 / 優勝戦 …）・グレード・開催名・何日目（race_name.js。空の間は出さない） -->
+  <div id="detailRaceInfo"></div>
   <!-- P0-4: 詳細画面の Tabs 化 — 縦スクロール 10画面超 → 3タブで認知負荷を低減 -->
   <div class="detail-tabs" role="tablist" aria-label="レース詳細セクション">
     <button class="detail-tab-btn active" data-detail-tab="lineup" role="tab" aria-selected="true" data-action="showDetailTab" data-arg-tab="lineup">📋 出走表</button>
@@ -887,7 +907,7 @@ button.action-btn:active{background:#F0F0F0}
      旧 lazy 方式は code split 境界で race condition を起こし、ユーザ操作で
      ReferenceError が頻発するため撤廃。?v=N は HTTP cache bypass の
      cache-bust（SW は normalizeRequest で query を剥がす）。 -->
-<script src="assets/app-critical.min.js?v=6ac2b91a" defer></script>
-<script src="assets/app-rest.min.js?v=6ac2b91a" defer></script>
+<script src="assets/app-critical.min.js?v=8cf80771" defer></script>
+<script src="assets/app-rest.min.js?v=8cf80771" defer></script>
 </body>
 </html>

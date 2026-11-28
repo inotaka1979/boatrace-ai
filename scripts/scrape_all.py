@@ -200,21 +200,47 @@ def _today_venue_sets() -> tuple[set[int], set[int]]:
     return sched, progs
 
 
-def _programs_if_venue_mismatch() -> int:
-    """run 時評価: schedule の本日場 ⊄ programs なら programs を作り直す。
+def _today_programs_lack_race_name() -> bool:
+    """今日の番組表に、レース名の欄 (race_subtitle) の無い行があるか。
 
-    2026-07-12: schedule パーサ修正で場が増えた日、programs は _is_fresh_today で
-    skip されて欠落を継承し続けるため、場集合の差分で自己回復させる。
-    schedule 側が空(未生成/非開催日)のときは何もしない。
+    2026-11-29: レース名（予選 / 準優勝戦 / 優勝戦 …）を番組表に入れるようにした（scrape_programs.py）。
+    それより前に取った今日の分には欄が無く、番組表は 1 日 1 回しか取らないので、その日はアプリにレース名が出ない
+    （Worker は自前の当日分を上流より優先して配る）。欄は読めなかった時も "" で必ず書くので、
+    取り直した後にもう一度ここへ来ることは無い。別の日のファイル・読めないファイルは対象外。
+    """
+    today = _jst_now().date().isoformat()
+    try:
+        with open(os.path.join(ROOT, "data/programs/today.json"), encoding="utf-8") as f:
+            d = json.load(f) or {}
+    except Exception:
+        return False
+    if not isinstance(d, dict) or str(d.get("race_date", "")) != today:
+        return False
+    rows = d.get("programs")
+    if not isinstance(rows, list):
+        return False
+    return any(isinstance(p, dict) and "race_subtitle" not in p for p in rows)
+
+
+def _programs_if_venue_mismatch() -> int:
+    """run 時評価: 今日の番組表に足りないものがあれば programs を作り直す。
+
+    1. schedule の本日場 ⊄ programs（2026-07-12）: schedule パーサ修正で場が増えた日、programs は
+       _is_fresh_today で skip されて欠落を継承し続けるため、場集合の差分で自己回復させる。
+       schedule 側が空(未生成/非開催日)のときは場の比較はしない。
+    2. レース名の欄が無い行がある（2026-11-29）: 欄を足す前に取った今日の分。
     """
     sched, progs = _today_venue_sets()
     missing = sched - progs
-    if not sched or not missing:
-        log.info("  programs(sync): 本日場一致 (schedule=%d, programs=%d) → skip",
-                 len(sched), len(progs))
-        return 0
-    log.warning("  programs(sync): 欠落場 %s を検知 → programs 再生成", sorted(missing))
-    return _scrape_programs()
+    if sched and missing:
+        log.warning("  programs(sync): 欠落場 %s を検知 → programs 再生成", sorted(missing))
+        return _scrape_programs()
+    if _today_programs_lack_race_name():
+        log.warning("  programs(sync): レース名の欄が無い行がある（欄を足す前に取った分）→ programs 再生成")
+        return _scrape_programs()
+    log.info("  programs(sync): 本日場一致 (schedule=%d, programs=%d) → skip",
+             len(sched), len(progs))
+    return 0
 
 
 def _scrape_tide() -> int:

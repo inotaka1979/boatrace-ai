@@ -1,0 +1,41 @@
+{
+ "_comment": "公式の出走表ページ (racelist) の見出し部分。2026-11-29 5:21〜5:55 JST に採取した実ページから、div.title16__add2020 だけを抜き出したもの（レース名は全角空白で幅をそろえてある。英数も全角）。",
+ "pages": [
+  {
+   "page": "常滑 11R（G2 レディースCC 最終日）",
+   "html": "<div class=\"title16__add2020\">\n\t<h3 class=\"title16_titleDetail__add2020\">\n\t\t優勝戦　　　　\n\t\t1800m\n\t\t\n\t</h3>\n\t<div class=\"title16_titleLabels__add2020\">\n\t</div>\n</div>",
+   "race_subtitle": "優勝戦",
+   "race_distance": 1800
+  },
+  {
+   "page": "常滑 12R（SG チャレンジカップ 最終日）",
+   "html": "<div class=\"title16__add2020\">\n\t<h3 class=\"title16_titleDetail__add2020\">\n\t\t優勝戦　　　　\n\t\t1800m\n\t\t\n\t</h3>\n\t<div class=\"title16_titleLabels__add2020\">\n\t</div>\n</div>",
+   "race_subtitle": "優勝戦",
+   "race_distance": 1800
+  },
+  {
+   "page": "徳山 1R（一般 最終日）",
+   "html": "<div class=\"title16__add2020\">\n\t<h3 class=\"title16_titleDetail__add2020\">\n\t\t朝トク一般　　\n\t\t1800m\n\t\t\n\t</h3>\n\t<div class=\"title16_titleLabels__add2020\">\n\t</div>\n</div>",
+   "race_subtitle": "朝トク一般",
+   "race_distance": 1800
+  },
+  {
+   "page": "徳山 12R（一般 最終日）",
+   "html": "<div class=\"title16__add2020\">\n\t<h3 class=\"title16_titleDetail__add2020\">\n\t\t優勝戦　　　　\n\t\t1800m\n\t\t\n\t</h3>\n\t<div class=\"title16_titleLabels__add2020\">\n\t</div>\n</div>",
+   "race_subtitle": "優勝戦",
+   "race_distance": 1800
+  },
+  {
+   "page": "下関 12R（一般 初日）",
+   "html": "<div class=\"title16__add2020\">\n\t<h3 class=\"title16_titleDetail__add2020\">\n\t\tドリーム戦　　\n\t\t1800m\n\t\t\n\t</h3>\n\t<div class=\"title16_titleLabels__add2020\">\n\t</div>\n</div>",
+   "race_subtitle": "ドリーム戦",
+   "race_distance": 1800
+  },
+  {
+   "page": "唐津 8R（一般 4日目。全角の数字で始まる 7 文字の名前）",
+   "html": "<div class=\"title16__add2020\">\n\t<h3 class=\"title16_titleDetail__add2020\">\n\t\t８っぴータイム\n\t\t1800m\n\t\t\n\t</h3>\n\t<div class=\"title16_titleLabels__add2020\">\n\t</div>\n</div>",
+   "race_subtitle": "８っぴータイム",
+   "race_distance": 1800
+  }
+ ]
+}

@@ -75,6 +75,9 @@ function _renderSoonStrip(now) {
     // 2026-11-25: お気に入り選手が出るレースに ★（racer_fav.js）
     var favIn = globalThis._favInRace;
     var fav = typeof favIn === 'function' && favIn(r.sid, r.rno);
+    // 2026-11-29: 優勝戦・準優勝戦の印（race_name.js）
+    var kindTag = globalThis._raceKindTagHtml;
+    var race = programData[r.sid] && programData[r.sid][r.rno];
     html +=
       '<div class="soon-row" role="button" tabindex="0" data-action="openRace" data-arg-sid="' +
       r.sid +
@@ -85,6 +88,7 @@ function _renderSoonStrip(now) {
       ' ' +
       r.rno +
       'R' +
+      (typeof kindTag === 'function' ? kindTag(race) : '') +
       (fav ? ' <span class="fav-mark" title="お気に入り選手が出走">★</span>' : '') +
       '</span><span class="soon-mins' +
       (urgent ? ' soon-urgent' : '') +

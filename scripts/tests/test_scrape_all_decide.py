@@ -301,6 +301,110 @@ class TestDecideTasksIdempotency(unittest.TestCase):
         # rt-fix P0-2: prerender は scrape-all から分離 (index.html 衝突源の除去)
         self.assertNotIn("prerender", tasks)
 
+class TestProgramsRaceNameRefetch(unittest.TestCase):
+    """レース名の欄 (race_subtitle) が無い今日の番組表は 1 回だけ取り直す（2026-11-29）。
+
+    番組表は 1 日 1 回しか取らず、Worker は自前の当日分を上流より優先して配る。欄を足す前に取った今日の分が
+    残ると、その日はアプリにレース名（予選 / 準優勝戦 / 優勝戦 …）が出ない。
+    """
+
+    NOW = datetime.datetime(2026, 11, 29, 15, 0, tzinfo=JST)
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.tmp, "data", "programs"))
+        os.makedirs(os.path.join(self.tmp, "data", "schedule"))
+        self._orig = (scrape_all.ROOT, scrape_all._jst_now, scrape_all._scrape_programs)
+        scrape_all.ROOT = self.tmp
+        scrape_all._jst_now = lambda: self.NOW
+        self.calls = []
+
+        def fake_scrape():
+            self.calls.append("programs")
+            return 0
+
+        scrape_all._scrape_programs = fake_scrape
+
+    def tearDown(self):
+        scrape_all.ROOT, scrape_all._jst_now, scrape_all._scrape_programs = self._orig
+        import shutil
+
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _write(self, rows, race_date="2026-11-29", raw=None):
+        path = os.path.join(self.tmp, "data", "programs", "today.json")
+        with open(path, "w", encoding="utf-8") as f:
+            if raw is not None:
+                f.write(raw)
+            else:
+                json.dump({"updated_at": "2026-11-29T05:00:00Z", "race_date": race_date, "programs": rows}, f)
+
+    def _schedule(self, venues):
+        path = os.path.join(self.tmp, "data", "schedule", "current.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"stadium_dates": {str(v): ["2026-11-29"] for v in venues}}, f)
+
+    @staticmethod
+    def _row(sid, rno, **extra):
+        row = {"race_stadium_number": sid, "race_number": rno, "race_date": "2026-11-29", "boats": []}
+        row.update(extra)
+        return row
+
+    def test_rows_without_the_field_are_detected(self):
+        self._write([self._row(8, 1, race_subtitle="予選"), self._row(8, 2)])
+        self.assertTrue(scrape_all._today_programs_lack_race_name())
+
+    def test_empty_name_counts_as_present(self):
+        # 読めなかった時も "" で欄は書く。これを「無い」と数えると、読めない間は毎回取り直しになる
+        self._write([self._row(8, 1, race_subtitle=""), self._row(8, 2, race_subtitle="優勝戦")])
+        self.assertFalse(scrape_all._today_programs_lack_race_name())
+
+    def test_other_days_and_unreadable_files_are_ignored(self):
+        self._write([self._row(8, 1)], race_date="2026-11-28")
+        self.assertFalse(scrape_all._today_programs_lack_race_name(), "前日のファイル（今日の分は朝の窓で取る）")
+        self._write(None, raw="{broken")
+        self.assertFalse(scrape_all._today_programs_lack_race_name(), "読めないファイル")
+        self._write(None, raw="[1, 2]")
+        self.assertFalse(scrape_all._today_programs_lack_race_name(), "形の違うファイル")
+        self._write(None, raw=json.dumps({"race_date": "2026-11-29", "programs": {"8": {}}}))
+        self.assertFalse(scrape_all._today_programs_lack_race_name(), "programs が配列でない")
+        self._write(None, raw=json.dumps({"race_date": "2026-11-29"}))
+        self.assertFalse(scrape_all._today_programs_lack_race_name(), "programs の欄が無い")
+        self._write([None, "x", self._row(8, 1, race_subtitle="予選")])
+        self.assertFalse(scrape_all._today_programs_lack_race_name(), "行として読めない要素は数えない")
+        self._write([])
+        self.assertFalse(scrape_all._today_programs_lack_race_name(), "開催なしの日")
+        os.remove(os.path.join(self.tmp, "data", "programs", "today.json"))
+        self.assertFalse(scrape_all._today_programs_lack_race_name(), "ファイルなし")
+
+    def test_sync_refetches_once_then_stops(self):
+        self._schedule([8])
+        self._write([self._row(8, 1), self._row(8, 2)])
+        self.assertEqual(scrape_all._programs_if_venue_mismatch(), 0)
+        self.assertEqual(self.calls, ["programs"], "場はそろっていても、欄が無ければ取り直す")
+        # 取り直した後（欄あり。読めなかった行は ""）は、もう取りに行かない
+        self._write([self._row(8, 1, race_subtitle="予選"), self._row(8, 2, race_subtitle="")])
+        self.assertEqual(scrape_all._programs_if_venue_mismatch(), 0)
+        self.assertEqual(self.calls, ["programs"])
+
+    def test_sync_without_schedule_still_checks_the_field(self):
+        # 月間日程が読めない日（schedule 側が空）でも、欄の確認はする
+        self._write([self._row(8, 1)])
+        scrape_all._programs_if_venue_mismatch()
+        self.assertEqual(self.calls, ["programs"])
+
+    def test_sync_venue_mismatch_still_refetches(self):
+        self._schedule([8, 18])
+        self._write([self._row(8, 1, race_subtitle="予選")])
+        scrape_all._programs_if_venue_mismatch()
+        self.assertEqual(self.calls, ["programs"], "場が足りない時の取り直し（2026-07-12）はそのまま")
+
+    def test_sync_returns_the_scraper_exit_code(self):
+        self._schedule([8])
+        self._write([self._row(8, 1)])
+        scrape_all._scrape_programs = lambda: 3
+        self.assertEqual(scrape_all._programs_if_venue_mismatch(), 3)
+
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    unittest.main()

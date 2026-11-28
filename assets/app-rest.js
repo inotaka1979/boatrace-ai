@@ -3614,6 +3614,120 @@
 /* BUILD:REPORTING_RACER_FAV:END */
 
 
+/* BUILD:REPORTING_RACE_NAME:START */
+"use strict";
+(() => {
+  // ../src/reporting/race_name.js
+  var RACE_NAME_MAX = 12;
+  var RACE_TITLE_MAX = 40;
+  var RACE_STD_DISTANCE = 1800;
+  function _raceText(v, max) {
+    if (typeof v !== "string") return "";
+    var s = typeof v.normalize === "function" ? v.normalize("NFKC") : v;
+    s = s.replace(/\s+/g, " ").trim();
+    return s.length > max ? s.slice(0, max) + "\u2026" : s;
+  }
+  function _raceNameOf(race) {
+    return _raceText(race && race.race_subtitle, RACE_NAME_MAX);
+  }
+  function _raceTitleOf(race) {
+    return _raceText(race && race.race_title, RACE_TITLE_MAX);
+  }
+  function _raceKind(name) {
+    var s = String(name || "");
+    if (s.indexOf("\u6E96\u512A") >= 0) return s.indexOf("\u9032\u51FA") >= 0 ? "" : "semi";
+    if (s.indexOf("\u512A\u52DD\u6226") >= 0) return "final";
+    return "";
+  }
+  function _raceNameCellHtml(race) {
+    var n = _raceNameOf(race);
+    if (!n) return "";
+    var k = _raceKind(n);
+    return '<span class="race-kind' + (k ? " rk-" + k : "") + '">' + escText(n) + "</span>";
+  }
+  function _raceKindTagHtml(race) {
+    var n = _raceNameOf(race);
+    var k = _raceKind(n);
+    return k ? ' <span class="rk-chip rk-' + k + '">' + escText(n) + "</span>" : "";
+  }
+  function _raceOf(sid, rn) {
+    var st = typeof programData !== "undefined" && programData ? programData[String(sid)] : null;
+    return st ? st[String(rn)] || null : null;
+  }
+  function _raceDayInfo(sid) {
+    var st = typeof programData !== "undefined" && programData ? programData[String(sid)] : null;
+    var rd = "";
+    try {
+      if (typeof raceData !== "undefined" && raceData && raceData.race_date && Array.isArray(raceData.racedata)) {
+        var today = typeof todayStr === "function" ? todayStr() : "";
+        if (today && String(raceData.race_date).replace(/-/g, "") === today) {
+          for (var i = 0; i < raceData.racedata.length; i++) {
+            var r = raceData.racedata[i];
+            if (r && r.stadium === parseInt(sid, 10)) {
+              rd = r.day_label || (r.day ? r.day + "\u65E5\u76EE" : "");
+              break;
+            }
+          }
+        }
+      }
+    } catch (_) {
+    }
+    var fn = globalThis._stadiumDayInfo;
+    if (typeof fn !== "function") return { text: rd, cls: "" };
+    var d = fn(sid, rd, st ? Object.keys(st) : []);
+    return { text: d.text || "", cls: d.cls || "" };
+  }
+  function _raceGradeHtml(race) {
+    var g = typeof GRADE_CLASS !== "undefined" && GRADE_CLASS ? GRADE_CLASS[race && race.race_grade_number || 5] : null;
+    if (!g) return "";
+    return '<span class="rh-grade ' + g.cls + '">' + escText(g.name) + "</span>";
+  }
+  function _raceDayHtml(sid) {
+    var d = _raceDayInfo(sid);
+    return d.text ? '<span class="rh-day' + (d.cls ? " " + d.cls : "") + '">' + escText(d.text) + "</span>" : "";
+  }
+  function _racesHead(sid) {
+    if (typeof document === "undefined") return;
+    var el = document.getElementById("racesTitle");
+    var st = typeof programData !== "undefined" && programData ? programData[String(sid)] : null;
+    if (!el || !st) return;
+    var first = st[Object.keys(st)[0]];
+    if (!first) return;
+    var name = typeof STADIUMS !== "undefined" && STADIUMS[parseInt(sid, 10)] || "\u5834" + sid;
+    var title = _raceTitleOf(first);
+    el.innerHTML = escText(name) + " " + _raceGradeHtml(first) + _raceDayHtml(sid) + (title ? '<div class="rh-title">' + escText(title) + "</div>" : "");
+  }
+  function _raceInfoLineHtml(sid, rn) {
+    var race = _raceOf(sid, rn);
+    if (!race) return "";
+    var n = _raceNameOf(race);
+    var k = _raceKind(n);
+    var title = _raceTitleOf(race);
+    var dist = Number(race.race_distance);
+    var html = "";
+    if (n) html += '<span class="rk-chip rk-' + (k || "plain") + '">' + escText(n) + "</span>";
+    if (Number.isFinite(dist) && dist > 0 && dist !== RACE_STD_DISTANCE)
+      html += '<span class="ri-dist">' + dist + "m</span>";
+    if (!n && !title) return html;
+    return html + _raceGradeHtml(race) + _raceDayHtml(sid) + (title ? '<span class="ri-title">' + escText(title) + "</span>" : "");
+  }
+  function _renderRaceInfoLine(sid, rn) {
+    if (typeof document === "undefined") return;
+    var el = document.getElementById("detailRaceInfo");
+    if (el) el.innerHTML = _raceInfoLineHtml(sid, rn);
+  }
+  globalThis._raceNameOf = _raceNameOf;
+  globalThis._raceKind = _raceKind;
+  globalThis._raceNameCellHtml = _raceNameCellHtml;
+  globalThis._raceKindTagHtml = _raceKindTagHtml;
+  globalThis._racesHead = _racesHead;
+  globalThis._raceInfoLineHtml = _raceInfoLineHtml;
+  globalThis._renderRaceInfoLine = _renderRaceInfoLine;
+})();
+
+/* BUILD:REPORTING_RACE_NAME:END */
+
+
 /* BUILD:REPORTING_SOON_STRIP:START */
 "use strict";
 (() => {
@@ -3672,7 +3786,9 @@
       var urgent = r.mins <= 5;
       var favIn = globalThis._favInRace;
       var fav = typeof favIn === "function" && favIn(r.sid, r.rno);
-      html += '<div class="soon-row" role="button" tabindex="0" data-action="openRace" data-arg-sid="' + r.sid + '" data-arg-rn="' + r.rno + '"><span class="soon-name">' + escText(name) + " " + r.rno + "R" + (fav ? ' <span class="fav-mark" title="\u304A\u6C17\u306B\u5165\u308A\u9078\u624B\u304C\u51FA\u8D70">\u2605</span>' : "") + '</span><span class="soon-mins' + (urgent ? " soon-urgent" : "") + '">\u3042\u3068 ' + r.mins + ' \u5206</span><span class="soon-mark">' + (mark ? "\u25CE" + mark : "") + "</span></div>";
+      var kindTag = globalThis._raceKindTagHtml;
+      var race = programData[r.sid] && programData[r.sid][r.rno];
+      html += '<div class="soon-row" role="button" tabindex="0" data-action="openRace" data-arg-sid="' + r.sid + '" data-arg-rn="' + r.rno + '"><span class="soon-name">' + escText(name) + " " + r.rno + "R" + (typeof kindTag === "function" ? kindTag(race) : "") + (fav ? ' <span class="fav-mark" title="\u304A\u6C17\u306B\u5165\u308A\u9078\u624B\u304C\u51FA\u8D70">\u2605</span>' : "") + '</span><span class="soon-mins' + (urgent ? " soon-urgent" : "") + '">\u3042\u3068 ' + r.mins + ' \u5206</span><span class="soon-mark">' + (mark ? "\u25CE" + mark : "") + "</span></div>";
     });
     html += "</div>";
     el.innerHTML = html;
@@ -3843,7 +3959,8 @@
       var closedAt = race && race.race_closed_at ? String(race.race_closed_at) : "";
       var closedTime = closedAt ? (closedAt.split(" ")[1] || "").slice(0, 5) : "";
       rows += '<div class="result-row" data-action="openRace" data-arg-sid="' + sid + '" data-arg-rn="' + rn + '" role="button" tabindex="0">';
-      rows += '<div class="rl-head"><span class="rl-rn">' + rn + 'R</span><span class="rl-time">' + closedTime + "</span></div>";
+      var kindFn = globalThis._raceNameCellHtml;
+      rows += '<div class="rl-head"><span class="rl-rn">' + rn + 'R</span><span class="rl-time">' + closedTime + "</span>" + (typeof kindFn === "function" ? kindFn(race) : "") + "</div>";
       if (finished) {
         finishedCount++;
         var places = (Array.isArray(res.results) ? res.results : []).filter(function(p) {
@@ -5817,6 +5934,8 @@ async function loadDeferredData(rawPrograms, rawPreviews){
   console.log('[PE-8] deferred fetch complete');
   // 2026-11-20: 日目・中止・今節成績の元データが届いたので場カードを描き直す
   try{ if(typeof renderStadiums==='function') renderStadiums(); }catch(e){}
+  // 2026-11-29: レース一覧を先に開いていた時は、見出しの「何日目」も描き直す（race_name.js）
+  try{ if(currentStadium && typeof _racesHead==='function') _racesHead(currentStadium); }catch(e){}
 
   // S-05 / PR-6: DB fetch 完了時点で場別統計 / 直近フォームの縮退を可視化
   if(typeof _renderDegradedBanner === 'function') _renderDegradedBanner();

@@ -95,12 +95,16 @@ function _renderStadiumResultsHtml(sid) {
       '" data-arg-rn="' +
       rn +
       '" role="button" tabindex="0">';
+    // 2026-11-29: レース名（予選 / 一般 / 準優勝戦 / 優勝戦 …。race_name.js）
+    var kindFn = globalThis._raceNameCellHtml;
     rows +=
       '<div class="rl-head"><span class="rl-rn">' +
       rn +
       'R</span><span class="rl-time">' +
       closedTime +
-      '</span></div>';
+      '</span>' +
+      (typeof kindFn === 'function' ? kindFn(race) : '') +
+      '</div>';
 
     if (finished) {
       finishedCount++;

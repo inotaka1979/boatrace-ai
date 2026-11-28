@@ -87,6 +87,8 @@
     var _watched = typeof _isRaceWatched === "function" ? _isRaceWatched(sid, rn) : false;
     var _starHtml = '<button id="raceStarBtn" aria-label="\u6CE8\u76EE\u30EC\u30FC\u30B9\u306B\u767B\u9332\u30FB\u89E3\u9664" title="\u6CE8\u76EE\u30EC\u30FC\u30B9\uFF08\u7D50\u679C\u306E\u78BA\u5B9A\u3092\u901A\u77E5\uFF09" style="margin-left:8px;background:transparent;border:0;font-size:18px;cursor:pointer;padding:0 4px" data-action="toggleRaceWatched" data-arg-sid="' + sid + '" data-arg-rn="' + rn + '">' + (_watched ? "\u2B50" : "\u2606") + "</button>";
     document.getElementById("detailTitle").innerHTML = name + " " + rn + "R" + (closedTime ? ' <span style="font-size:12px;color:var(--text-dim);font-weight:400">\u7DE0\u5207 ' + closedTime + "</span>" : "") + _starHtml;
+    var _infoLine = globalThis._renderRaceInfoLine;
+    if (typeof _infoLine === "function") _infoLine(sid, rn);
     document.getElementById("detailBack").onclick = function() {
       openStadium(sid);
     };
