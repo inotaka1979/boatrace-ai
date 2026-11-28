@@ -164,6 +164,9 @@ function openRace(sid, rn) {
       ? ' <span style="font-size:12px;color:var(--text-dim);font-weight:400">締切 ' + closedTime + '</span>'
       : '') +
     _starHtml;
+  // 2026-11-29: レース名（予選 / 準優勝戦 / 優勝戦 …）・グレード・開催名・何日目（race_name.js）
+  var _infoLine = globalThis._renderRaceInfoLine;
+  if (typeof _infoLine === 'function') _infoLine(sid, rn);
   document.getElementById('detailBack').onclick = function () {
     openStadium(sid);
   };

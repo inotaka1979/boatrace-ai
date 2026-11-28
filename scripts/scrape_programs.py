@@ -172,6 +172,7 @@ def parse_racelist_program(html, sid, rno, date_str):
 
     title_el = soup.select_one(".heading2_titleName")
     title = title_el.get_text(" ", strip=True) if title_el else ""
+    subtitle, distance = _race_name_and_distance(soup)
 
     return {
         "race_stadium_number": int(sid),
@@ -179,9 +180,35 @@ def parse_racelist_program(html, sid, rno, date_str):
         "race_date": f"{date_str[0:4]}-{date_str[4:6]}-{date_str[6:8]}",
         "race_closed_at": closed_at,
         "race_title": title,
+        # 2026-11-29: レース名（予選 / 一般 / 準優勝戦 / 優勝戦 / ドリーム戦 …）と距離。上流 (openapi) と同じ欄名。
+        #   読めなかった時は "" / None（欄は必ず出す）。
+        "race_subtitle": subtitle,
+        "race_distance": distance or None,
         "race_grade_number": _grade_number(soup),
         "boats": boats,
     }
+
+
+_DISTANCE_RE = re.compile(r"([0-9０-９]{3,4})\s*[mｍ]\s*$")
+
+
+def _race_name_and_distance(soup):
+    """出走表の見出し「優勝戦　　　　 1800m」→ ("優勝戦", 1800)。読めなければ ("", 0)。
+
+    公式ページは、レース名を全角空白で固定幅に埋めた後ろに距離を書く（h3.title16_titleDetail__add2020）。
+    レース名の文字はページのまま返す（全角英数を半角にしない: 大会名 race_title と同じ扱い）。
+    実ページ (2026-11-29): 常滑 12R「優勝戦」/ 徳山 1R「朝トク一般」/ 下関 12R「ドリーム戦」/ 桐生 1R「予選」。
+    """
+    el = soup.select_one(".title16_titleDetail__add2020")
+    if not el:
+        return "", 0
+    text = " ".join(el.get_text(" ").split())  # split() は全角空白（幅をそろえる詰め物）でも区切る
+    distance = 0
+    m = _DISTANCE_RE.search(text)
+    if m:
+        distance = _i(m.group(1))  # _i は全角数字も読む
+        text = text[: m.start()].strip()
+    return text, distance
 
 
 # openapi race_grade_number: 1=SG, 2=G1, 3=G2, 4=G3, 5=一般
@@ -262,6 +289,30 @@ def _fetch_openapi_today():
     return date_str, by_key
 
 
+def _previous_rows(date_iso):
+    """いま出力ファイルにある、同じ日の行 {(sid, rno): row}。別の日・読めない・形が違う時は {}。
+
+    2026-11-29: 同じ日に番組表を取り直す時（場の欠落・レース名の欄が無い行の取り直し）に、今回取れなかった
+    レースの行を消さないために使う。Worker は行が 1 つでもあれば自前の当日分を配るので、取れた分だけで
+    上書きすると、取れなかったレースがアプリから消える。
+    """
+    try:
+        with open(OUTPUT, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(d, dict) or str(d.get("race_date", "")) != date_iso:
+        return {}
+    rows = d.get("programs")
+    out = {}
+    for p in rows if isinstance(rows, list) else []:
+        try:
+            out[(int(p["race_stadium_number"]), int(p["race_number"]))] = p
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
 def _scrape_one(sid, rno, date_str):
     """1 レース分を fetch+parse。(sid, rno, program|None, err|None) を返す（スレッド実行用）。"""
     url = BASE_URL.format(rno=rno, jcd=sid, hd=date_str)
@@ -301,13 +352,18 @@ def main() -> int:
             pairs.add((sid, rno))
     for k in openapi_by_key:
         pairs.add(k)
+    # 2026-11-29: 同じ日の取り直し（場の欠落・レース名の欄が無い行）では、すでに持っているレースも対象に入れる。
+    #   開催場の一覧も上流も読めない時に空で上書きしない / 今回の一覧から漏れたレースを消さない。
+    date_iso = f"{date_str[0:4]}-{date_str[4:6]}-{date_str[6:8]}"
+    previous = _previous_rows(date_iso)
+    pairs |= set(previous)
     if not pairs:
         print("no races today")
         atomic_write_json(OUTPUT, {"updated_at": utc_iso_seconds(),
                                    "race_date": f"{today_iso}", "programs": []})
         return 0
     print(f"race list: schedule venues={len(venues)} ∪ openapi races={len(openapi_by_key)}"
-          f" → {len(pairs)} races")
+          f" ∪ fetched earlier today={len(previous)} → {len(pairs)} races")
 
     # boatrace.jp は 1 ページ ~9s と遅く、156 レースを直列で引くと 24 分超で job timeout に
     #   迫る。scrape_results.py と同じく ThreadPoolExecutor で並列化して wall-time を短縮。
@@ -319,29 +375,44 @@ def main() -> int:
             results[(sid, rno)] = (prg, err)
 
     out = []
-    official = backfilled = dropped = 0
+    official = backfilled = carried = dropped = 0
     for key in sorted(pairs):
         prg, err = results.get(key, (None, "no result"))
         if prg:
             out.append(prg)
             official += 1
+            continue
+        # 公式ページから取れなかったレース: 今日すでに取ってあった行 → 上流の今日の行 の順で埋める。
+        #   ただし、レース名の欄を足す前に取った行（欄が無い）より、上流の行（レース名あり）を先に使う。
+        #   どの行にもレース名と距離の欄を出す。scrape_all は「欄の無い行 = 欄を足す前に取った分」と見て番組表を
+        #   取り直すので、欄の無い行を書くと毎回取り直しになる。
+        prev_row = previous.get(key)
+        if prev_row is not None and ("race_subtitle" in prev_row or key not in openapi_by_key):
+            row = prev_row
+            carried += 1
+            print(f"  {key[0]}-{key[1]} official miss ({err}) → keep the row fetched earlier today")
         elif key in openapi_by_key:
             # 自前パース失敗 → openapi の本日カードでバックフィル（開催場を grey にしない）
-            out.append(openapi_by_key[key])
+            row = openapi_by_key[key]
             backfilled += 1
             print(f"  {key[0]}-{key[1]} official miss ({err}) → openapi backfill")
         else:
             # schedule にあるが official も openapi も無い = 実際は非開催 → 正しく除外
             dropped += 1
             print(f"  {key[0]}-{key[1]} dropped ({err}, not in openapi)")
+            continue
+        row.setdefault("race_subtitle", "")
+        row.setdefault("race_distance", None)
+        out.append(row)
 
     atomic_write_json(OUTPUT, {
         "updated_at": utc_iso_seconds(),
-        "race_date": f"{date_str[0:4]}-{date_str[4:6]}-{date_str[6:8]}",
+        "race_date": date_iso,
         "programs": out,
     })
     print(f"wrote {OUTPUT}: {len(out)} races "
-          f"(official={official}, openapi_backfill={backfilled}, dropped_nonracing={dropped})")
+          f"(official={official}, openapi_backfill={backfilled}, kept_from_earlier={carried}, "
+          f"dropped_nonracing={dropped})")
     return 0
 
 

@@ -256,7 +256,9 @@ function openStadium(sid) {
   var grade = GRADE_CLASS[gradeNum] || GRADE_CLASS[5];
   // eslint-disable-next-line no-restricted-syntax -- B-05: name は STADIUMS 定数、grade は GRADE_CLASS 定数
   document.getElementById('racesTitle').innerHTML =
-    name + ' <span class="stadium-grade ' + grade.cls + '" style="vertical-align:middle">' + grade.name + '</span>';
+    name + ' <span class="rh-grade ' + grade.cls + '">' + grade.name + '</span>';
+  // 2026-11-29: 何日目・開催名も出す（rest: race_name.js。未 load なら上の場名とグレードだけ）
+  if (typeof _racesHead === 'function') _racesHead(sid);
 
   var raceNums = Object.keys(stadium).sort(function (a, b) {
     return parseInt(a) - parseInt(b);
@@ -332,6 +334,8 @@ function openStadium(sid) {
     var stageLabel = hasRealPv
       ? '<span style="font-size:8px;color:#E65100">直前</span>'
       : '<span style="font-size:8px;color:#1A237E">番組</span>';
+    // 2026-11-29: レース名（予選 / 一般 / 準優勝戦 / 優勝戦 …。rest: race_name.js）。無ければ従来どおり空行
+    var kindHtml = typeof _raceNameCellHtml === 'function' ? _raceNameCellHtml(race) : '';
     html +=
       '<td class="race-num-cell">' +
       rn +
@@ -341,7 +345,8 @@ function openStadium(sid) {
       typeCls +
       '">' +
       typeIcon +
-      '</span></span><br>' +
+      '</span></span>' +
+      (kindHtml || '<br>') +
       stageLabel +
       riserStr +
       '</td>';

@@ -729,3 +729,41 @@ scrape-all は Actions の run の開始時刻、ほかは commit の時刻（�
   上流の今日の行があるレースは上流の行を使い、朝の窓の run が公式ページから取り直した後は、その内容に置き換わる。
 - 0 時を過ぎると、Worker は前日のレースの結果の取り直し（締切後 6 時間まで）をやめる（番組表が今日の分に
   替わるため）。アプリも 0 時以降は前日の行を使わないので、表示には影響しない。
+
+## 16. レース名（予選 / 準優勝戦 / 優勝戦 …）が出ない（2026-11-29）
+
+レース一覧の各行・レース詳細の見出しの下・TOP「まもなく締切」に出るレース名は、番組表の行の `race_subtitle`。
+表示は `src/reporting/race_name.js`（rest）。欄の無い行・空の行では何も出さない（表示は従来どおり）。
+
+### 16.1 どこから来るか
+
+| Worker の `/api/programs` の `_source_base` | 行の出どころ | レース名 |
+|---|---|---|
+| `official_eve`（0 時〜上流の切り替わり） | 前の晩に取った分（`data/schedule/programs_tomorrow.json`） | 公式ページの見出しから |
+| `openapi+eve` / なし（上流の切り替わり〜自前の当日分が入るまで） | 上流 (openapi) の行 | 上流の `race_subtitle` |
+| `official`（自前の当日分。朝の窓の run の後） | `data/programs/today.json` | 公式ページの見出しから |
+
+公式ページの見出しは `h3.title16_titleDetail__add2020`（「優勝戦　　　　 1800m」）。`scripts/scrape_programs.py` の
+`_race_name_and_distance` が読み、読めない時は `race_subtitle: ""` / `race_distance: null` を書く（欄は必ずある）。
+公式ページ由来の名前は英数が全角（「８っぴータイム」）、上流由来は半角。アプリは表示の時に半角にそろえる。
+
+同じ日に番組表を取り直す時（場の欠落・レース名の欄が無い行）、今回取れなかったレースの行は消さない
+（`_previous_rows`: 前の行（欄あり）→ 上流の今日の行 → 前の行（欄なし）の順で埋める）。
+
+### 16.2 確かめる順番
+
+1. **行に欄があるか**: `curl -s "<Worker>/api/programs" | python3 -c "import json,sys; d=json.load(sys.stdin); r=d['programs']; print(d.get('_source_base'), len(r), sum('race_subtitle' in x for x in r), sum(bool(x.get('race_subtitle')) for x in r))"`
+   - 欄のある行が 0: 欄を足す前（2026-11-29 より前）に取った分が残っている。当日分は、8:30〜22 時台に着いた scrape-all（`programs(sync)`）が
+     1 回取り直す（ログに「レース名の欄が無い行がある → programs 再生成」）。前の晩の分は取り直さない（上流の切り替わりで出る）。
+   - 欄はあるが空の行ばかり: 公式ページの見出しの形が変わった可能性。実ページを 1 枚取り、
+     `scripts/tests/fixtures/racelist_titles.json` と見比べる（`python3 -m unittest scripts.tests.test_programs_parse`）。
+2. **アプリ側**: 行に名前があるのに出ない時は、rest bundle が届いていない（レース一覧は名前なしで描ける作り）。
+   読み込み直して出るかを見る。`node scripts/tests/test_race_name.js`。
+3. **印（色）**: 優勝戦 = 名前に「優勝戦」、準優勝戦 = 名前に「準優」（「準優進出戦」は除く）。それ以外の名前は印なしでそのまま出る。
+   新しい呼び名で印が付かない時は `_raceKind` に足す（実際の名前を `fixtures/race_names_real.json` に足してから）。
+
+### 16.3 限界
+
+- 毎朝、上流が切り替わる前は前の晩に取った分なので、距離（`race_distance`）は前の晩の時点の値。
+- 公式ページの見出しの隣の欄（安定板・進入固定などの表示と思われる）は読んでいない。
+- TOP の「お気に入り選手の出走」・選手ページ・通知の文面には、レース名を入れていない。

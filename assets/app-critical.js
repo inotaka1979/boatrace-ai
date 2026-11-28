@@ -3689,7 +3689,8 @@ var _backfillTimer = null;
     var firstRace = stadium[Object.keys(stadium)[0]];
     var gradeNum = firstRace ? firstRace.race_grade_number || 5 : 5;
     var grade = GRADE_CLASS[gradeNum] || GRADE_CLASS[5];
-    document.getElementById("racesTitle").innerHTML = name + ' <span class="stadium-grade ' + grade.cls + '" style="vertical-align:middle">' + grade.name + "</span>";
+    document.getElementById("racesTitle").innerHTML = name + ' <span class="rh-grade ' + grade.cls + '">' + grade.name + "</span>";
+    if (typeof _racesHead === "function") _racesHead(sid);
     var raceNums = Object.keys(stadium).sort(function(a, b2) {
       return parseInt(a) - parseInt(b2);
     });
@@ -3741,7 +3742,8 @@ var _backfillTimer = null;
       var closedTime = closedAt ? closedAt.split(" ")[1] || "" : "";
       if (closedTime) closedTime = closedTime.slice(0, 5);
       var stageLabel = hasRealPv ? '<span style="font-size:8px;color:#E65100">\u76F4\u524D</span>' : '<span style="font-size:8px;color:#1A237E">\u756A\u7D44</span>';
-      html += '<td class="race-num-cell">' + rn + '<br><span style="font-size:11px;color:var(--text-dim);font-weight:400">' + closedTime + '</span><span class="race-type-icon"><span class="type-badge ' + typeCls + '">' + typeIcon + "</span></span><br>" + stageLabel + riserStr + "</td>";
+      var kindHtml = typeof _raceNameCellHtml === "function" ? _raceNameCellHtml(race) : "";
+      html += '<td class="race-num-cell">' + rn + '<br><span style="font-size:11px;color:var(--text-dim);font-weight:400">' + closedTime + '</span><span class="race-type-icon"><span class="type-badge ' + typeCls + '">' + typeIcon + "</span></span>" + (kindHtml || "<br>") + stageLabel + riserStr + "</td>";
       if (race.boats && Array.isArray(race.boats)) {
         var boatMap = {};
         race.boats.forEach(function(bt2) {
