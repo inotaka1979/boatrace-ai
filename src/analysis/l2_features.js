@@ -50,14 +50,18 @@ function _classCourseMult(classNum, course) {
 function _computeRaceScenario(allBoats, allPreviews, sid, raceHour) {
   if (!Array.isArray(allBoats)) return null;
   var attackProbs = [0, 0, 0, 0, 0, 0, 0]; // index 1..6
+  // 2026-11-29: 「c コースから攻める艇」は、艇番 c ではなく内から c 番目の艇（枠。score_helpers.js の raceFrames）。
+  //   6 艇そろっていれば同じ艇。欠場で 5 艇の時は、内から 2〜5 番目の 4 艇だけが攻め手になる
+  //   （それまでは、いない艇にも 0.1 を置き、1 コースに入る艇自身も攻め手に数えていた）。
+  var byFrame = {};
+  var frames = raceFrames(allBoats);
+  allBoats.forEach(function (b) {
+    if (b && frames[b.racer_boat_number] != null && !byFrame[frames[b.racer_boat_number]])
+      byFrame[frames[b.racer_boat_number]] = b;
+  });
   for (var c = 2; c <= 6; c++) {
-    var bt = allBoats.find(function (b) {
-      return b.racer_boat_number === c;
-    });
-    if (!bt) {
-      attackProbs[c] = 0.1;
-      continue;
-    }
+    var bt = byFrame[c];
+    if (!bt) continue; // その枠の艇はいない（欠場）
     var rid = bt.racer_number || 0;
     var style = getRacerCourseStyle(rid, c) || DEFAULT_COURSE_TECHNIQUE[c];
     if (!style) {
@@ -100,6 +104,7 @@ function _computeRaceScenario(allBoats, allPreviews, sid, raceHour) {
       var outsideMakuriFactor = phase === 'high' ? 0.85 : phase === 'low' ? 1.15 : 1.0;
       if (outsideMakuriFactor !== 1.0) {
         for (var k = 4; k <= 6; k++) {
+          if (!byFrame[k]) continue; // いない艇（欠場）は 0 のまま
           attackProbs[k] *= outsideMakuriFactor;
           if (attackProbs[k] < 0.02) attackProbs[k] = 0.02;
           if (attackProbs[k] > 0.55) attackProbs[k] = 0.55;
@@ -113,7 +118,9 @@ function _computeRaceScenario(allBoats, allPreviews, sid, raceHour) {
   if (nigeSuccess > 0.95) nigeSuccess = 0.95;
   return { nigeSuccess: nigeSuccess, attackProbs: attackProbs };
 }
-function _resolveCourse(boat, preview, predictedEntries) {
+// frame（任意）= その艇の枠（内から何番目か。score_helpers.js の frameOfBoat）。進入の値も予測も無い時に使う。
+//   渡さなければ従来どおり艇番。
+function _resolveCourse(boat, preview, predictedEntries, frame) {
   var bn = boat.racer_boat_number;
   if (preview && preview.racer_course_number != null) {
     return { course: preview.racer_course_number, entryConf: 1.0, source: 'preview' };
@@ -125,6 +132,7 @@ function _resolveCourse(boat, preview, predictedEntries) {
       source: 'predicted',
     };
   }
+  if (frame != null) return { course: frame, entryConf: 1.0, source: 'frame' };
   return { course: preview ? preview.racer_boat_number : bn, entryConf: 1.0, source: 'frame' };
 }
 // FIX (2026-08-11): v1 の 12 次元実装。名前を getL2FeaturesV1 に変更した。
@@ -198,8 +206,11 @@ function l2Predict(features6) {
   var wlen = w.length;
   var prior = COURSE_LOG_PRIOR;
   var bias = L2_BIAS;
-  var logits = new Array(6);
-  for (var b = 0; b < 6; b++) {
+  // 2026-11-29: 艇の数は渡された分だけ（欠場のあるレースは 5 艇以下）。それまでは 6 艇と決め打ちで、
+  //   5 艇分を渡すと例外になっていた。
+  var n = features6.length;
+  var logits = new Array(n);
+  for (var b = 0; b < n; b++) {
     var feat = features6[b];
     // 2026-11-20: コース事前分布は配列順 (= 枠番) ではなく、その艇の進入コースで引く。
     //   特徴量 index 3 は courseNorm = course / 6（正規化前の値から復元）。前付けで進入が変わると
@@ -220,7 +231,7 @@ function l2Update(features6, winnerIdx) {
   var probs = l2Predict(features6);
   // PB-2: LR を t で減衰、L2 正則化を加算
   var lr = L2_LR0 / (1 + l2trainStep / L2_LR_TAU);
-  for (var b = 0; b < 6; b++) {
+  for (var b = 0; b < features6.length; b++) {
     var target = b === winnerIdx ? 1 : 0;
     var err = probs[b] - target;
     for (var i = 0; i < l2weights.length; i++) {

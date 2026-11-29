@@ -241,8 +241,9 @@ def _preview_for(f: _Fetcher, sid: int, rno: int, hd: str) -> dict | None:
     #   1R のページは、その日の最後の計測値を「現在」として出すので使わない（締切時刻を渡さない = 使わない）。
     weather = prev_mod.parse_weather(html) if prev_mod.weather_fits_race(prev_mod.weather_as_of(html), rno) else None
     # scrape_previews.scrape_race と同じ変換（アーカイブの live スキーマ）
-    return {"weather": weather, "boats": {
-        str(bn): {
+    out = {}
+    for bn, d in boats.items():
+        out[str(bn)] = {
             "racer_exhibition_time": d.get("exhibition_time"),
             "racer_start_timing": d.get("start_timing"),
             "racer_tilt_adjustment": d.get("tilt"),
@@ -251,8 +252,10 @@ def _preview_for(f: _Fetcher, sid: int, rno: int, hd: str) -> dict | None:
             "racer_parts_replaced": d.get("parts_replaced", ""),
             "racer_adjust_weight": d.get("adjust_weight", 0.0),
         }
-        for bn, d in boats.items()
-    }}
+        # 2026-11-29: 欠場（公式ページの is-miss）。欠場の時だけ付ける
+        if d.get("absent"):
+            out[str(bn)]["racer_absent"] = True
+    return {"weather": weather, "boats": out}
 
 
 def _result_for(f: "_Fetcher", sid: int, rno: int, hd: str) -> dict | None:

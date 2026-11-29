@@ -111,6 +111,24 @@ function predictRace(sid, raceNum) {
   var boats = race.boats;
   if (!Array.isArray(boats)) return null;
 
+  // 2026-11-29: 欠場の艇を外す（見分け方は score_helpers.js の raceAbsentBoats。結果は使わない = Web Worker と
+  //   同じ入力にする）。番組表には欠場の艇も 6 艇のまま載っているので、それまでは欠場の艇も採点して、印と
+  //   買い目に入れていた。採点・確率・印・買い目は、出走する艇だけで作る（確率の合計は出走する艇で 1）。
+  //   欠場があると外の艇は内へ詰めて進入するので、進入の予測と「枠なり」は枠（内から何番目か）で考える。
+  var absentList = absentBoatList(raceAbsentBoats(race, preview));
+  var frames = null;
+  if (absentList.length) {
+    var _absent = {};
+    absentList.forEach(function (n) {
+      _absent[n] = true;
+    });
+    boats = raceRunners(boats, _absent);
+    preview = previewWithoutBoats(preview, _absent);
+    frames = raceFrames(boats);
+  }
+  // 着順を並べられない（出走する艇が 2 艇に満たない）レースは予想しない
+  if (boats.length < 2) return null;
+
   // X3: preview の進入が無ければ予測を使う
   var predictedEntries = null;
   if (
@@ -159,6 +177,9 @@ function predictRace(sid, raceNum) {
     //   学習側 (src/analysis/learning.js:163) は `!= null` を使っており、推論と
     //   学習で特徴量の意味が食い違っていた。学習側の書き方に合わせる。
     var _stR = stRanks[b.racer_boat_number];
+    // 2026-11-29: 欠場のあるレースは、進入の値が無い艇に枠を進入として渡す（特徴量は、進入が無いと艇番を
+    //   コースとして使うため。学習側 learning.js も同じ）。6 艇そろっているレースは、これまでどおり pv をそのまま渡す。
+    if (frames) pv = previewBoatWithFrame(pv, b.racer_boat_number, frames[b.racer_boat_number]);
     // 2026-11-20: extras を渡す。従来は未指定で pairwiseH2H / motorFieldRank（レース内の相対情報）が
     //   常に定数（0 / 0.5）になり、24 次元のうち 2 本が死んでいた。学習側 (learning.js) も同じ。
     return getL2Features(b, pv, weather, l1s ? l1s.etRank : 5, _stR != null ? _stR : 5, sid, { allBoats: boats });
@@ -393,8 +414,10 @@ function predictRace(sid, raceNum) {
       });
       aiByBoat.push(fp ? fp.prob : 0);
     }
-    bets.divergence = calcOddsDivergence(aiByBoat, raceOddsForEV.win);
+    bets.divergence = calcOddsDivergence(aiByBoat, raceOddsForEV.win, absentList);
   }
+  // 欠場の艇番（小さい順）。いる時だけ付ける（表示と履歴の保存が使う）
+  if (absentList.length) bets.absent = absentList;
   bets.raceType = raceType;
   bets.typeLabel = typeLabel;
   bets.typeCls = typeCls;

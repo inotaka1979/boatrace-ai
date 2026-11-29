@@ -125,7 +125,7 @@ KV の previews / results には、上流に無いものが入っている（こ
 | `GET /api/refresh-now` | `refreshAll()` を 1 回実行。未認証は 5 分に 1 回まで（超過は 429）。`TRIGGER_SECRET` を提示すれば無制限 |
 | `GET /odds-proxy?type=&sid=&rno=&hd=` | boatrace.jp オッズの CORS プロキシ（表示中レースの実時間オッズ） |
 | `GET /result-proxy?jcd=&race=&hd=` | 結果 1 レースのオンデマンド取得 |
-| `GET /beforeinfo-proxy?jcd=&race=&hd=[&close=HHMM]` | 直前情報 1 レースのオンデマンド取得。展示（艇番をキーにした `boats`）と、使える気象があれば `race_wind` などの欄を返す。`close` はそのレースの締切時刻（アプリが番組表から付ける）で、気象の計測時刻が締切前かを確かめるのに使う。展示前は `{"pending": true}` |
+| `GET /beforeinfo-proxy?jcd=&race=&hd=[&close=HHMM]` | 直前情報 1 レースのオンデマンド取得。展示（艇番をキーにした `boats`）と、使える気象があれば `race_wind` などの欄を返す。`close` はそのレースの締切時刻（アプリが番組表から付ける）で、気象の計測時刻が締切前かを確かめるのに使う。展示前は `{"pending": true}`（欠場の艇がいれば `"absent": [艇番]` が付く）。展示の後の応答では、欠場の艇に `racer_absent: true`（進入は null） |
 | `GET /orig-exhibition-proxy` | 各場オリジナル展示のプロキシ（対応場のみ） |
 | `GET /racer-proxy?toban=` | 選手の今後の出場予定・過去 3 節・直近の優勝（公式の選手ページ 2 枚を解析した JSON）。アプリの選手ページを開いた時だけ呼ばれる。結果は edge に 3 時間置き（ブラウザには残り時間だけ置かせる）、edge に無い選手の取得は isolate ごとに 1 分 30 人まで（超過は 429）。公式が 403 / 429 を返したら、その isolate は 10 分取りに行かない（503）。過去 3 節のページだけが取れなかった時は、出場予定だけを `back3_ok: false` で返して 10 分まで置き、断られた（403 / 429）場合はそのページだけ 10 分取りに行かない（`timing.back3_status` = そのページの HTTP 状態、取りに行かなかった時は 0）。公式を待つのは 20 秒まで（502）。取得と保存は waitUntil で最後までやる（アプリが待ち切れずに切っても、次は edge から返る）。応答の `timing` に、公式サイトの応答にかかった時間（`profile_ms` / `back3_ms` = Worker が測った値、`edge_ms` / `origin_ms` = 公式サイトの `Server-Timing`）が入る（公式サイトが応答を遅らせているかの判別用、RUNBOOK §11.2）。KV は使わない |
 | `GET /hotpepper` | 姉妹アプリ（旅食Navi）用のホットペッパー API 中継。KV は使わない |
@@ -157,7 +157,7 @@ KV の previews / results には、上流に無いものが入っている（こ
   時計回りに 22.5° 刻み、17 = 無風。艇はホームストレッチを左 → 右に走るので、5（右向き）が追い風、13（左向き）が向かい風。
 - 一度入れた展示・気象は、同じ日の間は次の回に引き継ぐ（`carryRicherExhibitions`。上流の行に展示・気象が入るのは
   遅れるため）。上流の行に展示が入ったら（展示の艇数が同じになったら）上流の行を使う。その時も、Worker が公式ページから
-  足した項目のうち上流の行に無いもの（`racer_propeller` / `racer_parts_replaced` / `racer_adjust_weight`）は艇ごとに残す。
+  足した項目のうち上流の行に無いもの（`racer_propeller` / `racer_parts_replaced` / `racer_adjust_weight` / `racer_absent`）は艇ごとに残す。
   調整重量は、上流では `racer_weight_adjustment` という名前。アプリはどちらの名前でも読み、両方ある時は Worker が
   展示の時に読んだ値を使う（上流が展示の前に取った値とは、まれに 0.5kg ほど違う）。
 - `refreshAll()` の結果の `exhibition_scrape.weather` は、その回に気象も入れられたレース数。展示は入るのに 0 が続く時は、

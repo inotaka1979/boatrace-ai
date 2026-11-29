@@ -172,7 +172,7 @@ function _racerTodayCard(info, now) {
     var cls = 'fav-st';
     if (s.kind === 'done' && s.place && s.place <= 3) cls += ' res-' + s.place;
     else if (s.kind === 'open' && s.mins != null && s.mins <= 5) cls += ' soon-urgent';
-    else if (s.kind === 'cancel') cls += ' c-danger';
+    else if (s.kind === 'cancel' || s.kind === 'absent') cls += ' c-danger';
     rows +=
       '<div class="fav-row' +
       (s.kind === 'open' ? '' : ' done') +

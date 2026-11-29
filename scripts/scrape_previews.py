@@ -289,6 +289,11 @@ def parse_beforeinfo(html):
                 except (ValueError, IndexError):
                     pass
 
+        # 2026-11-29: 欠場の艇は、tbody の class に is-miss が付く（展示タイムなどの欄は空白で、スタート展示の
+        #   表にも出ない）。absent を付け、進入は枠番の既定値を入れずに None にする。それまでは欠場の艇にも
+        #   進入 = 枠番を入れていたので、1 号艇が欠場だと 1 号艇と 2 号艇の両方が「進入 1」になっていた。
+        tbody = row.find_parent("tbody")
+        absent = bool(tbody is not None and "is-miss" in (tbody.get("class") or []))
         boats[bn] = {
             "exhibition_time": et,
             "tilt": tilt,
@@ -296,8 +301,10 @@ def parse_beforeinfo(html):
             "parts_replaced": parts_replaced,
             "adjust_weight": adj_weight,
             "start_timing": None,
-            "course": bn,  # デフォルトは枠番=コース
+            "course": None if absent else bn,  # デフォルトは枠番=コース（欠場は None）
         }
+        if absent:
+            boats[bn]["absent"] = True
 
     if not boats:
         return None
@@ -637,6 +644,9 @@ async def scrape_race(session, limiter, sid, rno, date_str, action, close_min=No
                         "racer_parts_replaced": data.get("parts_replaced", ""),
                         "racer_adjust_weight": data.get("adjust_weight", 0.0),
                     }
+                    # 2026-11-29: 欠場（公式ページの is-miss）。欠場の時だけ付ける
+                    if data.get("absent"):
+                        result_data["boats"][str(bn)]["racer_absent"] = True
                 # 2026-11-27: 気象は、展示が出ていて、そのレースの締切前の計測値だと分かる時だけ入れる
                 if weather_fits_race(weather_as_of(html), rno, close_min):
                     weather = parse_weather(html)

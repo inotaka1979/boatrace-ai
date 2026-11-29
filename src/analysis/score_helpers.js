@@ -10,7 +10,9 @@
 //   getRacerCourseStats / COURSE_WIN_RATE 等 (score_boat.js と同じ globals)。
 //
 // Public: seriesAdjustmentScore / tideScore / windBucketKey / windScoreDelta / windBucketLabel /
-//   previewRanks / exhibitionTimeOf / exhibitionStOf / stDivergenceScore / selfStyleScore
+//   previewRanks / exhibitionTimeOf / exhibitionStOf / stDivergenceScore / selfStyleScore /
+//   raceAbsentBoats / absentBoatList / raceRunners / raceFrames / frameOfBoat / previewWithoutBoats /
+//   previewBoatWithFrame
 
 'use strict';
 
@@ -105,7 +107,8 @@ function windBucketLabel(key) {
 //   「ST 1 位」になっていた（2 号艇 +4・3 号艇 +2、A1 の 5・6 号艇は「展示下位」−4）。本番の応答で、1 号艇の
 //   1 着確率が平均 5 ポイント高く出ていた（docs/BACKTEST.md「展示が届く前の加点」）。
 //
-//   4 艇以上に届いている時は、これまでどおり 6 艇を並べる（届いていない艇 = 欠場など = は最下位）。
+//   4 艇以上に届いている時は、これまでどおり 6 艇を並べる（届いていない艇は最下位）。欠場の艇は、予想では
+//   この関数に渡す前に外す（下の raceAbsentBoats / previewWithoutBoats）。
 var PREVIEW_RANK_MIN_BOATS = 4;
 var PREVIEW_VALUE_MISSING = 99;
 
@@ -229,6 +232,126 @@ function selfStyleScore(rid, course, _courseStats) {
   }
   return { score: 0 };
 }
+// ─── 欠場（2026-11-29）───────────────────────────────────────
+//   番組表には、欠場になった選手も 6 艇のまま載っている（上流の番組表に欠場の欄は無い）。それまでは欠場の艇も
+//   採点して印と買い目に入れていた（2026-11-29 鳴門 12R: 1 号艇が欠場。展示は 2〜6 号艇の 5 艇で、2 号艇が
+//   1 コース。予想は 1 号艇も 1 コースとして採点していた）。
+//
+//   欠場の見分け方（どれか 1 つ）:
+//   1. 番組表の艇の racer_absent（scripts/scrape_programs.py が、公式の出走表の is-miss を読んだもの）
+//   2. previews の艇の racer_absent（Worker / scripts/scrape_previews.py が、公式の直前情報の is-miss を読んだもの）
+//   3. 展示タイムが PREVIEW_RANK_MIN_BOATS 艇以上に届いていて、その艇だけ届いていない
+//      上流の過去 181 日（2026-06-01〜11-28・展示が 4 艇以上ある 27,844 レース）で確かめた: 展示タイムの無い
+//      281 艇はすべて欠場（結果の着順コード 16）で、展示タイムのある 166,783 艇に欠場は無い。欠場 282 艇のうち
+//      拾えないのは、展示が 1 艇も届かなかったレースの 1 艇だけ。うち 16 艇は ST はある（スタート展示の後に欠場）
+//      ので、ST の有無は条件にしない。
+//   4. 結果の着順コード RESULT_PLACE_ABSENT（上流の結果。res を渡した時だけ）
+//
+//   予想（predictRace / predictRaceProgram）は 1〜3 だけを使う（res を渡さない）。Web Worker には結果を
+//   送っていないので、main と同じ入力にするため。4 は画面の表示（終わったレース）が使う。
+var RESULT_PLACE_ABSENT = 16;
+
+// prog = 番組表の 1 レース（boats は配列）/ prev = previews の 1 レース（boats は艇番がキー）/ res = 結果の 1 レース。
+//   返り値: { 艇番: true }（欠場がいなければ {}）
+function raceAbsentBoats(prog, prev, res) {
+  var out = {};
+  var i, bn, b;
+  var pb = prog && Array.isArray(prog.boats) ? prog.boats : [];
+  for (i = 0; i < pb.length; i++) {
+    if (pb[i] && pb[i].racer_absent) out[pb[i].racer_boat_number] = true;
+  }
+  var vb = prev && prev.boats && !Array.isArray(prev.boats) ? prev.boats : null;
+  if (vb) {
+    var have = 0;
+    for (bn = 1; bn <= 6; bn++) {
+      if (exhibitionTimeOf(vb[String(bn)]) < PREVIEW_VALUE_MISSING) have++;
+    }
+    for (bn = 1; bn <= 6; bn++) {
+      b = vb[String(bn)];
+      if (b && b.racer_absent) out[bn] = true;
+      else if (have >= PREVIEW_RANK_MIN_BOATS && exhibitionTimeOf(b) >= PREVIEW_VALUE_MISSING) out[bn] = true;
+    }
+  }
+  var rb = res && Array.isArray(res.boats) ? res.boats : [];
+  for (i = 0; i < rb.length; i++) {
+    if (rb[i] && rb[i].racer_place_number === RESULT_PLACE_ABSENT) out[rb[i].racer_boat_number] = true;
+  }
+  return out;
+}
+
+// raceAbsentBoats の返り値 → 艇番の配列（小さい順）。欠場がいなければ []
+function absentBoatList(absent) {
+  var out = [];
+  for (var bn = 1; bn <= 6; bn++) {
+    if (absent && absent[bn]) out.push(bn);
+  }
+  return out;
+}
+
+// 出走する艇（番組表の艇から欠場を除いたもの。並びは番組表のまま）
+function raceRunners(boats, absent) {
+  if (!Array.isArray(boats)) return [];
+  return boats.filter(function (b) {
+    return b && !absent[b.racer_boat_number];
+  });
+}
+
+// 枠（= 出走する艇の中で、内から何番目か）。{ 艇番: 1 始まり }。6 艇そろっていれば艇番と同じ。
+//   欠場があると、外の艇は内へ詰めて進入する（1 号艇が欠場なら 2 号艇が 1 コース）。進入の予測・「前付け」の判定・
+//   展示の無い時の進入は、艇番ではなくこの枠で考える。
+function raceFrames(boats) {
+  var nums = [];
+  (Array.isArray(boats) ? boats : []).forEach(function (b) {
+    if (b && b.racer_boat_number >= 1) nums.push(b.racer_boat_number);
+  });
+  nums.sort(function (a, b) {
+    return a - b;
+  });
+  var out = {};
+  for (var i = 0; i < nums.length; i++) {
+    if (out[nums[i]] == null) out[nums[i]] = i + 1;
+  }
+  return out;
+}
+
+// 1 艇の枠（raceFrames を 1 艇分だけ）。boats に無い艇番は、それより内にいる艇の数 + 1。
+function frameOfBoat(boats, bn) {
+  if (!Array.isArray(boats)) return bn;
+  var f = 1;
+  for (var i = 0; i < boats.length; i++) {
+    if (boats[i] && boats[i].racer_boat_number < bn) f++;
+  }
+  return f;
+}
+
+// 進入の値が無い艇に、枠を進入として持たせた写しを返す（進入の値があれば pv をそのまま返す）。
+//   L2 の特徴量 (utils/features.js) は、進入の値が無いと艇番をコースとして使う。欠場のあるレースでは
+//   艇番ではなく枠を使わせるために、これを渡す。pv が無い時は、進入だけを持つ行になる（ほかの特徴量は、
+//   pv が無い時と同じ値になる）。
+function previewBoatWithFrame(pv, bn, frame) {
+  if (pv && pv.racer_course_number != null) return pv;
+  var out = { racer_boat_number: bn };
+  if (pv) {
+    for (var k in pv) out[k] = pv[k];
+  }
+  out.racer_course_number = frame;
+  return out;
+}
+
+// previews の 1 レースから、欠場の艇を除いた写しを作る（元の行は変えない）。気象などほかの欄はそのまま。
+//   スタート展示に出た後で欠場になった艇は ST と進入を持つので、残すと展示の順位に入ってしまう。
+function previewWithoutBoats(prev, absent) {
+  if (!prev || !prev.boats || Array.isArray(prev.boats)) return prev;
+  var nb = {};
+  for (var k in prev.boats) {
+    if (!absent[k]) nb[k] = prev.boats[k];
+  }
+  var out = {};
+  for (var f in prev) out[f] = prev[f];
+  out.boats = nb;
+  return out;
+}
+
 /**
  * FA-7: `{prob:number}` の配列を Σprob=1 に再正規化する（in-place）。
  *
@@ -265,3 +388,10 @@ globalThis.exhibitionTimeOf = exhibitionTimeOf;
 globalThis.exhibitionStOf = exhibitionStOf;
 globalThis.stDivergenceScore = stDivergenceScore;
 globalThis.selfStyleScore = selfStyleScore;
+globalThis.raceAbsentBoats = raceAbsentBoats;
+globalThis.absentBoatList = absentBoatList;
+globalThis.previewBoatWithFrame = previewBoatWithFrame;
+globalThis.raceRunners = raceRunners;
+globalThis.raceFrames = raceFrames;
+globalThis.frameOfBoat = frameOfBoat;
+globalThis.previewWithoutBoats = previewWithoutBoats;

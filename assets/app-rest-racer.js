@@ -283,7 +283,7 @@
       var cls = "fav-st";
       if (s.kind === "done" && s.place && s.place <= 3) cls += " res-" + s.place;
       else if (s.kind === "open" && s.mins != null && s.mins <= 5) cls += " soon-urgent";
-      else if (s.kind === "cancel") cls += " c-danger";
+      else if (s.kind === "cancel" || s.kind === "absent") cls += " c-danger";
       rows += '<div class="fav-row' + (s.kind === "open" ? "" : " done") + '" role="button" tabindex="0" data-action="openRace" data-arg-sid="' + e.sid + '" data-arg-rn="' + e.rno + '"><span class="fav-time">' + escText(e.hm) + "</span><span><b>" + e.rno + 'R</b></span><span class="fav-who">' + (typeof boatBadge === "function" ? boatBadge(e.boat) : e.boat) + " " + e.boat + "\u53F7\u8247" + ai + '</span><span class="' + cls + '">' + escText(s.text || "\u767A\u58F2\u4E2D") + "</span></div>";
     });
     return '<div class="card"><div class="sec-title">\u672C\u65E5\u306E\u51FA\u8D70 <span class="sec-src">' + src + "</span></div>" + rows + _racerSeriesHtml(info) + "</div>";

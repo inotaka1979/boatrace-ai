@@ -29,6 +29,24 @@ function predictRaceProgram(sid, raceNum) {
   var boats = race.boats;
   if (!Array.isArray(boats)) return null;
 
+  // 2026-11-29: 欠場の艇を外す（predict_race.js と同じ。番組表だけの予想でも、出走しない艇には印を付けない）。
+  //   previews は、欠場を見分けるためだけに読む（展示・気象は、これまでどおり採点に使わない）。
+  var _pvRow = null;
+  if (typeof previewData !== 'undefined' && previewData && previewData[String(sid)]) {
+    _pvRow = previewData[String(sid)][String(raceNum)] || null;
+  }
+  var absentList = absentBoatList(raceAbsentBoats(race, _pvRow));
+  var frames = null;
+  if (absentList.length) {
+    var _absent = {};
+    absentList.forEach(function (n) {
+      _absent[n] = true;
+    });
+    boats = raceRunners(boats, _absent);
+    frames = raceFrames(boats);
+  }
+  if (boats.length < 2) return null;
+
   // preview=null, weather=null で scoreBoatV2 を呼ぶ → E(展示)とF(風)がスキップ
   // X3: 出走表段階でも進入予測を効かせる
   var predictedEntries = predictEntryCourses(boats, sid);
@@ -50,7 +68,9 @@ function predictRaceProgram(sid, raceNum) {
     var l1s = l1scores.find(function (s) {
       return s.boat === b.racer_boat_number;
     });
-    return getL2Features(b, null, null, l1s ? l1s.etRank : 5, 5, sid);
+    // 欠場のあるレースは、枠を進入として渡す（predict_race.js と同じ）
+    var pvL2 = frames ? previewBoatWithFrame(null, b.racer_boat_number, frames[b.racer_boat_number]) : null;
+    return getL2Features(b, pvL2, null, l1s ? l1s.etRank : 5, 5, sid);
   });
   var l2probs = l2Predict(features6);
 
@@ -132,7 +152,9 @@ function predictRaceProgram(sid, raceNum) {
     typeLabel = '混戦';
   }
 
-  return { marks: finalProbs, raceType: raceType, typeLabel: typeLabel, confidence: Math.round(topProb * 100) };
+  var out = { marks: finalProbs, raceType: raceType, typeLabel: typeLabel, confidence: Math.round(topProb * 100) };
+  if (absentList.length) out.absent = absentList; // 欠場の艇番（いる時だけ）
+  return out;
 }
 
 // globalThis export (REST_ONLY)

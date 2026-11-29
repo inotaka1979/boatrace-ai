@@ -86,7 +86,8 @@ function extractFn(name) {
 function appCtx() {
   const ctx = { previewData: null, programData: null };
   vm.createContext(ctx);
-  vm.runInContext(extractFn('_previewRichness') + '\n' + extractFn('_mergePreviewIndex'), ctx);
+  // 2026-11-29: _mergePreviewIndex は欠場の印を残すために今日の日付 (_todayIsoDate) を読む（test_absent_boats.js）
+  vm.runInContext(extractFn('_previewRichness') + '\n' + extractFn('_todayIsoDate') + '\n' + extractFn('_mergePreviewIndex'), ctx);
   return ctx;
 }
 const idx = (n) => ({ boats: exh(n) });

@@ -1466,6 +1466,11 @@ var _pvLiveLastAt={};
 // preview が無い / boats に展示タイムが1つも無ければ補完対象。
 /* MOVED: function _isPreviewIncomplete */
 /* MOVED: function _loadPreviewLive */
+// 今日 (JST) の "YYYY-MM-DD"（previews の race_date と同じ形）
+/* MOVED: function _todayIsoDate */
+// 2026-11-29: 欠場の艇番 (list) を previewData に書く。新しく印を付けた艇があれば true。
+//   その行がまだ無ければ、欠場の艇だけの行を作る（展示・気象は後から届いた分が足される）。
+/* MOVED: function _notePreviewAbsent */
 // 展示窓(締切-45分〜+15分)で展示情報が欠けるレースを締切が近い順に最大 N 件補完。
 /* MOVED: function _sweepMissingPreviews */
 // 結果と直前情報の取りこぼしをまとめて補完(critical 側の呼出を 1 本化して bundle 予算を維持)。
@@ -2836,7 +2841,7 @@ window.addEventListener('unhandledrejection', function(e){
           return bs[k];
         });
       const hasExh = bs.some(function(b) {
-        return b && (b.racer_exhibition_time || 0) > 0;
+        return b && ((b.racer_exhibition_time || 0) > 0 || b.racer_absent);
       });
       return hasWeather || hasExh;
     });
@@ -3773,6 +3778,7 @@ var _backfillTimer = null;
           if (bt2 && bt2.racer_boat_number) boatMap[bt2.racer_boat_number] = bt2;
         });
         var activePredMarks = dispPred ? dispPred.marks : progPred ? progPred.marks : null;
+        var absentBoats = progPred && progPred.absent || [];
         for (var bn = 1; bn <= 6; bn++) {
           var bt = boatMap[bn];
           if (!bt) {
@@ -3780,6 +3786,10 @@ var _backfillTimer = null;
             continue;
           }
           var racerName = escText(bt.racer_name || "");
+          if (absentBoats.indexOf(bn) >= 0) {
+            html += '<td class="racer-cell absent"><s>' + racerName + "</s><br>\u6B20\u5834</td>";
+            continue;
+          }
           var isTop = activePredMarks && activePredMarks[0] && activePredMarks[0].boat === bn;
           var nameClass = isTop ? "name-bold" : "";
           var markStr = isTop ? "\u25CE " : "";

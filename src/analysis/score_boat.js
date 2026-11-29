@@ -12,7 +12,8 @@
 //   _resolveCourse / _computeClassAttenuation / _classCourseMult
 //   _computeRaceScenario / getStadiumCourseWinRate / getRacerCourseWinRate
 //   getRacerCourseStyle / getRacerForm / motorScoreNormalized / pf / pairwiseScore
-//   selfStyleScore / seriesAdjustmentScore / exhibitionZScore / windScoreDelta / windBucketKey / windBucketLabel
+//   selfStyleScore / seriesAdjustmentScore / exhibitionZScore / windScoreDelta / windBucketKey / windBucketLabel /
+//   frameOfBoat
 //   STADIUMS / COURSE_WIN_RATE / COURSE_MULTIPLIER / DEFAULT_COURSE_TECHNIQUE / ...
 // これらは canonical assets/app.js の top-level 宣言なので globalThis 経由で
 // runtime に届く。Phase 4 JSDoc strict 対象外 (jsconfig.json include に含めない)。
@@ -30,11 +31,15 @@ function scoreBoatV2(boat, preview, weather, allBoats, allPreviews, sid, predict
   var reasons = [];
   var risks = [];
   var bn = boat.racer_boat_number;
+  // 2026-11-29: 枠 = 出走する艇（allBoats）の中で、内から何番目か（score_helpers.js の frameOfBoat）。6 艇そろって
+  //   いれば艇番と同じ。欠場があると外の艇は内へ詰めるので（1 号艇が欠場なら 2 号艇が 1 コース）、「枠なり」の
+  //   進入・前付けの判定は、艇番ではなく枠で考える。allBoats と allPreviews は、欠場を除いたものが渡される。
+  var frame = frameOfBoat(allBoats, bn);
   // PC-2b: 進入コース解決を _resolveCourse に委譲
-  var resolved = _resolveCourse(boat, preview, predictedEntries);
+  var resolved = _resolveCourse(boat, preview, predictedEntries, frame);
   var course = resolved.course;
   var entryConf = resolved.entryConf;
-  if (resolved.source === 'predicted' && course !== bn && entryConf >= 0.6) {
+  if (resolved.source === 'predicted' && course !== frame && entryConf >= 0.6) {
     reasons.push('進入予想: ' + bn + '枠→' + course + 'コース(' + (entryConf * 100).toFixed(0) + '%)');
   }
   var rid = boat.racer_number || 0;
@@ -50,9 +55,9 @@ function scoreBoatV2(boat, preview, weather, allBoats, allPreviews, sid, predict
   // P1-A2: 進入予想の二値判定をやめ、entryConf による加重平均化
   //   予想コースと枠コースの coursePt を信頼度で smooth に補間。
   //   データ蓄積に応じて段階的に予想を反映できる（旧: 0.6閾値で binary 切替）
-  if (resolved.source === 'predicted' && course !== bn && entryConf > 0 && entryConf < 1) {
-    var scwrFrame = getStadiumCourseWinRate(String(sid), bn);
-    var classCMFrame = _classCourseMult(boat.racer_class_number, bn);
+  if (resolved.source === 'predicted' && course !== frame && entryConf > 0 && entryConf < 1) {
+    var scwrFrame = getStadiumCourseWinRate(String(sid), frame);
+    var classCMFrame = _classCourseMult(boat.racer_class_number, frame);
     var ptPred = scwr * COURSE_MULTIPLIER * attn * classCM;
     var ptFrame = scwrFrame * COURSE_MULTIPLIER * attn * classCMFrame;
     coursePt = ptPred * entryConf + ptFrame * (1 - entryConf);
@@ -86,10 +91,11 @@ function scoreBoatV2(boat, preview, weather, allBoats, allPreviews, sid, predict
   }
 
   if (preview && preview.racer_course_number != null) {
-    if (bn > course) {
+    // 枠より内に入った = 前付け。欠場で内へ詰めただけ（2 号艇が 1 コース）は、枠どおりなので当たらない。
+    if (frame > course) {
       score += 3;
       reasons.push('前付け成功(' + bn + '→' + course + 'コース)');
-    } else if (bn < course) {
+    } else if (frame < course) {
       score -= 2;
       risks.push('押し出され(' + bn + '→' + course + 'コース)');
     }
@@ -125,11 +131,11 @@ function scoreBoatV2(boat, preview, weather, allBoats, allPreviews, sid, predict
     for (var ci = 1; ci <= 6; ci++) {
       if (ci === bn) continue;
       var cpv = allPreviews.boats[String(ci)];
-      var cCourse = cpv && cpv.racer_course_number != null ? cpv.racer_course_number : ci;
       var cBoat = allBoats.find(function (b) {
         return b.racer_boat_number === ci;
       });
-      if (!cBoat) continue;
+      if (!cBoat) continue; // 出走しない艇（欠場）
+      var cCourse = cpv && cpv.racer_course_number != null ? cpv.racer_course_number : frameOfBoat(allBoats, ci);
       var cRid = cBoat.racer_number || 0;
       var style = getRacerCourseStyle(cRid, cCourse);
       if (!style) {

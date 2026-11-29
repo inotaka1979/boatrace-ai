@@ -674,14 +674,15 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
   function _computeRaceScenario(allBoats, allPreviews, sid, raceHour) {
     if (!Array.isArray(allBoats)) return null;
     var attackProbs = [0, 0, 0, 0, 0, 0, 0];
+    var byFrame = {};
+    var frames = raceFrames(allBoats);
+    allBoats.forEach(function(b) {
+      if (b && frames[b.racer_boat_number] != null && !byFrame[frames[b.racer_boat_number]])
+        byFrame[frames[b.racer_boat_number]] = b;
+    });
     for (var c = 2; c <= 6; c++) {
-      var bt = allBoats.find(function(b) {
-        return b.racer_boat_number === c;
-      });
-      if (!bt) {
-        attackProbs[c] = 0.1;
-        continue;
-      }
+      var bt = byFrame[c];
+      if (!bt) continue;
       var rid = bt.racer_number || 0;
       var style = getRacerCourseStyle(rid, c) || DEFAULT_COURSE_TECHNIQUE[c];
       if (!style) {
@@ -707,6 +708,7 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
         var outsideMakuriFactor = phase === "high" ? 0.85 : phase === "low" ? 1.15 : 1;
         if (outsideMakuriFactor !== 1) {
           for (var k = 4; k <= 6; k++) {
+            if (!byFrame[k]) continue;
             attackProbs[k] *= outsideMakuriFactor;
             if (attackProbs[k] < 0.02) attackProbs[k] = 0.02;
             if (attackProbs[k] > 0.55) attackProbs[k] = 0.55;
@@ -720,7 +722,7 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
     if (nigeSuccess > 0.95) nigeSuccess = 0.95;
     return { nigeSuccess, attackProbs };
   }
-  function _resolveCourse(boat, preview, predictedEntries) {
+  function _resolveCourse(boat, preview, predictedEntries, frame) {
     var bn = boat.racer_boat_number;
     if (preview && preview.racer_course_number != null) {
       return { course: preview.racer_course_number, entryConf: 1, source: "preview" };
@@ -732,6 +734,7 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
         source: "predicted"
       };
     }
+    if (frame != null) return { course: frame, entryConf: 1, source: "frame" };
     return { course: preview ? preview.racer_boat_number : bn, entryConf: 1, source: "frame" };
   }
   function getL2FeaturesV1(boat, preview, weather, etRank, stRank, sid) {
@@ -782,8 +785,9 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
     var wlen = w.length;
     var prior = COURSE_LOG_PRIOR;
     var bias = L2_BIAS;
-    var logits = new Array(6);
-    for (var b = 0; b < 6; b++) {
+    var n = features6.length;
+    var logits = new Array(n);
+    for (var b = 0; b < n; b++) {
       var feat = features6[b];
       var c = Math.round((feat[3] || 0) * 6);
       if (!(c >= 1 && c <= 6)) c = b + 1;
@@ -800,7 +804,7 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
   function l2Update(features6, winnerIdx) {
     var probs = l2Predict(features6);
     var lr = L2_LR0 / (1 + l2trainStep / L2_LR_TAU);
-    for (var b = 0; b < 6; b++) {
+    for (var b = 0; b < features6.length; b++) {
       var target = b === winnerIdx ? 1 : 0;
       var err = probs[b] - target;
       for (var i = 0; i < l2weights.length; i++) {
@@ -1024,6 +1028,87 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
     }
     return { score: 0 };
   }
+  var RESULT_PLACE_ABSENT = 16;
+  function raceAbsentBoats(prog, prev, res) {
+    var out = {};
+    var i, bn, b;
+    var pb = prog && Array.isArray(prog.boats) ? prog.boats : [];
+    for (i = 0; i < pb.length; i++) {
+      if (pb[i] && pb[i].racer_absent) out[pb[i].racer_boat_number] = true;
+    }
+    var vb = prev && prev.boats && !Array.isArray(prev.boats) ? prev.boats : null;
+    if (vb) {
+      var have = 0;
+      for (bn = 1; bn <= 6; bn++) {
+        if (exhibitionTimeOf(vb[String(bn)]) < PREVIEW_VALUE_MISSING) have++;
+      }
+      for (bn = 1; bn <= 6; bn++) {
+        b = vb[String(bn)];
+        if (b && b.racer_absent) out[bn] = true;
+        else if (have >= PREVIEW_RANK_MIN_BOATS && exhibitionTimeOf(b) >= PREVIEW_VALUE_MISSING) out[bn] = true;
+      }
+    }
+    var rb = res && Array.isArray(res.boats) ? res.boats : [];
+    for (i = 0; i < rb.length; i++) {
+      if (rb[i] && rb[i].racer_place_number === RESULT_PLACE_ABSENT) out[rb[i].racer_boat_number] = true;
+    }
+    return out;
+  }
+  function absentBoatList(absent) {
+    var out = [];
+    for (var bn = 1; bn <= 6; bn++) {
+      if (absent && absent[bn]) out.push(bn);
+    }
+    return out;
+  }
+  function raceRunners(boats, absent) {
+    if (!Array.isArray(boats)) return [];
+    return boats.filter(function(b) {
+      return b && !absent[b.racer_boat_number];
+    });
+  }
+  function raceFrames(boats) {
+    var nums = [];
+    (Array.isArray(boats) ? boats : []).forEach(function(b) {
+      if (b && b.racer_boat_number >= 1) nums.push(b.racer_boat_number);
+    });
+    nums.sort(function(a, b) {
+      return a - b;
+    });
+    var out = {};
+    for (var i = 0; i < nums.length; i++) {
+      if (out[nums[i]] == null) out[nums[i]] = i + 1;
+    }
+    return out;
+  }
+  function frameOfBoat(boats, bn) {
+    if (!Array.isArray(boats)) return bn;
+    var f = 1;
+    for (var i = 0; i < boats.length; i++) {
+      if (boats[i] && boats[i].racer_boat_number < bn) f++;
+    }
+    return f;
+  }
+  function previewBoatWithFrame(pv, bn, frame) {
+    if (pv && pv.racer_course_number != null) return pv;
+    var out = { racer_boat_number: bn };
+    if (pv) {
+      for (var k in pv) out[k] = pv[k];
+    }
+    out.racer_course_number = frame;
+    return out;
+  }
+  function previewWithoutBoats(prev, absent) {
+    if (!prev || !prev.boats || Array.isArray(prev.boats)) return prev;
+    var nb = {};
+    for (var k in prev.boats) {
+      if (!absent[k]) nb[k] = prev.boats[k];
+    }
+    var out = {};
+    for (var f in prev) out[f] = prev[f];
+    out.boats = nb;
+    return out;
+  }
   function _renormalizeProbs(list) {
     if (!Array.isArray(list) || !list.length) return list;
     var s = 0;
@@ -1048,6 +1133,13 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
   globalThis.exhibitionStOf = exhibitionStOf;
   globalThis.stDivergenceScore = stDivergenceScore;
   globalThis.selfStyleScore = selfStyleScore;
+  globalThis.raceAbsentBoats = raceAbsentBoats;
+  globalThis.absentBoatList = absentBoatList;
+  globalThis.previewBoatWithFrame = previewBoatWithFrame;
+  globalThis.raceRunners = raceRunners;
+  globalThis.raceFrames = raceFrames;
+  globalThis.frameOfBoat = frameOfBoat;
+  globalThis.previewWithoutBoats = previewWithoutBoats;
   var WIND_NOTE_RISK = -2;
   var WIND_NOTE_REASON = 3;
   function scoreBoatV2(boat, preview, weather, allBoats, allPreviews, sid, predictedEntries, rno) {
@@ -1055,10 +1147,11 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
     var reasons = [];
     var risks = [];
     var bn = boat.racer_boat_number;
-    var resolved = _resolveCourse(boat, preview, predictedEntries);
+    var frame = frameOfBoat(allBoats, bn);
+    var resolved = _resolveCourse(boat, preview, predictedEntries, frame);
     var course = resolved.course;
     var entryConf = resolved.entryConf;
-    if (resolved.source === "predicted" && course !== bn && entryConf >= 0.6) {
+    if (resolved.source === "predicted" && course !== frame && entryConf >= 0.6) {
       reasons.push("\u9032\u5165\u4E88\u60F3: " + bn + "\u67A0\u2192" + course + "\u30B3\u30FC\u30B9(" + (entryConf * 100).toFixed(0) + "%)");
     }
     var rid = boat.racer_number || 0;
@@ -1067,9 +1160,9 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
     var attn = _computeClassAttenuation(allBoats);
     var classCM = _classCourseMult(boat.racer_class_number, course);
     var coursePt;
-    if (resolved.source === "predicted" && course !== bn && entryConf > 0 && entryConf < 1) {
-      var scwrFrame = getStadiumCourseWinRate(String(sid), bn);
-      var classCMFrame = _classCourseMult(boat.racer_class_number, bn);
+    if (resolved.source === "predicted" && course !== frame && entryConf > 0 && entryConf < 1) {
+      var scwrFrame = getStadiumCourseWinRate(String(sid), frame);
+      var classCMFrame = _classCourseMult(boat.racer_class_number, frame);
       var ptPred = scwr * COURSE_MULTIPLIER * attn * classCM;
       var ptFrame = scwrFrame * COURSE_MULTIPLIER * attn * classCMFrame;
       coursePt = ptPred * entryConf + ptFrame * (1 - entryConf);
@@ -1100,10 +1193,10 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
       }
     }
     if (preview && preview.racer_course_number != null) {
-      if (bn > course) {
+      if (frame > course) {
         score += 3;
         reasons.push("\u524D\u4ED8\u3051\u6210\u529F(" + bn + "\u2192" + course + "\u30B3\u30FC\u30B9)");
-      } else if (bn < course) {
+      } else if (frame < course) {
         score -= 2;
         risks.push("\u62BC\u3057\u51FA\u3055\u308C(" + bn + "\u2192" + course + "\u30B3\u30FC\u30B9)");
       }
@@ -1136,11 +1229,11 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
       for (var ci = 1; ci <= 6; ci++) {
         if (ci === bn) continue;
         var cpv = allPreviews.boats[String(ci)];
-        var cCourse = cpv && cpv.racer_course_number != null ? cpv.racer_course_number : ci;
         var cBoat = allBoats.find(function(b) {
           return b.racer_boat_number === ci;
         });
         if (!cBoat) continue;
+        var cCourse = cpv && cpv.racer_course_number != null ? cpv.racer_course_number : frameOfBoat(allBoats, ci);
         var cRid = cBoat.racer_number || 0;
         var style = getRacerCourseStyle(cRid, cCourse);
         if (!style) {
@@ -1436,11 +1529,12 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
     return { dist, scenarios: sc };
   }
   function predictEntryCourses(boats, sid) {
+    var frames = raceFrames(boats);
     var dists = boats.map(function(b) {
       return {
         boat: b.racer_boat_number,
         rid: b.racer_number,
-        dist: getEntryDist(b.racer_number, b.racer_boat_number, sid)
+        dist: getEntryDist(b.racer_number, frames[b.racer_boat_number] || b.racer_boat_number, sid)
       };
     });
     var permutations = [];
@@ -1454,7 +1548,9 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
         perm(rest, current.concat([arr[i2]]));
       }
     }
-    perm([1, 2, 3, 4, 5, 6], []);
+    var courses = [];
+    for (var ci = 1; ci <= dists.length; ci++) courses.push(ci);
+    perm(courses, []);
     var best = null, bestScore = -Infinity;
     permutations.forEach(function(p) {
       var s = 0;
@@ -1476,7 +1572,7 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
       var by = {};
       var c = {};
       boats.forEach(function(b) {
-        by[b.racer_boat_number] = b.racer_boat_number;
+        by[b.racer_boat_number] = frames[b.racer_boat_number] || b.racer_boat_number;
         c[b.racer_boat_number] = 0.5;
       });
       return { byBoat: by, conf: c };
@@ -1543,20 +1639,28 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
     });
     return ranked;
   }
-  function calcOddsDivergence(aiProbsByBoat, oddsWin) {
+  function calcOddsDivergence(aiProbsByBoat, oddsWin, absentList) {
     if (!oddsWin) return null;
+    var skip = {};
+    (absentList || []).forEach(function(n) {
+      skip[n] = true;
+    });
     var have = 0;
+    var need = 0;
     for (var bc = 1; bc <= 6; bc++) {
+      if (skip[bc]) continue;
+      need++;
       if (oddsWin[String(bc)] > 0) have++;
     }
-    if (have < 6) return null;
+    if (have < need || !need) return null;
     var sumInv = 0;
     for (var b = 1; b <= 6; b++) {
-      if (oddsWin[String(b)]) sumInv += 1 / oddsWin[String(b)];
+      if (!skip[b] && oddsWin[String(b)]) sumInv += 1 / oddsWin[String(b)];
     }
     if (sumInv === 0) return null;
     var result = {};
     for (var b2 = 1; b2 <= 6; b2++) {
+      if (skip[b2]) continue;
       var ai = aiProbsByBoat[b2 - 1] || 0;
       var market = oddsWin[String(b2)] ? 1 / oddsWin[String(b2)] / sumInv : 0;
       result[b2] = {
@@ -1829,6 +1933,18 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
     }
     var boats = race.boats;
     if (!Array.isArray(boats)) return null;
+    var absentList = absentBoatList(raceAbsentBoats(race, preview));
+    var frames = null;
+    if (absentList.length) {
+      var _absent = {};
+      absentList.forEach(function(n) {
+        _absent[n] = true;
+      });
+      boats = raceRunners(boats, _absent);
+      preview = previewWithoutBoats(preview, _absent);
+      frames = raceFrames(boats);
+    }
+    if (boats.length < 2) return null;
     var predictedEntries = null;
     if (!preview || !preview.boats || Object.keys(preview.boats).every(function(k) {
       return preview.boats[k].racer_course_number == null;
@@ -1862,6 +1978,7 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
         return s.boat === b.racer_boat_number;
       });
       var _stR = stRanks[b.racer_boat_number];
+      if (frames) pv = previewBoatWithFrame(pv, b.racer_boat_number, frames[b.racer_boat_number]);
       return getL2Features(b, pv, weather, l1s ? l1s.etRank : 5, _stR != null ? _stR : 5, sid, { allBoats: boats });
     });
     var l2probs = l2Predict(features6);
@@ -2023,8 +2140,9 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
         });
         aiByBoat.push(fp ? fp.prob : 0);
       }
-      bets.divergence = calcOddsDivergence(aiByBoat, raceOddsForEV.win);
+      bets.divergence = calcOddsDivergence(aiByBoat, raceOddsForEV.win, absentList);
     }
+    if (absentList.length) bets.absent = absentList;
     bets.raceType = raceType;
     bets.typeLabel = typeLabel;
     bets.typeCls = typeCls;
@@ -2689,20 +2807,30 @@ function batchLearnFromResults(input){
 
       // 2026-11-29: main の learning.js と同じく、順位は previewRanks（score_helpers.js）で決める
       //   （展示が 4 艇分そろっていない時は順位なし = 全艇 5）。
-      var _stRk = prev && prev.boats ? previewRanks(prev.boats, exhibitionStOf) : null;
-      var _etRk = prev && prev.boats ? previewRanks(prev.boats, exhibitionTimeOf) : null;
+      // 2026-11-29: main の learning.js と同じく、欠場の艇は学習に入れない（出走した艇だけで 1 着を当てる）。
+      var absent = raceAbsentBoats(prog, prev, race);
+      var lBoats = prog.boats, lPrev = prev, lFrames = null;
+      if(absentBoatList(absent).length){
+        lBoats = raceRunners(prog.boats, absent);
+        lPrev = previewWithoutBoats(prev, absent);
+        lFrames = raceFrames(lBoats);
+      }
+      if(lBoats.length < 2) continue;
+      var _stRk = lPrev && lPrev.boats ? previewRanks(lPrev.boats, exhibitionStOf) : null;
+      var _etRk = lPrev && lPrev.boats ? previewRanks(lPrev.boats, exhibitionTimeOf) : null;
       var stRanks = _stRk ? _stRk.rank : {};
       var etRanks = _etRk ? _etRk.rank : {};
       var weather = prev ? prev.weather || prev : null;
-      var features6 = prog.boats.map(function(b){
-        var pv = prev && prev.boats ? prev.boats[String(b.racer_boat_number)] : null;
+      var features6 = lBoats.map(function(b){
+        var pv = lPrev && lPrev.boats ? lPrev.boats[String(b.racer_boat_number)] : null;
+        if(lFrames) pv = previewBoatWithFrame(pv, b.racer_boat_number, lFrames[b.racer_boat_number]);
         // FIX (2026-08-11): etRanks/stRanks は 0 始まり。`||5` だと最速艇が最遅
         //   (rank 5) として学習されていた。main 側の learnFromResults
         //   (src/analysis/learning.js:162-163) と同じ `!= null` に揃える。
         var _etR = etRanks[b.racer_boat_number], _stR = stRanks[b.racer_boat_number];
-        return getL2Features(b, pv, weather, _etR != null ? _etR : 5, _stR != null ? _stR : 5, sid, { allBoats: prog.boats });   // 2026-11-20: main の learning.js と同じ
+        return getL2Features(b, pv, weather, _etR != null ? _etR : 5, _stR != null ? _stR : 5, sid, { allBoats: lBoats });   // 2026-11-20: main の learning.js と同じ
       });
-      var winnerIdx = prog.boats.findIndex(function(b){return b.racer_boat_number === winnerBoat});
+      var winnerIdx = lBoats.findIndex(function(b){return b.racer_boat_number === winnerBoat});
       if(winnerIdx >= 0){
         l2Update(features6, winnerIdx);
         l2learnedKeys[key] = 1;

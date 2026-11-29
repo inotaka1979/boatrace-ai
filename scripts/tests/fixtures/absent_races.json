@@ -1,0 +1,1295 @@
+{
+ "_note": "2026-11-29 の本番の応答から、欠場のあった 3 レース（公式ページで is-miss と「欠」を確認済み）。 programs = Worker の /api/programs（公式の出走表を取った行。取得は欠場の印を読む前なので racer_absent は無い）/ previews_upstream = 上流 (openapi) の行（欠場の艇は 展示タイム 0・ST と進入が null）/ previews_worker_old = 修正前の Worker が公式ページから読んだ行（欠場の艇にも進入 = 枠番が入っている。鳴門 12R と宮島 8R は 15 時ごろ、若松 8R は 21 時ごろの応答。若松は上流に展示も結果も無い場）/ results = 21 時ごろの /api/results（鳴門・宮島は上流の行 = 欠場の艇は着順コード 16。若松は Worker が公式ページから読んだ行 = 着順の付いた 5 艇だけ）。 scripts/tests/test_absent_boats.js・test_absent_worker.mjs・test_absent_scrapers.py が使う。",
+ "races": [
+  {
+   "name": "鳴門 12R",
+   "sid": 14,
+   "rno": 12,
+   "absent": [
+    1
+   ],
+   "finish": [
+    2,
+    4,
+    3
+   ],
+   "courses": {
+    "2": 1,
+    "3": 2,
+    "4": 3,
+    "5": 4,
+    "6": 5
+   }
+  },
+  {
+   "name": "宮島 8R",
+   "sid": 17,
+   "rno": 8,
+   "absent": [
+    2
+   ],
+   "finish": [
+    1,
+    3,
+    6
+   ],
+   "courses": {
+    "1": 1,
+    "3": 2,
+    "4": 3,
+    "5": 4,
+    "6": 5
+   }
+  },
+  {
+   "name": "若松 8R",
+   "sid": 20,
+   "rno": 8,
+   "absent": [
+    6
+   ],
+   "finish": [
+    3,
+    1,
+    2
+   ],
+   "courses": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5
+   }
+  }
+ ],
+ "programs": [
+  {
+   "race_stadium_number": 14,
+   "race_number": 12,
+   "race_date": "2026-11-29",
+   "race_closed_at": "2026-11-29 14:15:00",
+   "race_title": "ＲＶパークで快適　あらたえの湯なるみ丸杯競走",
+   "race_subtitle": "特選",
+   "race_distance": 1200,
+   "race_grade_number": 5,
+   "boats": [
+    {
+     "racer_boat_number": 1,
+     "racer_number": 4960,
+     "racer_name": "黒野 元基",
+     "racer_class_number": 1,
+     "racer_branch_name": "愛知",
+     "racer_birthplace": "愛知",
+     "racer_age": 30,
+     "racer_weight": 52,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.14,
+     "racer_national_top_1_percent": 7.46,
+     "racer_national_top_2_percent": 56.06,
+     "racer_national_top_3_percent": 71.97,
+     "racer_local_top_1_percent": 6.75,
+     "racer_local_top_2_percent": 43.75,
+     "racer_local_top_3_percent": 56.25,
+     "racer_assigned_motor_number": 23,
+     "racer_assigned_motor_top_2_percent": 25.19,
+     "racer_assigned_motor_top_3_percent": 43.51,
+     "racer_assigned_boat_number": 53,
+     "racer_assigned_boat_top_2_percent": 46.03,
+     "racer_assigned_boat_top_3_percent": 61.11
+    },
+    {
+     "racer_boat_number": 2,
+     "racer_number": 4950,
+     "racer_name": "高岡 竜也",
+     "racer_class_number": 1,
+     "racer_branch_name": "山口",
+     "racer_birthplace": "山口",
+     "racer_age": 33,
+     "racer_weight": 52,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.16,
+     "racer_national_top_1_percent": 6.25,
+     "racer_national_top_2_percent": 44.96,
+     "racer_national_top_3_percent": 62.79,
+     "racer_local_top_1_percent": 5.59,
+     "racer_local_top_2_percent": 36.73,
+     "racer_local_top_3_percent": 55.1,
+     "racer_assigned_motor_number": 13,
+     "racer_assigned_motor_top_2_percent": 40.16,
+     "racer_assigned_motor_top_3_percent": 64.57,
+     "racer_assigned_boat_number": 35,
+     "racer_assigned_boat_top_2_percent": 26.4,
+     "racer_assigned_boat_top_3_percent": 38.4
+    },
+    {
+     "racer_boat_number": 3,
+     "racer_number": 4593,
+     "racer_name": "小坂 宗司",
+     "racer_class_number": 2,
+     "racer_branch_name": "大阪",
+     "racer_birthplace": "兵庫",
+     "racer_age": 45,
+     "racer_weight": 52,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.17,
+     "racer_national_top_1_percent": 6.02,
+     "racer_national_top_2_percent": 43.08,
+     "racer_national_top_3_percent": 60.77,
+     "racer_local_top_1_percent": 5.85,
+     "racer_local_top_2_percent": 30,
+     "racer_local_top_3_percent": 60,
+     "racer_assigned_motor_number": 76,
+     "racer_assigned_motor_top_2_percent": 32.56,
+     "racer_assigned_motor_top_3_percent": 49.61,
+     "racer_assigned_boat_number": 50,
+     "racer_assigned_boat_top_2_percent": 40.94,
+     "racer_assigned_boat_top_3_percent": 55.12
+    },
+    {
+     "racer_boat_number": 4,
+     "racer_number": 4494,
+     "racer_name": "河合 佑樹",
+     "racer_class_number": 1,
+     "racer_branch_name": "静岡",
+     "racer_birthplace": "静岡",
+     "racer_age": 39,
+     "racer_weight": 52,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.15,
+     "racer_national_top_1_percent": 6.41,
+     "racer_national_top_2_percent": 42.72,
+     "racer_national_top_3_percent": 57.28,
+     "racer_local_top_1_percent": 8.28,
+     "racer_local_top_2_percent": 59.38,
+     "racer_local_top_3_percent": 81.25,
+     "racer_assigned_motor_number": 71,
+     "racer_assigned_motor_top_2_percent": 31.2,
+     "racer_assigned_motor_top_3_percent": 52,
+     "racer_assigned_boat_number": 79,
+     "racer_assigned_boat_top_2_percent": 31.34,
+     "racer_assigned_boat_top_3_percent": 48.51
+    },
+    {
+     "racer_boat_number": 5,
+     "racer_number": 4435,
+     "racer_name": "服部 達哉",
+     "racer_class_number": 2,
+     "racer_branch_name": "愛知",
+     "racer_birthplace": "愛知",
+     "racer_age": 40,
+     "racer_weight": 54.6,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.18,
+     "racer_national_top_1_percent": 5.48,
+     "racer_national_top_2_percent": 37.7,
+     "racer_national_top_3_percent": 54.92,
+     "racer_local_top_1_percent": 5.85,
+     "racer_local_top_2_percent": 38.46,
+     "racer_local_top_3_percent": 61.54,
+     "racer_assigned_motor_number": 26,
+     "racer_assigned_motor_top_2_percent": 34.81,
+     "racer_assigned_motor_top_3_percent": 51.11,
+     "racer_assigned_boat_number": 39,
+     "racer_assigned_boat_top_2_percent": 33.09,
+     "racer_assigned_boat_top_3_percent": 54.41
+    },
+    {
+     "racer_boat_number": 6,
+     "racer_number": 5199,
+     "racer_name": "垂水 悠",
+     "racer_class_number": 3,
+     "racer_branch_name": "徳島",
+     "racer_birthplace": "徳島",
+     "racer_age": 24,
+     "racer_weight": 54.7,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.11,
+     "racer_national_top_1_percent": 5.17,
+     "racer_national_top_2_percent": 37.76,
+     "racer_national_top_3_percent": 50,
+     "racer_local_top_1_percent": 5.2,
+     "racer_local_top_2_percent": 31.87,
+     "racer_local_top_3_percent": 50,
+     "racer_assigned_motor_number": 32,
+     "racer_assigned_motor_top_2_percent": 29.32,
+     "racer_assigned_motor_top_3_percent": 51.13,
+     "racer_assigned_boat_number": 51,
+     "racer_assigned_boat_top_2_percent": 41.41,
+     "racer_assigned_boat_top_3_percent": 59.38
+    }
+   ]
+  },
+  {
+   "race_stadium_number": 17,
+   "race_number": 8,
+   "race_date": "2026-11-29",
+   "race_closed_at": "2026-11-29 13:20:00",
+   "race_title": "第２３回日本モーターボート選手会会長賞",
+   "race_subtitle": "一般戦",
+   "race_distance": 1800,
+   "race_grade_number": 5,
+   "boats": [
+    {
+     "racer_boat_number": 1,
+     "racer_number": 3212,
+     "racer_name": "亀本 勇樹",
+     "racer_class_number": 3,
+     "racer_branch_name": "広島",
+     "racer_birthplace": "広島",
+     "racer_age": 64,
+     "racer_weight": 58.8,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.18,
+     "racer_national_top_1_percent": 4.18,
+     "racer_national_top_2_percent": 17.5,
+     "racer_national_top_3_percent": 28.75,
+     "racer_local_top_1_percent": 4.77,
+     "racer_local_top_2_percent": 25,
+     "racer_local_top_3_percent": 41.67,
+     "racer_assigned_motor_number": 12,
+     "racer_assigned_motor_top_2_percent": 10,
+     "racer_assigned_motor_top_3_percent": 20,
+     "racer_assigned_boat_number": 68,
+     "racer_assigned_boat_top_2_percent": 9.52,
+     "racer_assigned_boat_top_3_percent": 33.33
+    },
+    {
+     "racer_boat_number": 2,
+     "racer_number": 4461,
+     "racer_name": "安田 吉宏",
+     "racer_class_number": 3,
+     "racer_branch_name": "三重",
+     "racer_birthplace": "岐阜",
+     "racer_age": 40,
+     "racer_weight": 56.6,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.17,
+     "racer_national_top_1_percent": 5,
+     "racer_national_top_2_percent": 29.63,
+     "racer_national_top_3_percent": 47.22,
+     "racer_local_top_1_percent": 4.14,
+     "racer_local_top_2_percent": 10.81,
+     "racer_local_top_3_percent": 37.84,
+     "racer_assigned_motor_number": 54,
+     "racer_assigned_motor_top_2_percent": 36,
+     "racer_assigned_motor_top_3_percent": 56,
+     "racer_assigned_boat_number": 73,
+     "racer_assigned_boat_top_2_percent": 35,
+     "racer_assigned_boat_top_3_percent": 55
+    },
+    {
+     "racer_boat_number": 3,
+     "racer_number": 3827,
+     "racer_name": "今泉 徹",
+     "racer_class_number": 3,
+     "racer_branch_name": "群馬",
+     "racer_birthplace": "群馬",
+     "racer_age": 53,
+     "racer_weight": 52.2,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.17,
+     "racer_national_top_1_percent": 4.01,
+     "racer_national_top_2_percent": 16,
+     "racer_national_top_3_percent": 30,
+     "racer_local_top_1_percent": 0,
+     "racer_local_top_2_percent": 0,
+     "racer_local_top_3_percent": 0,
+     "racer_assigned_motor_number": 17,
+     "racer_assigned_motor_top_2_percent": 57.14,
+     "racer_assigned_motor_top_3_percent": 75,
+     "racer_assigned_boat_number": 33,
+     "racer_assigned_boat_top_2_percent": 24.14,
+     "racer_assigned_boat_top_3_percent": 44.83
+    },
+    {
+     "racer_boat_number": 4,
+     "racer_number": 3567,
+     "racer_name": "吉岡 誠",
+     "racer_class_number": 3,
+     "racer_branch_name": "山口",
+     "racer_birthplace": "山口",
+     "racer_age": 56,
+     "racer_weight": 55.4,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.18,
+     "racer_national_top_1_percent": 3.28,
+     "racer_national_top_2_percent": 18.46,
+     "racer_national_top_3_percent": 26.15,
+     "racer_local_top_1_percent": 3.53,
+     "racer_local_top_2_percent": 13.89,
+     "racer_local_top_3_percent": 25,
+     "racer_assigned_motor_number": 61,
+     "racer_assigned_motor_top_2_percent": 29.63,
+     "racer_assigned_motor_top_3_percent": 51.85,
+     "racer_assigned_boat_number": 51,
+     "racer_assigned_boat_top_2_percent": 35.48,
+     "racer_assigned_boat_top_3_percent": 58.06
+    },
+    {
+     "racer_boat_number": 5,
+     "racer_number": 3922,
+     "racer_name": "菅沼 佳昭",
+     "racer_class_number": 3,
+     "racer_branch_name": "愛知",
+     "racer_birthplace": "愛知",
+     "racer_age": 51,
+     "racer_weight": 51,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.19,
+     "racer_national_top_1_percent": 3.94,
+     "racer_national_top_2_percent": 19.23,
+     "racer_national_top_3_percent": 31.73,
+     "racer_local_top_1_percent": 3.12,
+     "racer_local_top_2_percent": 11.54,
+     "racer_local_top_3_percent": 19.23,
+     "racer_assigned_motor_number": 80,
+     "racer_assigned_motor_top_2_percent": 21.43,
+     "racer_assigned_motor_top_3_percent": 28.57,
+     "racer_assigned_boat_number": 20,
+     "racer_assigned_boat_top_2_percent": 65,
+     "racer_assigned_boat_top_3_percent": 80
+    },
+    {
+     "racer_boat_number": 6,
+     "racer_number": 4039,
+     "racer_name": "村上 功祐",
+     "racer_class_number": 3,
+     "racer_branch_name": "大阪",
+     "racer_birthplace": "大阪",
+     "racer_age": 47,
+     "racer_weight": 56,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.15,
+     "racer_national_top_1_percent": 5.43,
+     "racer_national_top_2_percent": 36.14,
+     "racer_national_top_3_percent": 53.01,
+     "racer_local_top_1_percent": 0,
+     "racer_local_top_2_percent": 0,
+     "racer_local_top_3_percent": 0,
+     "racer_assigned_motor_number": 22,
+     "racer_assigned_motor_top_2_percent": 24.14,
+     "racer_assigned_motor_top_3_percent": 31.03,
+     "racer_assigned_boat_number": 14,
+     "racer_assigned_boat_top_2_percent": 53.85,
+     "racer_assigned_boat_top_3_percent": 65.38
+    }
+   ]
+  },
+  {
+   "race_stadium_number": 20,
+   "race_number": 8,
+   "race_date": "2026-11-29",
+   "race_closed_at": "2026-11-29 18:37:00",
+   "race_title": "日総希カップ",
+   "race_subtitle": "エイトビート",
+   "race_distance": 1800,
+   "race_grade_number": 5,
+   "boats": [
+    {
+     "racer_boat_number": 1,
+     "racer_number": 4298,
+     "racer_name": "宮下 元胤",
+     "racer_class_number": 2,
+     "racer_branch_name": "愛知",
+     "racer_birthplace": "愛知",
+     "racer_age": 44,
+     "racer_weight": 52.1,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.16,
+     "racer_national_top_1_percent": 5.96,
+     "racer_national_top_2_percent": 39.47,
+     "racer_national_top_3_percent": 60.53,
+     "racer_local_top_1_percent": 6.82,
+     "racer_local_top_2_percent": 55.88,
+     "racer_local_top_3_percent": 73.53,
+     "racer_assigned_motor_number": 51,
+     "racer_assigned_motor_top_2_percent": 0,
+     "racer_assigned_motor_top_3_percent": 0,
+     "racer_assigned_boat_number": 72,
+     "racer_assigned_boat_top_2_percent": 31.25,
+     "racer_assigned_boat_top_3_percent": 46.88
+    },
+    {
+     "racer_boat_number": 2,
+     "racer_number": 3508,
+     "racer_name": "久富 政弘",
+     "racer_class_number": 2,
+     "racer_branch_name": "佐賀",
+     "racer_birthplace": "佐賀",
+     "racer_age": 55,
+     "racer_weight": 52.8,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.2,
+     "racer_national_top_1_percent": 4.84,
+     "racer_national_top_2_percent": 27.13,
+     "racer_national_top_3_percent": 47.29,
+     "racer_local_top_1_percent": 5.64,
+     "racer_local_top_2_percent": 33.33,
+     "racer_local_top_3_percent": 59.52,
+     "racer_assigned_motor_number": 34,
+     "racer_assigned_motor_top_2_percent": 0,
+     "racer_assigned_motor_top_3_percent": 0,
+     "racer_assigned_boat_number": 18,
+     "racer_assigned_boat_top_2_percent": 21.59,
+     "racer_assigned_boat_top_3_percent": 32.95
+    },
+    {
+     "racer_boat_number": 3,
+     "racer_number": 4066,
+     "racer_name": "東本 勝利",
+     "racer_class_number": 2,
+     "racer_branch_name": "三重",
+     "racer_birthplace": "三重",
+     "racer_age": 46,
+     "racer_weight": 53,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.18,
+     "racer_national_top_1_percent": 6.14,
+     "racer_national_top_2_percent": 44.54,
+     "racer_national_top_3_percent": 63.87,
+     "racer_local_top_1_percent": 8.67,
+     "racer_local_top_2_percent": 66.67,
+     "racer_local_top_3_percent": 100,
+     "racer_assigned_motor_number": 4,
+     "racer_assigned_motor_top_2_percent": 0,
+     "racer_assigned_motor_top_3_percent": 0,
+     "racer_assigned_boat_number": 43,
+     "racer_assigned_boat_top_2_percent": 42.05,
+     "racer_assigned_boat_top_3_percent": 51.14
+    },
+    {
+     "racer_boat_number": 4,
+     "racer_number": 3981,
+     "racer_name": "今坂 晃広",
+     "racer_class_number": 3,
+     "racer_branch_name": "静岡",
+     "racer_birthplace": "静岡",
+     "racer_age": 49,
+     "racer_weight": 53.2,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.18,
+     "racer_national_top_1_percent": 4.27,
+     "racer_national_top_2_percent": 22.12,
+     "racer_national_top_3_percent": 35.4,
+     "racer_local_top_1_percent": 4.22,
+     "racer_local_top_2_percent": 16.67,
+     "racer_local_top_3_percent": 41.67,
+     "racer_assigned_motor_number": 22,
+     "racer_assigned_motor_top_2_percent": 0,
+     "racer_assigned_motor_top_3_percent": 0,
+     "racer_assigned_boat_number": 22,
+     "racer_assigned_boat_top_2_percent": 24.53,
+     "racer_assigned_boat_top_3_percent": 46.23
+    },
+    {
+     "racer_boat_number": 5,
+     "racer_number": 4752,
+     "racer_name": "西尾 亮輔",
+     "racer_class_number": 3,
+     "racer_branch_name": "愛知",
+     "racer_birthplace": "愛知",
+     "racer_age": 38,
+     "racer_weight": 52,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.18,
+     "racer_national_top_1_percent": 3.95,
+     "racer_national_top_2_percent": 17.54,
+     "racer_national_top_3_percent": 30.7,
+     "racer_local_top_1_percent": 3.24,
+     "racer_local_top_2_percent": 11.76,
+     "racer_local_top_3_percent": 23.53,
+     "racer_assigned_motor_number": 16,
+     "racer_assigned_motor_top_2_percent": 0,
+     "racer_assigned_motor_top_3_percent": 0,
+     "racer_assigned_boat_number": 11,
+     "racer_assigned_boat_top_2_percent": 27.36,
+     "racer_assigned_boat_top_3_percent": 43.4
+    },
+    {
+     "racer_boat_number": 6,
+     "racer_number": 3935,
+     "racer_name": "岩津 徹郎",
+     "racer_class_number": 3,
+     "racer_branch_name": "岡山",
+     "racer_birthplace": "岡山",
+     "racer_age": 49,
+     "racer_weight": 53.6,
+     "racer_flying_count": 0,
+     "racer_late_count": 0,
+     "racer_average_start_timing": 0.17,
+     "racer_national_top_1_percent": 5.6,
+     "racer_national_top_2_percent": 35.85,
+     "racer_national_top_3_percent": 58.49,
+     "racer_local_top_1_percent": 5.04,
+     "racer_local_top_2_percent": 34.62,
+     "racer_local_top_3_percent": 46.15,
+     "racer_assigned_motor_number": 19,
+     "racer_assigned_motor_top_2_percent": 0,
+     "racer_assigned_motor_top_3_percent": 0,
+     "racer_assigned_boat_number": 32,
+     "racer_assigned_boat_top_2_percent": 35.85,
+     "racer_assigned_boat_top_3_percent": 53.77
+    }
+   ]
+  }
+ ],
+ "previews_upstream": [
+  {
+   "race_date": "2026-11-29",
+   "race_stadium_number": 14,
+   "race_number": 12,
+   "race_wind": 6,
+   "race_wind_direction_number": 5,
+   "race_wave": 6,
+   "race_weather_number": 1,
+   "race_temperature": 12,
+   "race_water_temperature": 16,
+   "boats": [
+    {
+     "racer_boat_number": 1,
+     "racer_course_number": null,
+     "racer_start_timing": null,
+     "racer_weight": 52,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 0,
+     "racer_tilt_adjustment": 0
+    },
+    {
+     "racer_boat_number": 2,
+     "racer_course_number": 1,
+     "racer_start_timing": 0.07,
+     "racer_weight": 52,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.89,
+     "racer_tilt_adjustment": 0
+    },
+    {
+     "racer_boat_number": 3,
+     "racer_course_number": 2,
+     "racer_start_timing": 0.09,
+     "racer_weight": 52,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.99,
+     "racer_tilt_adjustment": 0
+    },
+    {
+     "racer_boat_number": 4,
+     "racer_course_number": 3,
+     "racer_start_timing": 0.04,
+     "racer_weight": 52,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.91,
+     "racer_tilt_adjustment": 0
+    },
+    {
+     "racer_boat_number": 5,
+     "racer_course_number": 4,
+     "racer_start_timing": -0.03,
+     "racer_weight": 54.6,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 7.02,
+     "racer_tilt_adjustment": 0
+    },
+    {
+     "racer_boat_number": 6,
+     "racer_course_number": 5,
+     "racer_start_timing": -0.08,
+     "racer_weight": 54.7,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.87,
+     "racer_tilt_adjustment": 0
+    }
+   ]
+  },
+  {
+   "race_date": "2026-11-29",
+   "race_stadium_number": 17,
+   "race_number": 8,
+   "race_wind": 1,
+   "race_wind_direction_number": 3,
+   "race_wave": 1,
+   "race_weather_number": 1,
+   "race_temperature": 11,
+   "race_water_temperature": 17,
+   "boats": [
+    {
+     "racer_boat_number": 1,
+     "racer_course_number": 1,
+     "racer_start_timing": 0,
+     "racer_weight": 58.8,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.84,
+     "racer_tilt_adjustment": -0.5
+    },
+    {
+     "racer_boat_number": 2,
+     "racer_course_number": null,
+     "racer_start_timing": null,
+     "racer_weight": 56.6,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 0,
+     "racer_tilt_adjustment": 0
+    },
+    {
+     "racer_boat_number": 3,
+     "racer_course_number": 2,
+     "racer_start_timing": 0.19,
+     "racer_weight": 52.2,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.78,
+     "racer_tilt_adjustment": 0
+    },
+    {
+     "racer_boat_number": 4,
+     "racer_course_number": 3,
+     "racer_start_timing": 0.06,
+     "racer_weight": 55.4,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.76,
+     "racer_tilt_adjustment": -0.5
+    },
+    {
+     "racer_boat_number": 5,
+     "racer_course_number": 4,
+     "racer_start_timing": 0.13,
+     "racer_weight": 51,
+     "racer_weight_adjustment": 1,
+     "racer_exhibition_time": 6.7,
+     "racer_tilt_adjustment": -0.5
+    },
+    {
+     "racer_boat_number": 6,
+     "racer_course_number": 5,
+     "racer_start_timing": -0.08,
+     "racer_weight": 56,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.83,
+     "racer_tilt_adjustment": 0
+    }
+   ]
+  }
+ ],
+ "previews_worker_old": [
+  {
+   "race_date": "2026-11-29",
+   "race_stadium_number": 14,
+   "race_number": 12,
+   "race_wind": 8,
+   "race_wind_direction_number": 5,
+   "race_wave": 8,
+   "race_weather_number": 2,
+   "race_temperature": 12,
+   "race_water_temperature": 16,
+   "boats": {
+    "1": {
+     "racer_boat_number": 1,
+     "racer_course_number": 1,
+     "racer_start_timing": null,
+     "racer_weight": 52,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 0,
+     "racer_tilt_adjustment": 0,
+     "racer_propeller": "",
+     "racer_parts_replaced": "",
+     "racer_adjust_weight": 0
+    },
+    "2": {
+     "racer_boat_number": 2,
+     "racer_course_number": 1,
+     "racer_start_timing": 0.07,
+     "racer_weight": 52,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.89,
+     "racer_tilt_adjustment": 0,
+     "racer_propeller": "",
+     "racer_parts_replaced": "",
+     "racer_adjust_weight": 0
+    },
+    "3": {
+     "racer_boat_number": 3,
+     "racer_course_number": 2,
+     "racer_start_timing": 0.09,
+     "racer_weight": 52,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.99,
+     "racer_tilt_adjustment": 0,
+     "racer_propeller": "",
+     "racer_parts_replaced": "",
+     "racer_adjust_weight": 0
+    },
+    "4": {
+     "racer_boat_number": 4,
+     "racer_course_number": 3,
+     "racer_start_timing": 0.04,
+     "racer_weight": 52,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.91,
+     "racer_tilt_adjustment": 0,
+     "racer_propeller": "",
+     "racer_parts_replaced": "",
+     "racer_adjust_weight": 0
+    },
+    "5": {
+     "racer_boat_number": 5,
+     "racer_course_number": 4,
+     "racer_start_timing": -0.03,
+     "racer_weight": 54.6,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 7.02,
+     "racer_tilt_adjustment": 0,
+     "racer_propeller": "",
+     "racer_parts_replaced": "電気",
+     "racer_adjust_weight": 0
+    },
+    "6": {
+     "racer_boat_number": 6,
+     "racer_course_number": 5,
+     "racer_start_timing": -0.08,
+     "racer_weight": 54.7,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.87,
+     "racer_tilt_adjustment": 0,
+     "racer_propeller": "",
+     "racer_parts_replaced": "",
+     "racer_adjust_weight": 0
+    }
+   }
+  },
+  {
+   "race_date": "2026-11-29",
+   "race_stadium_number": 17,
+   "race_number": 8,
+   "race_wind": 1,
+   "race_wind_direction_number": 3,
+   "race_wave": 1,
+   "race_weather_number": 1,
+   "race_temperature": 11,
+   "race_water_temperature": 17,
+   "boats": {
+    "1": {
+     "racer_boat_number": 1,
+     "racer_course_number": 1,
+     "racer_start_timing": 0,
+     "racer_weight": 58.8,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.84,
+     "racer_tilt_adjustment": -0.5,
+     "racer_propeller": "",
+     "racer_parts_replaced": "リング×２",
+     "racer_adjust_weight": 0
+    },
+    "2": {
+     "racer_boat_number": 2,
+     "racer_course_number": 2,
+     "racer_start_timing": null,
+     "racer_weight": 56.6,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 0,
+     "racer_tilt_adjustment": 0,
+     "racer_propeller": "",
+     "racer_parts_replaced": "",
+     "racer_adjust_weight": 0
+    },
+    "3": {
+     "racer_boat_number": 3,
+     "racer_course_number": 2,
+     "racer_start_timing": 0.19,
+     "racer_weight": 52.2,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.78,
+     "racer_tilt_adjustment": 0,
+     "racer_propeller": "",
+     "racer_parts_replaced": "",
+     "racer_adjust_weight": 0
+    },
+    "4": {
+     "racer_boat_number": 4,
+     "racer_course_number": 3,
+     "racer_start_timing": 0.06,
+     "racer_weight": 55.4,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.76,
+     "racer_tilt_adjustment": -0.5,
+     "racer_propeller": "",
+     "racer_parts_replaced": "",
+     "racer_adjust_weight": 0
+    },
+    "5": {
+     "racer_boat_number": 5,
+     "racer_course_number": 4,
+     "racer_start_timing": 0.13,
+     "racer_weight": 51,
+     "racer_weight_adjustment": 1,
+     "racer_exhibition_time": 6.7,
+     "racer_tilt_adjustment": -0.5,
+     "racer_propeller": "",
+     "racer_parts_replaced": "",
+     "racer_adjust_weight": 1
+    },
+    "6": {
+     "racer_boat_number": 6,
+     "racer_course_number": 5,
+     "racer_start_timing": -0.08,
+     "racer_weight": 56,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.83,
+     "racer_tilt_adjustment": 0,
+     "racer_propeller": "",
+     "racer_parts_replaced": "",
+     "racer_adjust_weight": 0
+    }
+   }
+  },
+  {
+   "race_date": "2026-11-29",
+   "race_stadium_number": 20,
+   "race_number": 8,
+   "race_wind": 1,
+   "race_wind_direction_number": 2,
+   "race_wave": 1,
+   "race_weather_number": 1,
+   "race_temperature": 10,
+   "race_water_temperature": 13,
+   "boats": {
+    "1": {
+     "racer_boat_number": 1,
+     "racer_course_number": 1,
+     "racer_start_timing": -0.01,
+     "racer_weight": 52.1,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.81,
+     "racer_tilt_adjustment": -0.5,
+     "racer_propeller": "",
+     "racer_parts_replaced": "",
+     "racer_adjust_weight": 0
+    },
+    "2": {
+     "racer_boat_number": 2,
+     "racer_course_number": 2,
+     "racer_start_timing": 0.04,
+     "racer_weight": 52.8,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.84,
+     "racer_tilt_adjustment": -0.5,
+     "racer_propeller": "",
+     "racer_parts_replaced": "",
+     "racer_adjust_weight": 0
+    },
+    "3": {
+     "racer_boat_number": 3,
+     "racer_course_number": 3,
+     "racer_start_timing": -0.03,
+     "racer_weight": 53,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.8,
+     "racer_tilt_adjustment": 0,
+     "racer_propeller": "",
+     "racer_parts_replaced": "",
+     "racer_adjust_weight": 0
+    },
+    "4": {
+     "racer_boat_number": 4,
+     "racer_course_number": 4,
+     "racer_start_timing": 0.01,
+     "racer_weight": 53.2,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.8,
+     "racer_tilt_adjustment": -0.5,
+     "racer_propeller": "",
+     "racer_parts_replaced": "",
+     "racer_adjust_weight": 0
+    },
+    "5": {
+     "racer_boat_number": 5,
+     "racer_course_number": 5,
+     "racer_start_timing": -0.01,
+     "racer_weight": 52,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 6.86,
+     "racer_tilt_adjustment": 0,
+     "racer_propeller": "",
+     "racer_parts_replaced": "",
+     "racer_adjust_weight": 0
+    },
+    "6": {
+     "racer_boat_number": 6,
+     "racer_course_number": 6,
+     "racer_start_timing": null,
+     "racer_weight": 53.6,
+     "racer_weight_adjustment": 0,
+     "racer_exhibition_time": 0,
+     "racer_tilt_adjustment": 0,
+     "racer_propeller": "",
+     "racer_parts_replaced": "",
+     "racer_adjust_weight": 0
+    }
+   }
+  }
+ ],
+ "results": [
+  {
+   "race_date": "2026-11-29",
+   "race_stadium_number": 14,
+   "race_number": 12,
+   "race_wind": 7,
+   "race_wind_direction_number": 5,
+   "race_wave": 7,
+   "race_weather_number": 1,
+   "race_temperature": 12,
+   "race_water_temperature": 16,
+   "race_technique_number": 1,
+   "boats": [
+    {
+     "racer_boat_number": 1,
+     "racer_course_number": null,
+     "racer_start_timing": null,
+     "racer_place_number": 16,
+     "racer_number": 4960,
+     "racer_name": "黒野 元基"
+    },
+    {
+     "racer_boat_number": 2,
+     "racer_course_number": 1,
+     "racer_start_timing": 0.16,
+     "racer_place_number": 1,
+     "racer_number": 4950,
+     "racer_name": "高岡 竜也"
+    },
+    {
+     "racer_boat_number": 3,
+     "racer_course_number": 2,
+     "racer_start_timing": 0.17,
+     "racer_place_number": 3,
+     "racer_number": 4593,
+     "racer_name": "小坂 宗司"
+    },
+    {
+     "racer_boat_number": 4,
+     "racer_course_number": 3,
+     "racer_start_timing": 0.15,
+     "racer_place_number": 2,
+     "racer_number": 4494,
+     "racer_name": "河合 佑樹"
+    },
+    {
+     "racer_boat_number": 5,
+     "racer_course_number": 4,
+     "racer_start_timing": 0.12,
+     "racer_place_number": 5,
+     "racer_number": 4435,
+     "racer_name": "服部 達哉"
+    },
+    {
+     "racer_boat_number": 6,
+     "racer_course_number": 5,
+     "racer_start_timing": 0.12,
+     "racer_place_number": 4,
+     "racer_number": 5199,
+     "racer_name": "垂水 悠"
+    }
+   ],
+   "payouts": {
+    "trifecta": [
+     {
+      "combination": "2-4-3",
+      "payout": 710
+     }
+    ],
+    "trio": [
+     {
+      "combination": "2=3=4",
+      "payout": 340
+     }
+    ],
+    "exacta": [
+     {
+      "combination": "2-4",
+      "payout": 280
+     }
+    ],
+    "quinella": [
+     {
+      "combination": "2=4",
+      "payout": 210
+     }
+    ],
+    "quinella_place": [
+     {
+      "combination": "2=4",
+      "payout": 100
+     },
+     {
+      "combination": "2=3",
+      "payout": 210
+     },
+     {
+      "combination": "3=4",
+      "payout": 240
+     }
+    ],
+    "win": [
+     {
+      "combination": "2",
+      "payout": 140
+     }
+    ],
+    "place": [
+     {
+      "combination": "2",
+      "payout": 100
+     },
+     {
+      "combination": "4",
+      "payout": 140
+     }
+    ]
+   }
+  },
+  {
+   "race_date": "2026-11-29",
+   "race_stadium_number": 17,
+   "race_number": 8,
+   "race_wind": 3,
+   "race_wind_direction_number": 3,
+   "race_wave": 3,
+   "race_weather_number": 1,
+   "race_temperature": 11,
+   "race_water_temperature": 17,
+   "race_technique_number": 1,
+   "boats": [
+    {
+     "racer_boat_number": 1,
+     "racer_course_number": 1,
+     "racer_start_timing": 0.1,
+     "racer_place_number": 1,
+     "racer_number": 3212,
+     "racer_name": "亀本 勇樹"
+    },
+    {
+     "racer_boat_number": 2,
+     "racer_course_number": null,
+     "racer_start_timing": null,
+     "racer_place_number": 16,
+     "racer_number": 4461,
+     "racer_name": "安田 吉宏"
+    },
+    {
+     "racer_boat_number": 3,
+     "racer_course_number": 2,
+     "racer_start_timing": 0.1,
+     "racer_place_number": 2,
+     "racer_number": 3827,
+     "racer_name": "今泉 徹"
+    },
+    {
+     "racer_boat_number": 4,
+     "racer_course_number": 3,
+     "racer_start_timing": 0.12,
+     "racer_place_number": 4,
+     "racer_number": 3567,
+     "racer_name": "吉岡 誠"
+    },
+    {
+     "racer_boat_number": 5,
+     "racer_course_number": 4,
+     "racer_start_timing": 0.13,
+     "racer_place_number": 5,
+     "racer_number": 3922,
+     "racer_name": "菅沼 佳昭"
+    },
+    {
+     "racer_boat_number": 6,
+     "racer_course_number": 5,
+     "racer_start_timing": 0.15,
+     "racer_place_number": 3,
+     "racer_number": 4039,
+     "racer_name": "村上 功祐"
+    }
+   ],
+   "payouts": {
+    "trifecta": [
+     {
+      "combination": "1-3-6",
+      "payout": 1250
+     }
+    ],
+    "trio": [
+     {
+      "combination": "1=3=6",
+      "payout": 460
+     }
+    ],
+    "exacta": [
+     {
+      "combination": "1-3",
+      "payout": 400
+     }
+    ],
+    "quinella": [
+     {
+      "combination": "1=3",
+      "payout": 390
+     }
+    ],
+    "quinella_place": [
+     {
+      "combination": "1=3",
+      "payout": 160
+     },
+     {
+      "combination": "1=6",
+      "payout": 220
+     },
+     {
+      "combination": "3=6",
+      "payout": 280
+     }
+    ],
+    "win": [
+     {
+      "combination": "1",
+      "payout": 180
+     }
+    ],
+    "place": [
+     {
+      "combination": "1",
+      "payout": 150
+     },
+     {
+      "combination": "3",
+      "payout": 250
+     }
+    ]
+   }
+  },
+  {
+   "race_date": "2026-11-29",
+   "race_stadium_number": 20,
+   "race_number": 8,
+   "race_wind": null,
+   "race_wind_direction_number": null,
+   "race_wave": null,
+   "race_weather_number": null,
+   "race_temperature": null,
+   "race_water_temperature": null,
+   "race_technique_number": 4,
+   "boats": [
+    {
+     "racer_boat_number": 3,
+     "racer_place_number": 1,
+     "racer_course_number": 3,
+     "racer_name": "東本 勝利",
+     "racer_start_timing": 0.2,
+     "racer_number": 4066
+    },
+    {
+     "racer_boat_number": 1,
+     "racer_place_number": 2,
+     "racer_course_number": 1,
+     "racer_name": "宮下 元胤",
+     "racer_start_timing": 0.2,
+     "racer_number": 4298
+    },
+    {
+     "racer_boat_number": 2,
+     "racer_place_number": 3,
+     "racer_course_number": 2,
+     "racer_name": "久富 政弘",
+     "racer_start_timing": 0.2,
+     "racer_number": 3508
+    },
+    {
+     "racer_boat_number": 4,
+     "racer_place_number": 4,
+     "racer_course_number": 4,
+     "racer_name": "今坂 晃広",
+     "racer_start_timing": 0.2,
+     "racer_number": 3981
+    },
+    {
+     "racer_boat_number": 5,
+     "racer_place_number": 5,
+     "racer_course_number": 5,
+     "racer_name": "西尾 亮輔",
+     "racer_start_timing": 0.32,
+     "racer_number": 4752
+    }
+   ],
+   "payouts": {
+    "trifecta": [
+     {
+      "combination": "3-1-2",
+      "amount": 1410
+     }
+    ],
+    "trio": [
+     {
+      "combination": "1=2=3",
+      "amount": 100
+     }
+    ],
+    "exacta": [
+     {
+      "combination": "3-1",
+      "amount": 560
+     }
+    ],
+    "quinella": [
+     {
+      "combination": "1=3",
+      "amount": 160
+     }
+    ],
+    "quinella_place": [
+     {
+      "combination": "1=3",
+      "amount": 100
+     },
+     {
+      "combination": "2=3",
+      "amount": 180
+     },
+     {
+      "combination": "1=2",
+      "amount": 140
+     }
+    ],
+    "win": [
+     {
+      "combination": "3",
+      "amount": 130
+     }
+    ],
+    "place": [
+     {
+      "combination": "3",
+      "amount": 120
+     },
+     {
+      "combination": "1",
+      "amount": 100
+     }
+    ]
+   },
+   "race_technique_name": "まくり差し"
+  }
+ ]
+}

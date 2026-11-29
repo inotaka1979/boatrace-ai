@@ -482,7 +482,9 @@ export function buildPushIndex(programs) {
     for (const b of Array.isArray(p.boats) ? p.boats : []) {
       const bn = b ? Number(b.racer_boat_number) : 0;
       const t = b ? Number(b.racer_number) : 0;
-      if (Number.isInteger(bn) && bn >= 1 && bn <= 6 && Number.isInteger(t) && t > 0) boats[bn - 1] = t;
+      // 2026-11-29: 欠場の艇（番組表の racer_absent）は索引に入れない（出走しない選手の「まもなく締切」を送らない）。
+      //   番組表を取った時点で発表されていた欠場だけが分かる。
+      if (Number.isInteger(bn) && bn >= 1 && bn <= 6 && Number.isInteger(t) && t > 0 && !b.racer_absent) boats[bn - 1] = t;
     }
     rows.push([sid, rno, Math.round(ms / 60000), boats]);
   }

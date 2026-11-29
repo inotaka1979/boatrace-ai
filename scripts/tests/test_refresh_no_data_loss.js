@@ -123,7 +123,8 @@ t('初回ロード（old が null）は new をそのまま返す', () => {
 t('previews: 展示を持つ既存が、展示を持たない縮退応答で潰されない', () => {
   const ctx = makeCtx({ previewData: null });
   vm.runInContext(extractFn('_previewRichness'), ctx);
-  vm.runInContext(extractFn('_mergePreviewIndex'), ctx);
+  // 2026-11-29: _mergePreviewIndex は欠場の印を残すために今日の日付 (_todayIsoDate) を読む（test_absent_boats.js）
+  vm.runInContext(extractFn('_todayIsoDate') + '\n' + extractFn('_mergePreviewIndex'), ctx);
   ctx.previewData = {
     12: { 1: { boats: { 1: { racer_exhibition_time: 6.7 }, 2: { racer_exhibition_time: 6.8 } } } },
   };

@@ -416,8 +416,9 @@ function _filterStalePreviews(raw) {
       bs = Object.keys(bs).map(function (k) {
         return bs[k];
       });
+    // 2026-11-29: 欠場の印 (racer_absent) の付いた行も残す（展示の前でも、欠場の艇を予想から外すのに使う）
     const hasExh = bs.some(function (b) {
-      return b && (b.racer_exhibition_time || 0) > 0;
+      return b && ((b.racer_exhibition_time || 0) > 0 || b.racer_absent);
     });
     return hasWeather || hasExh;
   });
