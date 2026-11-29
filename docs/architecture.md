@@ -2,7 +2,7 @@
 
 このドキュメントは **Clearwing 4 層パターン** を導入した後の BoatRace Oracle の
 アーキテクチャを 1 枚にまとめたものです。実装の経緯は `.refactor/BASELINE.md` /
-`.refactor/PHASE2_NOTES.md` および `CLAUDE.md` の修正履歴を参照。
+`.refactor/PHASE2_NOTES.md` および `docs/history/`（修正履歴。2026-11-29 に `CLAUDE.md` から移した）を参照。
 
 ---
 
@@ -320,7 +320,8 @@ app-rest-settings.min.js (~10KB)  : Platt refit / shareLearnedWeights / 設定�
 
 ## 10. 参考ファイル
 
-- `CLAUDE.md` — リポジトリ全体の修正履歴 (PJ / PG / PI / Phase 1-7)
+- `CLAUDE.md` — 決まりと現在の構成（作業のたびに読み込まれるので短く保つ）
+- `docs/history/` — リポジトリ全体の修正履歴 (PJ / PG / PI / Phase 1-7 は `2026-05.md`)
 - `CONTRIBUTING.md` — 開発時のレビュー基準・トラブルシューティング
 - `.refactor/BASELINE.md` — Phase 0 (現状調査) 結果
 - `.refactor/PHASE2_NOTES.md` — Phase 2 (4 層骨格) 完了レポート
