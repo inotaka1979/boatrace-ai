@@ -85,12 +85,16 @@ function predictWithScenarios(boats, preview, weather, sid, grade) {
 }
 
 function predictEntryCourses(boats, sid) {
+  // 2026-11-29: 艇の数は渡された分だけ（欠場のあるレースは 5 艇以下）。進入の傾向は、艇番ではなく枠
+  //   （内から何番目か。score_helpers.js の raceFrames）で引き、コースは 1〜艇数に割り当てる。6 艇そろって
+  //   いれば枠 = 艇番なので、これまでと同じ（それまでは 6 艇・6 コースと決め打ちだった）。
+  var frames = raceFrames(boats);
   // 各艇の枠→コース確率を取得
   var dists = boats.map(function (b) {
     return {
       boat: b.racer_boat_number,
       rid: b.racer_number,
-      dist: getEntryDist(b.racer_number, b.racer_boat_number, sid),
+      dist: getEntryDist(b.racer_number, frames[b.racer_boat_number] || b.racer_boat_number, sid),
     };
   });
 
@@ -107,7 +111,9 @@ function predictEntryCourses(boats, sid) {
       perm(rest, current.concat([arr[i]]));
     }
   }
-  perm([1, 2, 3, 4, 5, 6], []);
+  var courses = [];
+  for (var ci = 1; ci <= dists.length; ci++) courses.push(ci);
+  perm(courses, []);
 
   var best = null,
     bestScore = -Infinity;
@@ -133,7 +139,7 @@ function predictEntryCourses(boats, sid) {
     var by = {};
     var c = {};
     boats.forEach(function (b) {
-      by[b.racer_boat_number] = b.racer_boat_number;
+      by[b.racer_boat_number] = frames[b.racer_boat_number] || b.racer_boat_number;
       c[b.racer_boat_number] = 0.5;
     });
     return { byBoat: by, conf: c };

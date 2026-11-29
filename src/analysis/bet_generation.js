@@ -96,8 +96,13 @@ function selectBetsByEV(probs, odds, opt) {
  * delta > 0 → AI が高評価（過小評価＝妙味）
  * delta < 0 → AI が低評価（過大評価＝危険）
  */
-function calcOddsDivergence(aiProbsByBoat, oddsWin) {
+// absentList（任意）= 欠場の艇番。欠場の艇には単勝オッズが出ないので、そろっているかの確認と結果から外す。
+function calcOddsDivergence(aiProbsByBoat, oddsWin, absentList) {
   if (!oddsWin) return null;
+  var skip = {};
+  (absentList || []).forEach(function (n) {
+    skip[n] = true;
+  });
   // FIX (2026-08-11): 単勝オッズからの implied probability は「全 6 艇のオッズが
   //   揃っている」ことが前提。欠落艇を確率 0 として扱うと、存在する艇の市場確率が
   //   水増しされ、判定が反転する。実例: win={'1':1.0} のみのとき sumInv=1.0 →
@@ -105,17 +110,21 @@ function calcOddsDivergence(aiProbsByBoat, oddsWin) {
   //   「🎯妙味」が付く。本日データでは 288 レース中 177 レースが部分取得だった。
   //   欠落は「市場の主張」ではなく単なる未取得なので、揃うまで判定しない。
   var have = 0;
+  var need = 0;
   for (var bc = 1; bc <= 6; bc++) {
+    if (skip[bc]) continue;
+    need++;
     if (oddsWin[String(bc)] > 0) have++;
   }
-  if (have < 6) return null;
+  if (have < need || !need) return null;
   var sumInv = 0;
   for (var b = 1; b <= 6; b++) {
-    if (oddsWin[String(b)]) sumInv += 1 / oddsWin[String(b)];
+    if (!skip[b] && oddsWin[String(b)]) sumInv += 1 / oddsWin[String(b)];
   }
   if (sumInv === 0) return null;
   var result = {};
   for (var b2 = 1; b2 <= 6; b2++) {
+    if (skip[b2]) continue;
     var ai = aiProbsByBoat[b2 - 1] || 0;
     var market = oddsWin[String(b2)] ? 1 / oddsWin[String(b2)] / sumInv : 0;
     result[b2] = {

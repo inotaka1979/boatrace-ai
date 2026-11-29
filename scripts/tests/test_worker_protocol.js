@@ -258,6 +258,54 @@ for (const label of Object.keys(CALIB_CASES)) {
   });
 }
 
+// 2026-11-29: 欠場の艇を外した予想（出走する 5 艇だけで採点）。本番の応答 3 レース（absent_races.json）。
+//   欠場の見分け・枠（内から何番目か）・5 艇の特徴量は score_helpers.js / l2_features.js にあり、worker には
+//   同じソースが入る。worker に結果は送っていないので、予想は結果（着順コード 16）を見ない。
+console.log('[worker ≡ main: 欠場のあるレース（出走する艇だけの予想）]');
+const ABSENT_FX = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts', 'tests', 'fixtures', 'absent_races.json'), 'utf8'));
+const TODAY_ISO = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+function absentInputs(kind, flagProgram) {
+  const today = TODAY_ISO();
+  const re = (r) => Object.assign(JSON.parse(JSON.stringify(r)), { race_date: today });
+  const idx = makeCtx();
+  const programs = ABSENT_FX.programs.map(re);
+  if (flagProgram) {
+    ABSENT_FX.races.forEach((r, i) => {
+      programs[i].boats.find((b) => b.racer_boat_number === r.absent[0]).racer_absent = true;
+    });
+  }
+  const programData = JSON.parse(JSON.stringify(idx.indexByStadiumRace({ programs }, 'programs')));
+  const previewData = kind ? JSON.parse(JSON.stringify(idx.indexPreviews({ previews: ABSENT_FX[kind].map(re) }))) : {};
+  return { programData, previewData };
+}
+for (const [label, kind, flag] of [['修正前の Worker の行', 'previews_worker_old', false], ['上流の行', 'previews_upstream', false], ['番組表の印だけ（展示なし）', null, true]]) {
+  for (const step of [0, 4000]) {
+    t(label + (step ? '・端末の学習あり' : '') + ': worker の予想が main と完全一致し、欠場の艇が入っていない', () => {
+      const { programData, previewData } = absentInputs(kind, flag);
+      const oddsData = { odds: [] };
+      const m = makeCtx();
+      Object.assign(m, { programData, previewData, oddsData, racerDB: {}, stadiumDB: {}, l2trainStep: step, settings: SETTINGS });
+      m.escText = domEscText;
+      const w = makeWorker();
+      w.send({ type: 'sync_state', state: { programData, previewData, oddsData, racerDB: {}, stadiumDB: {}, trainStep: step, settings: SETTINGS } });
+      let n = 0;
+      ABSENT_FX.races.forEach((r, i) => {
+        if (kind && !previewData[r.sid]) return; // 上流に行の無い場（若松）
+        const expected = JSON.parse(JSON.stringify(m.predictRace(r.sid, r.rno)));
+        assert.deepStrictEqual(expected.absent, r.absent, r.name + ': main が欠場を外していない');
+        assert.deepStrictEqual(expected.marks.map((x) => x.boat).sort(), [1, 2, 3, 4, 5, 6].filter((b) => r.absent.indexOf(b) < 0));
+        w.send({ type: 'predict', reqId: 10 + i, input: { sid: r.sid, raceNum: r.rno } });
+        const err = w.posted.find((p) => p && p.type === 'error');
+        assert.ok(!err, 'worker error: ' + (err && err.error));
+        const got = JSON.parse(JSON.stringify(w.posted.find((p) => p.type === 'predict_done' && p.reqId === 10 + i).result));
+        assert.deepStrictEqual(got, expected, r.name);
+        n++;
+      });
+      assert.ok(n >= 2, '比べたレースが少ない: ' + n);
+    });
+  }
+}
+
 console.log('[worker ≡ main: 共有定数]');
 t('WORKER_SHARED_CONSTANTS の全定数が worker と main で同じ値', () => {
   // 名前の一覧は build/build.mjs から読む（二重管理しない）
@@ -357,12 +405,53 @@ async function learnEquivalenceWithoutExhibition() {
   assert.notDeepStrictEqual(done.result.l2weights, init, '重みが動いていない（学習していない）');
 }
 
+// 2026-11-29: 欠場のあるレース（本番の応答 3 レース）の学習。出走した 5 艇だけで学習し、main と worker で同じ。
+//   結果は本番の形のまま（鳴門・宮島 = 上流の行 = 欠場の艇は着順コード 16 / 若松 = Worker が読んだ行 = 5 艇だけ）。
+//   withPreviews = false は、展示が無く結果のコード 16 だけで欠場が分かる場合（若松は分からないので 6 艇で学習する）。
+async function learnEquivalenceAbsent(withPreviews) {
+  const { programData, previewData } = absentInputs(withPreviews ? 'previews_worker_old' : null, false);
+  const today = TODAY_ISO();
+  const idx = makeCtx();
+  const resultData = JSON.parse(JSON.stringify(idx.indexResults({ results: ABSENT_FX.results.map((r) => Object.assign(JSON.parse(JSON.stringify(r)), { race_date: today })) })));
+  const freshStats = () => ({ mean: new Array(24).fill(0), m2: new Array(24).fill(0), n: 0 });
+  const m = makeCtx();
+  const init = vm.runInContext('L2_INIT_WEIGHTS.slice()', m);
+  Object.assign(m, { programData, previewData, resultData, l2weights: init.slice(), l2trainStep: 0, l2learnedKeys: {}, _featureStats: freshStats() });
+  m._getAppWorker = () => null;
+  const sizes = [];
+  const origUpdate = m.l2Update;
+  m.l2Update = function (f6, win) {
+    sizes.push(f6.length);
+    return origUpdate(f6, win);
+  };
+  await m.learnFromResults();
+  assert.strictEqual(m.l2trainStep, 3, 'main が 3 レース学習していない: ' + m.l2trainStep);
+  assert.deepStrictEqual(sizes.slice().sort(), withPreviews ? [5, 5, 5] : [5, 5, 6], '学習した艇の数');
+
+  const w = makeWorker();
+  w.send({ type: 'batch_learn', reqId: 1, input: { resultData, programData, previewData,
+    state: { l2weights: init.slice(), featureStats: freshStats(), trainStep: 0, learnedKeys: {} } } });
+  const done = w.posted.find((p) => p.type === 'batch_learn_done');
+  assert.ok(done && done.result, 'batch_learn_done が無い: ' + JSON.stringify(w.posted.find((p) => p.type === 'error') || {}));
+  assert.strictEqual(done.result.trainStep, 3);
+  assert.deepStrictEqual(done.result.l2weights, Array.from(m.l2weights), '学習後の重み不一致');
+  assert.deepStrictEqual(done.result.featureStats, JSON.parse(JSON.stringify(m._featureStats)), 'featureStats 不一致');
+  assert.strictEqual(done.result.featureStats.n, sizes.reduce((a, b) => a + b, 0), '特徴量の統計に入れた艇の数');
+  assert.notDeepStrictEqual(done.result.l2weights, init, '重みが動いていない（学習していない）');
+}
+
 learnEquivalence().then(
   () => { console.log('  PASS: 3 レース分の学習で重み・学習回数・学習済みキー・featureStats が main と完全一致'); pass++; },
   (e) => { console.log('  FAIL: 学習の等価性\n    ', e.message); fail++; }
 ).then(learnEquivalenceWithoutExhibition).then(
   () => { console.log('  PASS: 展示が届いていない行・5 艇分の行（本番の応答）でも、学習後の重みが main と完全一致'); pass++; },
   (e) => { console.log('  FAIL: 学習の等価性（展示が届いていない行）\n    ', e.message); fail++; }
+).then(() => learnEquivalenceAbsent(true)).then(
+  () => { console.log('  PASS: 欠場のある 3 レース（本番の応答）: 出走した 5 艇だけで学習し、重みが main と完全一致'); pass++; },
+  (e) => { console.log('  FAIL: 学習の等価性（欠場のあるレース）\n    ', e.message); fail++; }
+).then(() => learnEquivalenceAbsent(false)).then(
+  () => { console.log('  PASS: 展示が無く、結果の着順コード 16 だけで欠場が分かる場合も、重みが main と完全一致'); pass++; },
+  (e) => { console.log('  FAIL: 学習の等価性（結果のコードだけ）\n    ', e.message); fail++; }
 ).then(() => {
   console.log(`\n=== Result: ${pass} passed, ${fail} failed ===`);
   process.exit(fail);

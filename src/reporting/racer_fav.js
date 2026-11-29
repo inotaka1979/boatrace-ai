@@ -13,12 +13,12 @@
 //   showPage('racer') → _onShowRacerPage）。data-action のハンドラは読込時に ACTION_HANDLERS へ登録する
 //   （critical の予算を使わない）。
 //
-// Public: _favRacers / _favIdSet / _isFavRacer / _toggleFavRacer / _racerTodayIndex / _racerEntryStatus /
+// Public: _favRacers / _favIdSet / _isFavRacer / _toggleFavRacer / _racerTodayIndex / _racerEntryStatus / _entryAbsent /
 //         _favInRace / _favStripHtml / _renderFavTop / _markFavRaceList / _racerDispName / _racerAiMark(Reset) /
 //         openRacer / _onShowRacerPage
 
 /* global programData, resultData, predictRace, escText, boatBadge, safeParse, safeSet, showPage, ACTION_HANDLERS,
-   currentStadium, _ensureRacerChunk, _tomorrowEntriesOf, _tomorrowInfo, _loadTomorrow */
+   currentStadium, _ensureRacerChunk, _tomorrowEntriesOf, _tomorrowInfo, _loadTomorrow, raceAbsentBoats, previewData */
 'use strict';
 
 var FAV_RACER_KEY = 'boatrace_fav_racers';
@@ -143,11 +143,24 @@ function _racerTodayIndex() {
   return idx;
 }
 
-// 1 走の状態: open（締切前）/ wait（締切後・結果待ち）/ done（確定）/ cancel（中止）
+// その出走（e = { sid, rno, boat }）の艇が欠場か。見分け方は score_helpers.js の raceAbsentBoats
+//   （番組表・直前情報の欠場の印 / 展示タイムがその艇だけ無い / 結果の着順コード）。
+function _entryAbsent(e) {
+  if (typeof raceAbsentBoats !== 'function' || typeof programData === 'undefined' || !programData) return false;
+  var prog = programData[e.sid] ? programData[e.sid][e.rno] : null;
+  var pv = typeof previewData !== 'undefined' && previewData && previewData[e.sid] ? previewData[e.sid][e.rno] : null;
+  var res = typeof resultData !== 'undefined' && resultData && resultData[e.sid] ? resultData[e.sid][e.rno] : null;
+  return !!raceAbsentBoats(prog, pv, res)[e.boat];
+}
+
+// 1 走の状態: open（締切前）/ wait（締切後・結果待ち）/ done（確定）/ cancel（中止）/ absent（欠場）
 function _racerEntryStatus(e, now) {
   var t = now || Date.now();
   var res = typeof resultData !== 'undefined' && resultData && resultData[e.sid] ? resultData[e.sid][e.rno] : null;
   if (res && res.isCancelled) return { kind: 'cancel', text: '中止' };
+  // 2026-11-29: 欠場。締切の前でも後でも「欠場」（それまでは、締切前は出走するものとして印と通知を出し、
+  //   確定後は「着順なし」だった）。open ではないので、AI の印・締切前の通知・「次の出走」の対象にならない。
+  if (_entryAbsent(e)) return { kind: 'absent', text: '欠場' };
   if (res && res.isFinished) {
     var rr = (res.results || []).filter(function (x) {
       return x && x.racer_boat_number === e.boat;
@@ -170,7 +183,8 @@ function _favInRace(sid, rno) {
   if (!race || !Array.isArray(race.boats)) return false;
   var fav = _favIdSet();
   return race.boats.some(function (b) {
-    return b && fav[String(b.racer_number)];
+    // 2026-11-29: 欠場の選手は「出る」に数えない
+    return b && fav[String(b.racer_number)] && !_entryAbsent({ sid: sid, rno: rno, boat: b.racer_boat_number });
   });
 }
 
@@ -203,7 +217,7 @@ function _racerAiMark(sid, rno, boat) {
 
 // ─── TOP: お気に入り選手の出走 ────────────────────────────────
 
-var _FAV_KIND_ORDER = { open: 0, wait: 1, done: 2, cancel: 2 };
+var _FAV_KIND_ORDER = { open: 0, wait: 1, done: 2, cancel: 2, absent: 2 };
 
 // お気に入り選手の本日の出走を「締切前（近い順）→ 結果待ち → 確定（新しい順）」で返す
 function _favEntriesToday(now) {
@@ -245,7 +259,7 @@ function _favRowHtml(r, withMark) {
   var cls = 'fav-st';
   if (st.kind === 'done' && st.place && st.place <= 3) cls += ' res-' + st.place;
   else if (st.kind === 'open' && st.mins != null && st.mins <= 5) cls += ' soon-urgent';
-  else if (st.kind === 'cancel') cls += ' c-danger';
+  else if (st.kind === 'cancel' || st.kind === 'absent') cls += ' c-danger';
   return (
     '<div class="fav-row' +
     (st.kind === 'open' ? '' : ' done') +
@@ -591,6 +605,7 @@ globalThis._isFavRacer = _isFavRacer;
 globalThis._toggleFavRacer = _toggleFavRacer;
 globalThis._racerTodayIndex = _racerTodayIndex;
 globalThis._racerEntryStatus = _racerEntryStatus;
+globalThis._entryAbsent = _entryAbsent;
 globalThis._favInRace = _favInRace;
 globalThis._favEntriesToday = _favEntriesToday;
 globalThis._favEntriesTomorrow = _favEntriesTomorrow;

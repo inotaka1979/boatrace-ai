@@ -293,6 +293,33 @@ await t('締切前のレースを取り足しても、取ってあった展示�
   assert.strictEqual(srcOf(kv, 'previews:today'), 'ondemand');
   assert.strictEqual(partsCount(doc(kv, 'previews:today').data) >= 2, true);
 }));
+// 2026-11-29: 欠場の印（公式ページの is-miss。test_absent_worker.mjs）。展示の前のページからも読めるので、
+//   取り足しで「展示は増えなかったが、欠場の印が付いた」時も書く。展示前の実ページ（桐生 12R）の 2 号艇に is-miss を足した形。
+await t('締切前のレースの取り足しで欠場の印だけが付いた時も書く（取ってあった展示は残る）/ 印が無ければ書かない', quiet(async () => {
+  const pre = fs.readFileSync(path.join(FIX, 'beforeinfo_kiryu_R12_pre.html'), 'utf8');
+  let n = 0;
+  const preMiss = pre.replace(/<tbody class="is-fs12 ?">/g, (m) => (++n === 2 ? '<tbody class="is-fs12 is-miss">' : m));
+  assert.strictEqual(n, 6, 'フィクスチャの tbody が 6 つでない');
+  const run = async (page) => {
+    const kv = scene();
+    seed(kv, 'previews:today', { previews: [richRow(14, 1), richRow(14, 2), upRowKeyed(14, 3)] }, 13);
+    up.programs.programs[2] = progRow(14, 3, 10); // 3R は締切 10 分前（展示の窓の中）
+    official.beforeinfo = page;
+    const worker = await load();
+    await get(worker, kv, makeCtx(), '/api/previews');
+    assert.deepStrictEqual(officialHits, ['beforeinfo']);
+    return kv;
+  };
+  let kv = await run(preMiss);
+  const row = doc(kv, 'previews:today').data.previews.find((r) => r.race_number === 3);
+  assert.strictEqual(row.boats[2].racer_absent, true, '欠場の印が KV に無い');
+  assert.strictEqual(row.boats[2].racer_exhibition_time, 0);
+  assert.strictEqual(srcOf(kv, 'previews:today'), 'ondemand');
+  assert.deepStrictEqual(exRaces(doc(kv, 'previews:today').data), ['14-1', '14-2'], '取ってあった展示が消えた');
+  assert.strictEqual(partsCount(doc(kv, 'previews:today').data), 2);
+  kv = await run(pre);
+  assert.deepStrictEqual(putsOf(kv, 'previews:today'), [], '欠場も展示も無いのに書いた');
+}));
 await t('上流の previews が壊れている時も同じ（番組表から作った文書に、KV の展示を引き継ぐ）', quiet(async () => {
   const kv = scene();
   seed(kv, 'previews:today', { previews: [richRow(14, 1), richRow(14, 2), upRowKeyed(14, 3)] }, 13);

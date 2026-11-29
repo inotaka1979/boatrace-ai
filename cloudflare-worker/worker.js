@@ -461,7 +461,9 @@ function exhibitionCount(row) {
 //   （「ギヤ」「リング×２」など 15 艇）が消えた。調整重量は、上流が展示の後に取った行の racer_weight_adjustment と
 //   同じ値（置き換わった 33 レースの 198 艇すべて一致）。上流が展示の前に取った値とはまれに違うので（323 艇中 3 艇）、
 //   展示の時に読んだ値として残す（アプリはこちらを優先して読む）。
-const PREVIEW_BOAT_WORKER_FIELDS = ['racer_propeller', 'racer_parts_replaced', 'racer_adjust_weight'];
+// 2026-11-29: 欠場の印 (racer_absent。下の parseBeforeinfoHTML が公式ページの is-miss を読んだもの) も引き継ぐ。
+//   上流の行に欠場の欄は無い（欠場の艇は、展示タイム 0・ST と進入が null になるだけ）。
+const PREVIEW_BOAT_WORKER_FIELDS = ['racer_propeller', 'racer_parts_replaced', 'racer_adjust_weight', 'racer_absent'];
 function carryWorkerBoatFields(row, old) {
   const nb = row && row.boats;
   const ob = old && old.boats;
@@ -639,13 +641,19 @@ function stripTags(s) {
   return String(s||'').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+// 2026-11-29: 欠場の艇は、公式ページで tbody の class に is-miss が付く（展示タイム・チルトなどの欄は空白で、
+//   スタート展示の表にも出ない）。その艇には absent: true を付け、進入 (course) は枠番の既定値を入れずに null にする。
+//   それまでは欠場の艇にも course = 枠番を入れていたので、1 号艇が欠場のレースでは、1 号艇と（スタート展示で
+//   1 コースに入った）2 号艇の両方が「進入 1」になっていた（2026-11-29 鳴門 12R）。
+//   展示の前のページでも欠場の印は付いているので、欠場の艇番だけを読む関数を分けてある（parseBeforeinfoAbsent）。
 function parseBeforeinfoHTML(html) {
   const boats = {};
   // 出走表+展示テーブル: 1艇 = tbody.is-fs12 (グループ化)
-  const tbodyRe = /<tbody[^>]*class="[^"]*is-fs12[^"]*"[^>]*>([\s\S]*?)<\/tbody>/g;
+  const tbodyRe = /<tbody[^>]*class="([^"]*is-fs12[^"]*)"[^>]*>([\s\S]*?)<\/tbody>/g;
   let tm;
   while ((tm = tbodyRe.exec(html)) !== null) {
-    const tbody = tm[1];
+    const miss = /(^|\s)is-miss(\s|$)/.test(tm[1]);
+    const tbody = tm[2];
     // 全 td を順次取得
     const tdRe = /<td[^>]*>([\s\S]*?)<\/td>/g;
     const tds = [];
@@ -681,8 +689,9 @@ function parseBeforeinfoHTML(html) {
       parts_replaced: parts,
       adjust_weight: adjW,
       start_timing: null,
-      course: bn,
+      course: miss ? null : bn,
     };
+    if (miss) boats[bn].absent = true;
   }
   if (!Object.keys(boats).length) return null;
 
@@ -729,6 +738,38 @@ function parseBeforeinfoHTML(html) {
   // 1 艇でも exhibition_time > 0 が無ければデータ無し扱い
   const hasData = Object.values(boats).some(b => (b.exhibition_time||0) > 0);
   return hasData ? boats : null;
+}
+
+// 2026-11-29: 欠場の艇番（小さい順。いなければ []）。展示の前のページでも読める。
+//   parseBeforeinfoHTML と同じ tbody を見て、1 つ目の td（枠番）が 1〜6 のものだけを数える。
+function parseBeforeinfoAbsent(html) {
+  const out = [];
+  const tbodyRe = /<tbody[^>]*class="([^"]*is-fs12[^"]*)"[^>]*>([\s\S]*?)<\/tbody>/g;
+  let tm;
+  while ((tm = tbodyRe.exec(html)) !== null) {
+    if (!/(^|\s)is-miss(\s|$)/.test(tm[1])) continue;
+    const td = /<td[^>]*>([\s\S]*?)<\/td>/.exec(tm[2]);
+    const bn = td ? parseInt(stripTags(td[1]), 10) : NaN;
+    if (bn >= 1 && bn <= 6 && out.indexOf(bn) < 0) out.push(bn);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+// 欠場の印を previews の 1 レースに書く（row.boats は艇番をキーにした形）。新しく印の付いた艇の数を返す。
+//   印は付けるだけで、外さない（公式ページで欠場が取り消されることは無い）。
+function applyBeforeinfoAbsent(row, absent) {
+  if (!row || !Array.isArray(absent) || !absent.length) return 0;
+  if (!row.boats || typeof row.boats !== 'object' || Array.isArray(row.boats)) row.boats = normalizePreviewBoats(row.boats);
+  let n = 0;
+  for (const bn of absent) {
+    if (!(bn >= 1 && bn <= 6)) continue;
+    if (!row.boats[bn]) row.boats[bn] = { racer_boat_number: bn };
+    if (row.boats[bn].racer_absent !== true) {
+      row.boats[bn].racer_absent = true;
+      n++;
+    }
+  }
+  return n;
 }
 
 // 2026-11-27: 直前情報ページの「水面気象情報」（気温・天候・風速・風向・水温・波高）。
@@ -820,7 +861,8 @@ function applyBeforeinfoWeather(row, weather) {
   }
 }
 
-// 1 レースの直前情報。{ boats: 展示（艇番 → 値。展示前は null）, weather: 気象（使える値が無ければ null）}
+// 1 レースの直前情報。{ boats: 展示（艇番 → 値。展示前は null）, weather: 気象（使える値が無ければ null）,
+//   absent: 欠場の艇番（展示前でも読める。いなければ []）}
 //   closeMin = そのレースの締切時刻（0 時からの分）。分からなければ null（「現在」の計測値は使わない）。
 async function scrapeBeforeinfoFull(sid, rno, hd, closeMin) {
   const jcd = String(sid).padStart(2, '0');
@@ -834,7 +876,7 @@ async function scrapeBeforeinfoFull(sid, rno, hd, closeMin) {
   const boats = parseBeforeinfoHTML(html);
   // 気象は、展示が出ていて、そのレースの締切前の計測値だと分かる時だけ使う
   const fits = !!boats && weatherFitsRace(parseWeatherAsOf(html), rno, closeMin == null ? null : closeMin);
-  return { boats, weather: fits ? parseBeforeinfoWeather(html) : null };
+  return { boats, weather: fits ? parseBeforeinfoWeather(html) : null, absent: parseBeforeinfoAbsent(html) };
 }
 
 // JST 「YYYYMMDD」を Date の race_closed_at "YYYY-MM-DD HH:MM:SS" から導出
@@ -1172,6 +1214,7 @@ async function mergeBoatraceJpExhibition(programs, previews, nowMs, maxScrapes =
 
   let mergedCount = 0;
   let weatherCount = 0;
+  let absentCount = 0; // 欠場の印が新しく付いたレース数（展示の前でも付く）
   // 並列 fetch (Cloudflare のサブリクエスト最大 50 件以内)
   const results = await Promise.allSettled(
     picks.map(t =>
@@ -1180,8 +1223,12 @@ async function mergeBoatraceJpExhibition(programs, previews, nowMs, maxScrapes =
     )
   );
   for (const r of results) {
-    if (r.status !== 'fulfilled' || !r.value.got || !r.value.got.boats) continue;
+    if (r.status !== 'fulfilled' || !r.value.got) continue;
     const { t, got } = r.value;
+    // 2026-11-29: 欠場の印は、展示がまだ出ていないページからも読める。先に書く（展示の前から、アプリは
+    //   欠場の艇を予想から外せる）。展示が出ていなければ、ほかの欄には触らない。
+    if (applyBeforeinfoAbsent(t.pv, got.absent) > 0) absentCount++;
+    if (!got.boats) continue;
     const boats = got.boats;
     // pv.boats に注入 (openapi 形式に変換)。pv.boats は艇番をキーにした形（上でそろえた）
     const newBoats = t.pv.boats || {};
@@ -1202,7 +1249,8 @@ async function mergeBoatraceJpExhibition(programs, previews, nowMs, maxScrapes =
     mergedCount++;
   }
   // weather = 展示と一緒に気象も入れられたレース数（0 が続く時は、公式ページの気象の欄の形が変わった可能性）
-  return { targets: scrapeTargets.length, scraped: picks.length, merged: mergedCount, weather: weatherCount };
+  //   absent = 欠場の印が新しく付いたレース数（merged が 0 でも、これが 1 以上なら呼ぶ側は KV に書く）
+  return { targets: scrapeTargets.length, scraped: picks.length, merged: mergedCount, weather: weatherCount, absent: absentCount };
 }
 
 // -----------------------------------------------------------------------
@@ -1443,7 +1491,8 @@ async function refreshAll(env, opts) {
     try {
       const mergeStats = await mergeBoatraceJpExhibition(programs, previews, nowMs);
       out.exhibition_scrape = mergeStats;
-      exMerged = (mergeStats && mergeStats.merged) || 0;
+      // 展示が増えたレース + 欠場の印だけが増えたレース（どちらも previews を書き直す）
+      exMerged = ((mergeStats && mergeStats.merged) || 0) + ((mergeStats && mergeStats.absent) || 0);
     } catch (e) {
       out.exhibition_scrape = { error: String(e).slice(0,200) };
     }
@@ -1560,7 +1609,8 @@ async function boundedOnDemandExhibition(env, previews, nowMs) {
     if (rowsByDay(programs, 'programs', today).same > 0) dropRowsOfOtherDays(previews, 'previews', today);
     const stats = await mergeBoatraceJpExhibition(programs, previews, nowMs, MAX_ONDEMAND_SCRAPES);
     // 何も補完できなければ書かない (KV write 枠の節約 + kvWrite のハッシュ diff も効く)
-    if (stats && stats.merged > 0) {
+    //   2026-11-29: 欠場の印だけが増えた時も書く（1 レースにつき 1 回きり。印は付いたら外れない）
+    if (stats && (stats.merged > 0 || stats.absent > 0)) {
       await kvWrite(env, KV_KEYS.previews, previews, 'ondemand');
     }
   } catch (_) {
@@ -2383,8 +2433,11 @@ export default {
         const got = await scrapeBeforeinfoFull(sidNum, parseInt(race), hd, closeMin);
         const boats = got.boats;
         // 展示前(boats=null)は pending。クライアントは tried を解除して後で再取得。
+        //   2026-11-29: 欠場の艇がいれば、展示前でも艇番を返す（absent: [1]。いなければ欄ごと付けない）
         if (!boats) {
-          return new Response(JSON.stringify({ pending: true }), {
+          const pend = { pending: true };
+          if (got.absent && got.absent.length) pend.absent = got.absent;
+          return new Response(JSON.stringify(pend), {
             headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...CORS },
           });
         }
@@ -2401,6 +2454,7 @@ export default {
             racer_parts_replaced: src.parts_replaced,
             racer_adjust_weight: src.adjust_weight,
           };
+          if (src.absent) outBoats[bn].racer_absent = true; // 欠場（いる時だけ）
         }
         const out = { race_stadium_number: sidNum, race_number: parseInt(race), race_date: raceDate, boats: outBoats };
         applyBeforeinfoWeather(out, got.weather); // 気象（race_wind など。読めた項目だけ）

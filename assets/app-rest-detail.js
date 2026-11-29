@@ -173,6 +173,19 @@
     if (typeof _raceCancelled === "function" && _raceCancelled(sid, rn)) {
       weatherHtml = '<div style="background:#FFEBEE;border:2px solid #C62828;border-radius:8px;padding:10px;margin:8px 0;color:#C62828;font-weight:700;font-size:14px;text-align:center">\u3053\u306E\u30EC\u30FC\u30B9\u306F\u4E2D\u6B62\u306B\u306A\u308A\u307E\u3057\u305F<br><span style="font-size:11px;font-weight:400">\u5C55\u793A\u30FB\u30AA\u30C3\u30BA\u30FB\u7D50\u679C\u306F\u51FA\u307E\u305B\u3093\uFF08\u4E88\u60F3\u306F\u53C2\u8003\u8868\u793A\uFF09</span></div>' + _wxBar;
     }
+    var absentList = absentBoatList(raceAbsentBoats(race, preview, result));
+    if (absentList.length) {
+      var _abNames = absentList.map(function(n) {
+        var b = (race && race.boats || []).filter(function(x) {
+          return x && x.racer_boat_number === n;
+        })[0];
+        return n + "\u53F7\u8247" + (b && b.racer_name ? " " + escText(b.racer_name) : "");
+      }).join("\u3001");
+      var _abInPred = !!pred && Array.isArray(pred.marks) && pred.marks.some(function(m) {
+        return m && absentList.indexOf(m.boat) >= 0;
+      });
+      weatherHtml = '<div class="absent-note">' + _abNames + " \u306F\u6B20\u5834\u3067\u3059<br><span>" + (_abInPred ? "\u8868\u793A\u4E2D\u306E\u4E88\u60F3\u306F\u3001\u6B20\u5834\u304C\u5206\u304B\u308B\u524D\u306E\u3082\u306E\u3067\u3059" : "\u4E88\u60F3\u3068\u8CB7\u3044\u76EE\u304B\u3089\u5916\u3057\u3066\u3044\u307E\u3059") + "</span></div>" + weatherHtml;
+    }
     document.getElementById("detailWeather").innerHTML = weatherHtml;
     var resHtml = "";
     if (result && result.isFinished && result.results && result.results.length > 0) {
@@ -220,6 +233,8 @@
       preview,
       pred,
       rdForRace,
+      absent: absentList,
+      // 2026-11-29: 欠場の艇番（出走表の選手名に「欠場」と出す）
       sid,
       // 2026-11-20: モーター集計 (場 × 番号) の参照に使う
       rn
@@ -660,9 +675,14 @@
           return x.boat === bn;
         }) : null;
         var markStr = m ? ' <span style="font-size:11px;color:var(--accent)">' + m.mark + "</span>" : "";
+        var isAbsent = Array.isArray(ctx.absent) && ctx.absent.indexOf(bn) >= 0;
+        if (isAbsent) {
+          nameColor = "var(--text-dim)";
+          markStr = ' <span class="absent-tag">\u6B20\u5834</span>';
+        }
         var rid = bt.racer_number || 0;
         var photoHtml = rid ? '<img class="racer-photo" src="data/photos/' + rid + `.jpg" loading="lazy" alt="" onerror="this.dataset.broken='1'">` : "";
-        boatsHtml += (rid ? '<td class="racer-link" role="button" tabindex="0" data-action="openRacer" data-arg-id="' + rid + '">' : "<td>") + photoHtml + (rid ? '<span class="fav-mark" data-fav-mark="' + rid + '"' + (favSet[String(rid)] ? "" : " hidden") + ">\u2605</span>" : "") + '<span style="font-weight:700;font-size:13px;color:' + nameColor + '">' + escText(bt.racer_name || "") + "</span>" + markStr + "</td>";
+        boatsHtml += (rid ? '<td class="racer-link" role="button" tabindex="0" data-action="openRacer" data-arg-id="' + rid + '">' : "<td>") + photoHtml + (rid ? '<span class="fav-mark" data-fav-mark="' + rid + '"' + (favSet[String(rid)] ? "" : " hidden") + ">\u2605</span>" : "") + '<span style="font-weight:700;font-size:13px;color:' + nameColor + (isAbsent ? ";text-decoration:line-through" : "") + '">' + escText(bt.racer_name || "") + "</span>" + markStr + "</td>";
       }
       boatsHtml += "<th>\u9078\u624B</th></tr>";
       boatsHtml += "<tr>";

@@ -458,13 +458,16 @@ t('L2 の特徴量に渡す順位: 届いていない行は全艇 5 / 5、そろ
   assert.deepStrictEqual(of(1), ['1:5:5', '2:5:5', '3:5:5', '4:5:5', '5:5:5', '6:5:5',
     '1:3:0', '2:0:1', '3:4:3', '4:5:4', '5:1:5', '6:2:2']);
 });
-t('5 艇分届いた行（鳴門 12R・1 号艇だけ無い）: 順位を付ける。1 号艇は最下位、6 号艇が「展示タイム最速」', () => {
+// 2026-11-29（同じ日の後の修正）: 展示タイムがその艇だけ無い = 欠場（鳴門 12R の 1 号艇は実際に欠場だった）。
+//   欠場の艇は予想から外す（test_absent_boats.js）。順位は出走する 5 艇の中で付く。
+t('5 艇分届いた行（鳴門 12R・1 号艇だけ無い）: 1 号艇は欠場として外す。順位は 5 艇の中で、6 号艇が「展示タイム最速」', () => {
   const calls = [];
   const r = predictLive(true, 5000, calls)['14-12'];
   assert.deepStrictEqual(calls.filter((x) => x[0] === 14).map((x) => x.slice(1).join(':')),
-    ['1:5:5', '2:1:3', '3:3:4', '4:2:2', '5:4:1', '6:0:0']);
+    ['2:1:3', '3:3:4', '4:2:2', '5:4:1', '6:0:0']);
   assert.ok(r.by[6].reasons.some((x) => /展示タイム最速\(6\.87s\)/.test(x)), JSON.stringify(r.by[6].reasons));
-  assert.ok(!r.by[1].reasons.some((x) => /展示タイム最速/.test(x)));
+  assert.strictEqual(r.by[1], undefined, '欠場の 1 号艇に印は無い');
+  assert.deepStrictEqual(Array.from(r.res.absent), [1]);
 });
 t('そろった行（桐生 1R）: 展示タイム最速は 2 号艇 (6.74)。1 号艇ではない', () => {
   const r = predictLive(true)['1-1'];
@@ -477,6 +480,7 @@ t('4 行のどこにも「展示タイム最速(0s)」が出ない（直す前�
   const all = predictLive(true);
   for (const k of Object.keys(all)) {
     for (let n = 1; n <= 6; n++) {
+      if (!all[k].by[n]) continue; // 欠場の艇（鳴門 12R の 1 号艇）は予想に無い
       assert.ok(!all[k].by[n].reasons.some((x) => /\(0s\)/.test(x)), k + ' ' + n + ' 号艇: ' + JSON.stringify(all[k].by[n].reasons));
     }
   }
@@ -571,12 +575,12 @@ async function learnRanks() {
   await c.learnFromResults();
   return { calls, steps: c.l2trainStep };
 }
-t('届いていない行は全艇 5 / 5、5 艇分の行は 1 号艇が最下位（展示タイム 0 を「最速」にしない）', async () => {
+t('届いていない行は全艇 5 / 5、5 艇分の行は欠場の 1 号艇を外した 5 艇（展示タイム 0 を「最速」にしない）', async () => {
   const { calls, steps } = await learnRanks();
   assert.strictEqual(steps, 4, '4 レース学習していない');
   const of = (sid) => calls.filter((x) => x[0] === sid).map((x) => x.slice(1).join(':'));
   assert.deepStrictEqual(of(6), ['1:5:5', '2:5:5', '3:5:5', '4:5:5', '5:5:5', '6:5:5']);
-  assert.deepStrictEqual(of(14), ['1:5:5', '2:1:3', '3:3:4', '4:2:2', '5:4:1', '6:0:0']);
+  assert.deepStrictEqual(of(14), ['2:1:3', '3:3:4', '4:2:2', '5:4:1', '6:0:0']);
   // 桐生は 1R（そろい）と 2R（届いていない）。学習の順は resultData のキーの順
   assert.deepStrictEqual(of(1).sort(), ['1:3:0', '2:0:1', '3:4:3', '4:5:4', '5:1:5', '6:2:2',
     '1:5:5', '2:5:5', '3:5:5', '4:5:5', '5:5:5', '6:5:5'].sort());

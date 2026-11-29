@@ -157,6 +157,11 @@ def parse_racelist_program(html, sid, rno, date_str):
             "racer_assigned_boat_top_2_percent": _f(boat[1]) if len(boat) > 1 else 0.0,
             "racer_assigned_boat_top_3_percent": _f(boat[2]) if len(boat) > 2 else 0.0,
         })
+        # 2026-11-29: 欠場の艇は、tbody の class に is-miss が付く（欄の中身はほかの艇と同じように載っている）。
+        #   欠場の時だけ racer_absent を付ける（アプリは、この艇を予想から外して「欠場」と出す）。
+        #   出走表を取った時点で発表されていた欠場しか分からない（その後の欠場は、直前情報の取得が拾う）。
+        if "is-miss" in (tb.get("class") or []):
+            boats[-1]["racer_absent"] = True
 
     if len(boats) < 1:
         return None

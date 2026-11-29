@@ -127,14 +127,29 @@ async function learnFromResults() {
       // 2026-11-29: 展示 ST・展示タイムの順位は、予想と同じ previewRanks（score_helpers.js）で決める。
       //   それまでは、届いていない艇を 99（展示タイムは 0 のまま = 最速）として並べていて、展示の無いレースでは
       //   1 号艇が「順位 1 位」の特徴量で学習されていた（予想の側も同じ並びだったので、同時に直す）。
-      var _stRk = prev && prev.boats ? previewRanks(prev.boats, exhibitionStOf) : null;
-      var _etRk = prev && prev.boats ? previewRanks(prev.boats, exhibitionTimeOf) : null;
+      // 2026-11-29: 欠場の艇は学習に入れない（出走した艇だけで 1 着を当てる。予想 predict_race.js と同じ扱い）。
+      //   学習は結果のあるレースだけなので、結果の着順コード（欠場 = 16）も見る。それまでは欠場の艇も、
+      //   展示の値が無い艇（順位は最下位）として 6 艇で学習していた。
+      var absent = raceAbsentBoats(prog, prev, race);
+      var lBoats = prog.boats;
+      var lPrev = prev;
+      var lFrames = null;
+      if (absentBoatList(absent).length) {
+        lBoats = raceRunners(prog.boats, absent);
+        lPrev = previewWithoutBoats(prev, absent);
+        lFrames = raceFrames(lBoats);
+      }
+      if (lBoats.length < 2) continue;
+
+      var _stRk = lPrev && lPrev.boats ? previewRanks(lPrev.boats, exhibitionStOf) : null;
+      var _etRk = lPrev && lPrev.boats ? previewRanks(lPrev.boats, exhibitionTimeOf) : null;
       var stRanks = _stRk ? _stRk.rank : {};
       var etRanks = _etRk ? _etRk.rank : {};
 
       var weather = prev && prev.weather ? prev.weather : null;
-      var features6 = prog.boats.map(function (b) {
-        var pv = prev && prev.boats ? prev.boats[String(b.racer_boat_number)] : null;
+      var features6 = lBoats.map(function (b) {
+        var pv = lPrev && lPrev.boats ? lPrev.boats[String(b.racer_boat_number)] : null;
+        if (lFrames) pv = previewBoatWithFrame(pv, b.racer_boat_number, lFrames[b.racer_boat_number]);
         return getL2Features(
           b,
           pv,
@@ -142,10 +157,10 @@ async function learnFromResults() {
           etRanks[b.racer_boat_number] != null ? etRanks[b.racer_boat_number] : 5,
           stRanks[b.racer_boat_number] != null ? stRanks[b.racer_boat_number] : 5,
           sid,
-          { allBoats: prog.boats } // 2026-11-20: 推論と同じく渡す（pairwiseH2H / motorFieldRank が定数だった）
+          { allBoats: lBoats } // 2026-11-20: 推論と同じく渡す（pairwiseH2H / motorFieldRank が定数だった）
         );
       });
-      var winnerIdx = prog.boats.findIndex(function (b) {
+      var winnerIdx = lBoats.findIndex(function (b) {
         return b.racer_boat_number === winnerBoat;
       });
       if (winnerIdx >= 0) {

@@ -224,6 +224,33 @@ function openRace(sid, rn) {
       '<div style="background:#FFEBEE;border:2px solid #C62828;border-radius:8px;padding:10px;margin:8px 0;color:#C62828;font-weight:700;font-size:14px;text-align:center">このレースは中止になりました<br><span style="font-size:11px;font-weight:400">展示・オッズ・結果は出ません（予想は参考表示）</span></div>' +
       _wxBar;
   }
+  // 2026-11-29: 欠場の艇がいれば、先頭に出す（見分け方は score_helpers.js の raceAbsentBoats。終わったレースは
+  //   結果の着順コードも見る）。予想と買い目は、欠場の艇を外して作っている。表示中の予想が、欠場が分かる前に
+  //   保存した締切時点の予想（欠場の艇に印がある）の時は、そう書く。
+  var absentList = absentBoatList(raceAbsentBoats(race, preview, result));
+  if (absentList.length) {
+    var _abNames = absentList
+      .map(function (n) {
+        var b = ((race && race.boats) || []).filter(function (x) {
+          return x && x.racer_boat_number === n;
+        })[0];
+        return n + '号艇' + (b && b.racer_name ? ' ' + escText(b.racer_name) : '');
+      })
+      .join('、');
+    var _abInPred =
+      !!pred &&
+      Array.isArray(pred.marks) &&
+      pred.marks.some(function (m) {
+        return m && absentList.indexOf(m.boat) >= 0;
+      });
+    weatherHtml =
+      '<div class="absent-note">' +
+      _abNames +
+      ' は欠場です<br><span>' +
+      (_abInPred ? '表示中の予想は、欠場が分かる前のものです' : '予想と買い目から外しています') +
+      '</span></div>' +
+      weatherHtml;
+  }
   document.getElementById('detailWeather').innerHTML = weatherHtml;
 
   // Result
@@ -309,6 +336,7 @@ function openRace(sid, rn) {
     preview: preview,
     pred: pred,
     rdForRace: rdForRace,
+    absent: absentList, // 2026-11-29: 欠場の艇番（出走表の選手名に「欠場」と出す）
     sid: sid, // 2026-11-20: モーター集計 (場 × 番号) の参照に使う
     rn: rn, // 2026-11-20: 今節成績の補完（_seriesSlotsFor）
   };

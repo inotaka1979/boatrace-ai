@@ -9,7 +9,7 @@
 //
 // 呼出シグネチャ:
 //   _renderRaceDetailBoats(ctx)
-//     ctx = { race, preview, pred, rdForRace }
+//     ctx = { race, preview, pred, rdForRace, absent }
 //   副作用: ctx.boatMap / ctx.pvMap / ctx.etRankMap / ctx.stRankMap を SET する
 //          (続く _renderRaceDetailExhibition が共有して使う)
 //
@@ -146,6 +146,12 @@ function _renderRaceDetailBoats(ctx) {
           })
         : null;
       var markStr = m ? ' <span style="font-size:11px;color:var(--accent)">' + m.mark + '</span>' : '';
+      // 2026-11-29: 欠場の艇は、印の代わりに「欠場」（ctx.absent = 欠場の艇番。race_detail.js が渡す）
+      var isAbsent = Array.isArray(ctx.absent) && ctx.absent.indexOf(bn) >= 0;
+      if (isAbsent) {
+        nameColor = 'var(--text-dim)';
+        markStr = ' <span class="absent-tag">欠場</span>';
+      }
       var rid = bt.racer_number || 0;
       var photoHtml = rid
         ? '<img class="racer-photo" src="data/photos/' +
@@ -162,6 +168,7 @@ function _renderRaceDetailBoats(ctx) {
           : '') +
         '<span style="font-weight:700;font-size:13px;color:' +
         nameColor +
+        (isAbsent ? ';text-decoration:line-through' : '') +
         '">' +
         escText(bt.racer_name || '') +
         '</span>' +

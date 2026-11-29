@@ -360,6 +360,8 @@ function openStadium(sid) {
         if (bt && bt.racer_boat_number) boatMap[bt.racer_boat_number] = bt;
       });
       var activePredMarks = dispPred ? dispPred.marks : progPred ? progPred.marks : null;
+      // 2026-11-29: 欠場の艇（番組表だけの予想が艇番の配列で返す。いなければ無い）は、印を付けずに「欠場」と出す
+      var absentBoats = (progPred && progPred.absent) || [];
       for (var bn = 1; bn <= 6; bn++) {
         var bt = boatMap[bn];
         if (!bt) {
@@ -367,6 +369,10 @@ function openStadium(sid) {
           continue;
         }
         var racerName = escText(bt.racer_name || '');
+        if (absentBoats.indexOf(bn) >= 0) {
+          html += '<td class="racer-cell absent"><s>' + racerName + '</s><br>欠場</td>';
+          continue;
+        }
         var isTop = activePredMarks && activePredMarks[0] && activePredMarks[0].boat === bn;
         var nameClass = isTop ? 'name-bold' : '';
         var markStr = isTop ? '◎ ' : '';

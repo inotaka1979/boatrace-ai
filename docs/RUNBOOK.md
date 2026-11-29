@@ -945,3 +945,79 @@ UPDATE_SNAPSHOTS=1 node scripts/tests/test_golden_races.js    # 差を見てか�
 - 開催していない場は開けないので、特徴は見られない。
 - 場ごとの風の違いは、その風のレースが少ない場ほど全国の値に近い。潮・安定板・ナイターは見ていない。
 - 上流に進入の記録が無いレース（中止・欠場）は数えていない（江戸川は 1 割強）。
+
+## 19. 欠場の艇が予想に入っている / 「欠場」が出ない（2026-11-29）
+
+欠場の艇は、予想・買い目・学習から外し、レース一覧と詳細に「欠場」と出す。経過と検証の数字は
+`docs/history/2026-11-5.md`「欠場の艇を予想から外す」。
+
+### 19.1 欠場をどこで知るか
+
+```
+公式の出走表 (racelist)      欠場の艇の tbody に class="is-miss"
+  └─ scripts/scrape_programs.py → 番組表の艇に racer_absent: true（data/programs/today.json → Worker /api/programs）
+公式の直前情報 (beforeinfo)  同じ印。展示の値は空で、スタート展示の表には出走する艇だけが並ぶ
+  ├─ Worker: parseBeforeinfoHTML / parseBeforeinfoAbsent → previews の艇に racer_absent: true（進入は null）
+  └─ scripts/scrape_previews.py・backfill_archive.py → data/previews とアーカイブに同じ欄
+展示タイム（アプリの推定）   4 艇以上に届いていて、その艇だけ無い → 欠場と見なす（上流の行は、これで分かる）
+結果                         上流の着順コード 16（表示と学習だけに使う。予想には使わない）
+```
+
+- アプリの判定は 1 か所: `raceAbsentBoats(番組表の行, previews の行, 結果の行)`（`src/analysis/score_helpers.js`）。
+  予想 (`predictRace`・`predictRaceProgram`) は番組表と previews だけを渡す（結果は Web Worker に送っていないので、
+  混ぜると main と Worker の予想が食い違う）。表示と学習は、結果も渡す。
+- `racer_absent` は、欠場の時だけ書く（出走する艇には欄を付けない）。
+- 上流 (openapi) の番組表・展示に、欠場の欄は無い。展示の後の行は、欠場の艇が「展示タイム 0・進入 null・ST null」。
+- 「4 艇以上」は、展示の順位 (`previewRanks`) と同じ境目。展示が届く前の行（全艇 0）や、途中まで届いた行で、
+  届いていない艇を欠場にしないため。
+
+### 19.2 いつ分かるか
+
+分かるまでは、6 艇で予想している（締切前に保存した履歴の予想も、その時点のもの）。
+
+| 元 | 分かる時 |
+|---|---|
+| 番組表の取得（1 日 1 回。届くのは 14 時ごろ）と、前の晩の取得 | 取った時に、公式の出走表に印が付いていれば |
+| Worker の定期取得（直前情報。締切 30 分前〜5 分後で、展示がまだ無いレース） | 印が付いていれば、展示の前でも |
+| アプリの取得（`/beforeinfo-proxy`。締切 45 分前から） | 同じ。展示の前は `{"pending": true, "absent": [1]}` が返る |
+| 展示タイムからの推定 | 展示が届いた時 |
+
+### 19.3 確かめる順番
+
+1. 公式のページ: `https://www.boatrace.jp/owpc/pc/race/beforeinfo?rno=12&jcd=14&hd=YYYYMMDD`。欠場の艇の行が空で、
+   ページのソースの、その艇の `<tbody>` に `is-miss` があるか。
+2. Worker: `curl -s https://boatrace-scrape-trigger.inotaka1979.workers.dev/api/previews` の、そのレースの `boats`。
+   欠場の艇に `"racer_absent": true`、`racer_course_number` は null。ほかの艇の進入は 1 から順に埋まる（同じ進入が 2 つ無い）。
+   印が無くても、展示タイムが 4 艇以上にあり、その艇だけ 0 なら、アプリは欠場と見なす。
+3. アプリ（開発者ツール）: `raceAbsentBoats(programData['14']['12'], previewData['14']['12'])` → `{1: true}`。
+   `predictRace(14, 12).absent` → `[1]`、`marks` は 5 艇。
+4. 画面: レース一覧のその枠が「~~名前~~ 欠場」、詳細の上に「1号艇 名前 は欠場です」、出走表の名前に「欠場」、
+   お気に入り選手の帯と選手ページの状態が「欠場」。買い目に、その艇を含む組が無い。
+
+### 19.4 予想での扱い
+
+- 出走する艇だけで採点し、確率を作る（1 着確率の合計は 1。2・3 連単も出走する艇の組だけ）。1 艇以下になったら予想しない。
+- 進入は **枠**（内から何番目か）で考える。1 号艇が欠場なら、2 号艇が 1 コースの枠。進入の予想・「前付け」「押し出され」・
+  展示の進入が無い時の既定のコース・「想定展開」・L2 の特徴量が、艇番でなく枠を使う。6 艇そろったレースでは、枠 = 艇番で、
+  これまでと 1 つも変わらない（`test_golden_races.js`）。
+- 履歴に保存する確率は、欠場の艇を 0 にする。単勝オッズとの比べ方 (`calcOddsDivergence`) は、出走する艇の分だけで見る。
+- 学習（main の `learning.js` と Web Worker の `batchLearnFromResults`）も、出走する艇だけ。
+- お気に入り選手が欠場のレースは、★の印・AI の印・締切前の通知から外す。Web Push（閉じている間の通知）の索引は
+  番組表だけから作るので、番組表の印（取得した時点で分かっていた欠場）だけが効く。
+
+### 19.5 テストを直す時
+
+- 実データのフィクスチャ（2026-11-29 の 3 レース。取得側と表示側で共通）:
+  `scripts/tests/fixtures/beforeinfo_{naruto_R12_absent1,miyajima_R08_absent2,wakamatsu_R08_absent6}.html`、
+  `racelist_naruto_R12_absent1.html`、`absent_races.json`（同じレースの番組表・上流の展示・直す前の Worker の展示・結果）。
+- テスト: `test_absent_boats.js`（アプリ）・`test_absent_worker.mjs`（Worker）・`test_absent_scrapers.py`（取得）、
+  main と Web Worker の等価は `test_worker_protocol.js`。
+
+### 19.6 限界
+
+- 欠場が分かるのは 19.2 の時だけ。朝のうちに欠場が決まっていても、番組表の取得（14 時ごろ）より前に締切るレースでは、
+  直前情報を取りに行く時（締切 45 分前）まで、6 艇の予想が出る。
+- 展示の前の直前情報のページに `is-miss` が付くことは、実ページでは確かめていない（出走表のページには付いている。
+  直前情報は、展示の後のページ 3 つで確かめた）。
+- 欠場の艇を含む舟券の返還は、成績・検証の回収率に入れていない（外れとして数える）。
+- 直す前に保存した履歴の予想には、欠場の艇が入ったまま残る。
