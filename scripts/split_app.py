@@ -111,7 +111,7 @@ REST_ANCHORS = {
     'getL2Features', 'getRacerCourseStyle', 'getRacerCourseWinRate',
     'getRacerForm', 'getStadiumCourseWinRate', 'pairwiseScore',
     'selfStyleScore', 'seriesAdjustmentScore', 'stDivergenceScore',
-    'stormBonus', 'tideScore', 'classifyTidePhase', 'exhibitionZScore',
+    'windScoreDelta', 'previewRanks', 'tideScore', 'classifyTidePhase', 'exhibitionZScore',
     'isHeadWind', 'isTailWind', 'linearSlope', 'motorScoreNormalized',
     'motorTrendWarning', 'getEntryDist', 'buildTrifectaProbDist',
     'buildExactaProbDist', '_plackettLuceTrifectaProb',
@@ -236,6 +236,8 @@ REST_ONLY_BUILD_MARKERS = {
     'ANALYSIS_SCORE_BOAT',
     # scoreBoatV2 補正ヘルパ (A-05) — レース詳細でのみ呼ばれる。critical 非搭載。
     'ANALYSIS_SCORE_HELPERS',
+    # 2026-11-29: 風による 1 着率の変化の表（自動生成。score_helpers の windScoreDelta が引く）
+    'ANALYSIS_WIND_TABLE',
     # Platt scaling / featureStats は学習 (results 受信時) と設定画面のみで呼ばれる。
     'ANALYSIS_CALIBRATION',
     # Tier 3 (2026-05-24): GBDT runtime はレース予測時のみ呼ばれる

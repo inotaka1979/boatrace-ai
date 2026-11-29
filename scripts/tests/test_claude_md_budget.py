@@ -39,7 +39,8 @@ SKIP_CHARS = set("*{}…<>()|= ")
 # コードの中の名前（関数・定数・欄・保存のキーの末尾）として確かめる形と、探す範囲
 IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{3,}$")
 CODE_GLOBS = (
-    "assets/app.js", "sw.js", "index.html", "build/build.mjs", "cloudflare-worker/*.js", "cloudflare-worker/sentinel/*.js",
+    "assets/app.js", "assets/worker.js", "assets/worker_predictor.js", "sw.js", "index.html", "build/build.mjs",
+    "cloudflare-worker/*.js", "cloudflare-worker/sentinel/*.js",
     "scripts/*.py", "scripts/tests/run_all.sh", ".github/workflows/*.yml",
 )
 

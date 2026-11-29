@@ -144,19 +144,10 @@ function predictRace(sid, raceNum) {
     return Math.exp(z - _l1max) / l1total;
   });
 
-  var stRanks = [];
-  if (preview && preview.boats) {
-    var sts = [];
-    for (var si = 1; si <= 6; si++) {
-      var spv = preview.boats[String(si)];
-      var stVal = spv && spv.racer_start_timing != null ? pf(spv.racer_start_timing) : 99;
-      sts.push({ boat: si, st: stVal });
-    }
-    sts.sort(function (a, b) {
-      return a.st - b.st;
-    });
-    for (var sr = 0; sr < sts.length; sr++) stRanks[sts[sr].boat] = sr;
-  }
+  // 2026-11-29: 展示 ST の順位は previewRanks（score_helpers.js）で決める。4 艇分そろっていない時は順位なし
+  //   （全艇 5 = 番組表だけの予想と同じ扱い）。展示が届く前のレースで、1 号艇が毎回「ST 1 位」になっていた。
+  var _stRk = preview && preview.boats ? previewRanks(preview.boats, exhibitionStOf) : null;
+  var stRanks = _stRk ? _stRk.rank : {};
 
   var features6 = boats.map(function (b) {
     var pv = preview && preview.boats ? preview.boats[String(b.racer_boat_number)] : null;
@@ -302,11 +293,11 @@ function predictRace(sid, raceNum) {
   var raceType, typeLabel, typeCls;
   var wh = weather ? weather.wave_height || weather.race_wave || 0 : 0;
   var ws2 = weather ? weather.wind_speed || weather.race_wind || 0 : 0;
-  // 2026-11-20: 風速だけで「穴」にしていたが、追い風はイン有利（score_boat は 1 コースに加点）で判定が
-  //   矛盾していた。追い風なら風速では穴にしない（向かい風・横風は従来どおり）。
-  var wd2 = weather ? weather.wind_direction || weather.race_wind_direction_number || 0 : 0;
-  var tailWind = !!wd2 && typeof isTailWind === 'function' && isTailWind(wd2);
-  var windAna = ws2 >= TUNING.RACE_TYPE.ANA_WIND_SPEED_MS && !tailWind;
+  // 2026-11-29: 風 5m 以上は、向きを問わず「穴」にする（本命の判定が先）。
+  //   2026-11-20 に「追い風はイン有利」として追い風だけ外したが、過去 3 年のデータでは追い風も向かい風と同じだけ
+  //   1 コースを弱くし、万舟率の上がり方も向きで変わらない（追い風 +2.7・向かい風 +2.9 ポイント）。
+  //   実物の予測での確認: 混戦のうち風 5m 以上のレースの万舟率は 20.5%（ほかの混戦 18.0%・確率で決まる穴 19.8%）。
+  var windAna = ws2 >= TUNING.RACE_TYPE.ANA_WIND_SPEED_MS;
   // PC-3: TUNING.RACE_TYPE 集約定数を使用
   var RT = TUNING.RACE_TYPE;
   if (topProb > RT.HONMEI_TOP1_MIN && top2Prob > RT.HONMEI_TOP2_MIN) {

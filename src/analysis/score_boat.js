@@ -12,7 +12,7 @@
 //   _resolveCourse / _computeClassAttenuation / _classCourseMult
 //   _computeRaceScenario / getStadiumCourseWinRate / getRacerCourseWinRate
 //   getRacerCourseStyle / getRacerForm / motorScoreNormalized / pf / pairwiseScore
-//   selfStyleScore / seriesAdjustmentScore / exhibitionZScore / isHeadWind / isTailWind
+//   selfStyleScore / seriesAdjustmentScore / exhibitionZScore / windScoreDelta / windBucketKey / windBucketLabel
 //   STADIUMS / COURSE_WIN_RATE / COURSE_MULTIPLIER / DEFAULT_COURSE_TECHNIQUE / ...
 // これらは canonical assets/app.js の top-level 宣言なので globalThis 経由で
 // runtime に届く。Phase 4 JSDoc strict 対象外 (jsconfig.json include に含めない)。
@@ -20,6 +20,10 @@
 // 単一 export: scoreBoatV2 — globalThis 経由で他 module / app.js から参照される。
 
 'use strict';
+
+// 風の加減点を「理由 / リスク」の文に出す境目（score の点数。温度 25 で 1 着率が約 −8% / +13% 動く所）
+var WIND_NOTE_RISK = -2;
+var WIND_NOTE_REASON = 3;
 
 function scoreBoatV2(boat, preview, weather, allBoats, allPreviews, sid, predictedEntries, rno) {
   var score = 0;
@@ -181,39 +185,34 @@ function scoreBoatV2(boat, preview, weather, allBoats, allPreviews, sid, predict
   var etRank = 5,
     etTime = 99;
   if (allPreviews && allPreviews.boats) {
-    var times = [];
-    for (var ei = 1; ei <= 6; ei++) {
-      var epv = allPreviews.boats[String(ei)];
-      var etime =
-        epv && epv.racer_exhibition_time != null && epv.racer_exhibition_time > 0 ? pf(epv.racer_exhibition_time) : 99;
-      times.push({ boat: ei, time: etime });
-    }
-    times.sort(function (a, b) {
-      return a.time - b.time;
-    });
-    etRank = times.findIndex(function (t) {
-      return t.boat === bn;
-    });
+    // 2026-11-29: 展示タイムの順位は previewRanks（score_helpers.js）で決める。4 艇分そろっていない時は null
+    //   = etRank は 5 のまま（番組表だけの予想と同じ扱い）。展示がまだ届いていないレースで、1 号艇が毎回
+    //   「展示タイム最速」になっていたのを直した（previewRanks の説明）。
+    var etRanks = previewRanks(allPreviews.boats, exhibitionTimeOf);
+    var etKnown = !!etRanks;
     var myPv = allPreviews.boats[String(bn)];
-    etTime = myPv ? pf(myPv.racer_exhibition_time) : 99;
-    var bestTime = times[0].time;
-
     var decay = ET_COURSE_DECAY[course] || 1;
     var etBonus = 0;
-    if (etRank === 0) etBonus = 6;
-    else if (etRank === 1) etBonus = 4;
-    else if (etRank === 2) etBonus = 2;
-    else if (etRank >= 4) {
-      var diff = etTime - bestTime;
-      if (diff >= 0.08) etBonus = -5;
-      else if (diff >= 0.03) etBonus = -Math.round(diff * 60);
+    if (etRanks) {
+      etRank = etRanks.rank[bn];
+      etTime = myPv ? pf(myPv.racer_exhibition_time) : 99;
+      var bestTime = etRanks.best;
+
+      if (etRank === 0) etBonus = 6;
+      else if (etRank === 1) etBonus = 4;
+      else if (etRank === 2) etBonus = 2;
+      else if (etRank >= 4) {
+        var diff = etTime - bestTime;
+        if (diff >= 0.08) etBonus = -5;
+        else if (diff >= 0.03) etBonus = -Math.round(diff * 60);
+      }
+      score += etBonus * decay;
+      if (etRank === 0) reasons.push('展示タイム最速(' + etTime + 's)');
+      // X2 R-06: 展示タイム場別 z-score 補助（速いほど負 → +スコア）
+      var ezAux = exhibitionZScore(etTime, sid);
+      if (ezAux !== 0) score += -ezAux * 2 * decay;
+      if (ezAux <= -1.0) reasons.push('展示タイム場相対的に超速(z=' + ezAux.toFixed(1) + ')');
     }
-    score += etBonus * decay;
-    if (etRank === 0) reasons.push('展示タイム最速(' + etTime + 's)');
-    // X2 R-06: 展示タイム場別 z-score 補助（速いほど負 → +スコア）
-    var ezAux = exhibitionZScore(etTime, sid);
-    if (ezAux !== 0) score += -ezAux * 2 * decay;
-    if (ezAux <= -1.0) reasons.push('展示タイム場相対的に超速(z=' + ezAux.toFixed(1) + ')');
 
     // オリジナル展示(各場サイトの実測 一周/まわり足): レース内で相対的に速い艇へ小さく加点。
     //   データのある対応場(多摩川/三国/鳴門/若松/芦屋)のみ作用。他場は oeRace=null で完全に不変。
@@ -264,7 +263,10 @@ function scoreBoatV2(boat, preview, weather, allBoats, allPreviews, sid, predict
       else if (stScore <= -2 && st > 0) risks.push('ST出遅れ(' + st + 's)');
       else if (st < 0) risks.push('Fスタート気味(' + st + 's)');
 
-      if (etRank <= 1 && st > 0 && st <= 0.1) score += 3;
+      // 展示タイムの順位 × ST（展示タイムがそろっている時だけ）
+      if (!etKnown) {
+        // 順位が分からないので、組み合わせの加減点はしない
+      } else if (etRank <= 1 && st > 0 && st <= 0.1) score += 3;
       else if (etRank <= 1 && st > 0.15) score += 1;
       else if (etRank >= 4 && st > 0 && st <= 0.1) score += 1;
       else if (etRank >= 4 && st >= 0.15) score -= 3;
@@ -306,7 +308,7 @@ function scoreBoatV2(boat, preview, weather, allBoats, allPreviews, sid, predict
       }
     }
 
-    if (boat.racer_class_number === 1 && etRank >= 4) {
+    if (etKnown && boat.racer_class_number === 1 && etRank >= 4) {
       score -= 4;
       risks.push('A1だが展示下位(モーター不安)');
     }
@@ -325,37 +327,17 @@ function scoreBoatV2(boat, preview, weather, allBoats, allPreviews, sid, predict
   if (weather) {
     var ws = weather.wind_speed || weather.race_wind || 0;
     var wd = weather.wind_direction || weather.race_wind_direction_number || 0;
-    // 風向の番号は公式ページのコース図の上の矢印（5 = 追い風、13 = 向かい風。isHeadWind の説明を参照）
-    var isHead = isHeadWind(wd);
-    var isTail = isTailWind(wd);
-    if (isHead && ws >= 5) {
-      if (course === 1) {
-        score -= 8;
-        risks.push('向かい風' + ws + 'm(イン不利)');
-      } else if (course === 2) score -= 3;
-      else if (course >= 4) score += 4;
-    } else if (isHead && ws >= 3) {
-      if (course === 1) score -= 4;
-      if (course >= 4) score += 2;
-    }
-    if (isTail && ws >= 3) {
-      if (course === 1) {
-        score += 4;
-        reasons.push('追い風' + ws + 'm(イン有利)');
-      }
-      if (course >= 4) score -= 2;
-    }
-    var wh = weather.wave_height || weather.race_wave || 0;
-    if (wh >= 7 && course <= 2) {
-      score -= 4;
-      risks.push('波高' + wh + 'cm(荒れ模様)');
-    } else if (wh >= 4 && course <= 2) score -= 2;
-    // X4 R-14: 風×波交差項
-    var stormDelta = stormBonus(ws, wh, course);
-    if (stormDelta !== 0) {
-      score += stormDelta;
-      if (stormDelta <= -4) risks.push('荒天交差項' + stormDelta);
-      else if (stormDelta >= 4) reasons.push('荒れ展開で恩恵+' + stormDelta);
+    // 2026-11-29: 風は、過去 3 年の集計の表から足す（score_helpers.js の windScoreDelta。場ごと・コースごと）。
+    //   風向の番号は公式ページのコース図の上の矢印（5 = 追い風、13 = 向かい風。isHeadWind の説明を参照）。
+    //   気象が届いていない時（風向の番号なし）は 0。波高と「風 × 波」の加減点はやめた（score_helpers.js の説明）。
+    var windDelta = windScoreDelta(sid, ws, wd, course);
+    if (windDelta !== 0) {
+      score += windDelta;
+      var windName = windBucketLabel(windBucketKey(ws, wd));
+      // 理由に出すのは、3m 以上の風で動きの大きい所だけ（1 コースが弱くなる / ほかのコースが強くなる）
+      if (windName && course === 1 && windDelta <= WIND_NOTE_RISK) risks.push(windName + ws + 'm(イン不利)');
+      else if (windName && course > 1 && windDelta >= WIND_NOTE_REASON)
+        reasons.push(windName + ws + 'm(' + course + 'コース有利)');
     }
   }
   // X4 R-02: 潮汐補正（海水場のみ、preview から race_closed_at の時刻を取得）

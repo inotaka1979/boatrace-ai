@@ -32,7 +32,7 @@ index.html / manifest.json / sw.js / icon-*.png   アプリの殻・PWA・servic
 assets/app.js                  ソース（src/** の部品が BUILD: の目印の間に注入される）
 assets/app-critical.min.js     起動に要る分（上限 100,000B）
 assets/app-rest.min.js         残り（critical の次に読む）。必要な時だけ読む分: app-rest-{detail,stats,racer}.min.js
-assets/worker.js / worker_predictor.js   予測用 Web Worker（worker_predictor.js は自動生成）
+assets/worker.js / worker_predictor.js   予測用 Web Worker（worker_predictor.js は自動生成 + 学習だけ手書き）
 src/{utils,context,discovery,analysis,reporting,types}/   部品。discovery = 取得 / analysis = 計算 /
                                reporting = 表示・保存（通信しない）/ context = 状態
 build/build.mjs  scripts/split_app.py    ビルド（注入 → critical / rest の分割 → minify → sw.js の版と ?v= を同期）
@@ -82,12 +82,17 @@ data/**                        取得したデータ（workflow が commit す�
 - critical（起動時）のトップレベルから rest の関数を呼ばない。部品の読み込み時に、app.js の後ろで用意される状態を使う関数
   （`setManagedInterval` など）も呼ばない。例外が出ると、その後ろの部品がすべて読み込まれない（`window.onerror` の登録より前だと
   記録も残らない）。critical から rest を呼ぶ所は `typeof f === 'function'` で守る（2026-05-05 PJ Phase・2026-11-29）。
-- critical は 99,282B / 100,000B（2026-11-29）。足す時は、先に rest へ移せるものを探す。
+- critical は 99,303B / 100,000B（2026-11-29）。足す時は、先に rest へ移せるものを探す。
 - CSP に `unsafe-inline` が無いので、`onclick="…"` のような属性のハンドラは動かない。`data-action` と、入れ物の listener を使う。
 - 設定の 0 を既定値に化けさせない（`parseInt(v) || 既定` は不可。`_parseBetCount` など）。
 - 外から来た文字列は `escText` を通し、数値は数値にしてから画面に出す。
 - 予測は main と Web Worker で同じ結果になること（定数は `WORKER_SHARED_CONSTANTS`、state は `_syncWorkerState`。
   `test_worker_protocol.js`・`test_worker_sync_list.mjs`・`test_no_undef.mjs` が見張る）。
+  `worker_predictor.js` の学習 (`batchLearnFromResults`) は手書きなので、main の `learning.js` と一緒に直す。
+- 届いていない値を、順位の 1 位にしない。展示の値（展示タイム・ST）の順位は `previewRanks`（4 艇分そろわなければ順位なし）で
+  決める。展示が届く前のレースにも previews の行はある（展示タイムは全艇 0・ST は全艇 null）。
+- 風の加減点は `src/analysis/wind_table.js` の表だけ（自動生成。手で直さない）。作り直す時は
+  `python3 scripts/build_venue_traits.py --emit-wind-table` → ビルド（月に 1 回のデータから離れると `test_wind_score.js` が落ちる）。
 - 履歴の予想は、締切前の内容で固定する（確定後に上書きしない。確定後に作った分は `backfilled`）。
   学習・校正の入力に、そのレース自身の結果を混ぜない。
 - previews.boats は、アプリ内ではオブジェクト（キーは文字列 "1"〜"6"）。上流は配列（位置 0 = 1 号艇）で配るので、
@@ -136,14 +141,18 @@ GitHub:
 ## 6. 現在の機能
 
 - 画面（下メニュー 7 個）: TOP / 成績 / 日別 / 検証 / 選手 / 設定 / 更新。TOP → 場のレース一覧（AI 予想・結果一覧）→ レース詳細。
-- 予測: ルールの採点（コース・選手・決まり手・モーター・展示・風と波・F/L・フォーム）を
+- 予測: ルールの採点（コース・選手・決まり手・モーター・展示・風・F/L・フォーム）を
   `exp(score/25 + 0.6 × コースの事前分布)` で確率にし、端末で学習するロジスティック回帰（24 次元）と混ぜる。
-  2・3 連単は Plackett–Luce。校正（Platt / isotonic）は端末の履歴で当てはめる。`MODEL_VERSION = 2`。
+  2・3 連単は Plackett–Luce。校正（Platt / isotonic）は端末の履歴で当てはめる。`MODEL_VERSION = 3`。
   木のモデル (GBDT) の層は、モデルが空（学習 0 件）なので働いていない。
+  - 風: 過去 3 年の集計の表（場 × 風の区分 9 × コース 6）を足す。追い風も向かい風も 1 コースを弱くし、弱い風の日は
+    少し強くする。波高は見ない。気象が届く前は何も足さない。
   - レースの判定: 本命 = 1 着確率 50% 超かつ上位 2 艇で 65% 超 / 穴 = 1 着確率 32% 未満・波高 7cm 以上・
-    風速 5m 以上（追い風を除く）のどれか / ほかは混戦。
-  - 実データの検証（9/27〜11/10。番組表だけの予想）: 回収率は確率順 10 点で約 75%、1 号艇の単勝で約 90%。
+    風速 5m 以上（向きを問わない）のどれか / ほかは混戦。
+  - 実データの検証（番組表だけ・番組表 + 気象の予想。展示は検証できていない）: 回収率は確率順 10 点で約 75%、1 号艇の単勝で約 90%。
     **優位性は確認できていない**（`docs/BACKTEST.md`）。EV で選ぶ買い方と賭け金の提案は、既定で OFF。
+  - 一覧と詳細は、展示タイムが届くまで「番組表だけの予想」(`predictRaceProgram`) を出す。履歴への保存・お気に入り選手の印・
+    「まもなく締切」の◎は、いつも `predictRace`。
 - 買い目: 3 連単 0〜12 点・2 連単 0〜10 点・穴 0〜6 点（0 = 買わない）。オッズが 10 分より古い時は EV を使わない。
 - 選手: お気に入り（★。100 人まで）/ 選手タブ（お気に入り・本日の出走・検索）/ 選手詳細（プロフィール・今後の出場予定・
   過去 3 節・コース別・出走ログ・明日の出走）。出場予定と過去 3 節は Worker `/racer-proxy` が公式ページから取る。
@@ -153,6 +162,7 @@ GitHub:
   「まもなく締切」、番組表が届く前の「番組表待ち」、配信元が止まっている時の帯。
 - 場の特徴: レース一覧の見出しの下（たたんだ 1〜2 行 +「くわしく」）。過去 3 年の集計 `data/db/venue_traits.json`
   （`scripts/build_venue_traits.py`）。風の数字は、レース番号と季節をそろえ、全国の値へ縮めた推定（`EB_K`）。
+  同じ JSON の `score` が、予想の風の表の元（月に 1 回変わる。アプリの表は作り直すまで変わらない）。
 - 監視と自己復旧: sentinel（本体の `/health?strict=1` を 5 分毎に見て、失敗なら `/api/refresh-now`）、`worker-watchdog.yml`、
   `data-freshness-monitor.yml`、取得元に拒否された時の issue `source-blocked`、`data/_status.json`（取得の成否と応答時間）。
 - 予備の置き場: https://boatrace-oracle.inotaka1979.workers.dev（2026-11-29 朝の版を手でアップロードしたもの。
@@ -168,8 +178,10 @@ GitHub:
 - 予備の置き場を自動で最新に保つ仕組みは無い（未着手）。
 - 予測の優位性は確認できていない。アーカイブに展示・気象・オッズが溜まってから検証をやり直す
   （調整重量の採点の大きさ、市場の確率への寄せ、買い目の作り方）。
-- **風の採点は、3 年のデータと逆を向いている**（追い風で 1 コースに加点 / 荒天の交差項が大きすぎる。風を見ない場合より
-  悪い）。場の特徴の表に置き換える修正が未着手（検証は `docs/history/2026-11-5.md`。「穴」の判定の「追い風を除く」も根拠が無い）。
+- 風の表・展示の順位の直し（2026-11-29）は、展示が届いた後の予想では確かめられていない（過去の展示の記録が無い）。
+  L2 の特徴量 `windCourse`（向かい風だけ）・「想定展開」の風と波の倍率・潮の採点は、確かめていないまま。
+- 欠場の艇を予想から外していない（展示が 5 艇分だけ届いた行の、届いていない艇は「展示下位」になるだけ）。
+- 履歴に残っている、直す前の予想（`model_v` 2 以下。展示が届く前は 1 号艇が高い）は、成績・検証の数字に混ざる。
 - 公式サイトが応答を遅らせる条件は分かっていない。米国の拠点 (IAD) を通る Worker の取得は 403 になることがある
   （デプロイの確認はそこを通るので、日本の経路のことは分からない）。
 - 取ってあった展示・結果が「減った」ことを、外から検知する仕組みが無い。締切の窓を過ぎたレースの展示は取り直さない。
@@ -179,7 +191,7 @@ GitHub:
 - レース詳細の選手写真の `onerror`（属性のハンドラ）は CSP で動かず、写真の無い選手は灰色の枠が残る。
 - `score_helpers.js` は、展示 ST の標本が少ない選手の基準に、名簿の級（来期の級）を使う（影響は小さい）。
 - 履歴 1 件が約 2KB（半分は `pred_snapshot`）。過去日の分を落とせば半分にできる。
-- rest（約 179KB）・worker_predictor.js（約 112KB）・app-rest-detail（約 47KB）は、予算の警告を超えている（通知の設定などを、
+- rest（約 183KB）・worker_predictor.js（約 119KB）・app-rest-detail（約 47KB）は、予算の警告を超えている（通知の設定などを、
   必要な時だけ読む分に出せる。ビルドが日本語を `\uXXXX` で書くのをやめれば、どれも小さくなる。未検証）。
 - 安定板・進入固定の表示と、結果ページの気象は読んでいない。レース名は、通知の文面と選手ページには出していない。
 - `docs/architecture.md` と `CONTRIBUTING.md` には、古い数字（テストの step 数・予算）が残っている。
@@ -193,7 +205,7 @@ GitHub:
   - `2026-11-2.md`（11/25〜26）選手機能・公式サイトの遅延・アーカイブの後追い
   - `2026-11-3.md`（11/27）締切前通知・Web Push・気象と風向・展示が消えた件
   - `2026-11-4.md`（11/28〜）前の晩の番組表・レース名・アカウント制限と予備の置き場
-  - `2026-11-5.md`（11/29〜）場の特徴（3 年の集計）・風の影響の出し方と検証
+  - `2026-11-5.md`（11/29〜）場の特徴（3 年の集計）・風の影響の検証・予想の風の表・展示が届く前の加点
 - `docs/RUNBOOK.md`: §3.1 E2E / §8 Worker の監視と復旧 / §10 VRT / §11 取得元の拒否・遅延・/racer-proxy / §12 Web Push /
   §13 気象と風向 / §14 展示が消える / §15 番組表と schedule の遅れ / §16 レース名 / §17 配信元の障害・アカウント制限・予備の置き場 /
   §18 場の特徴

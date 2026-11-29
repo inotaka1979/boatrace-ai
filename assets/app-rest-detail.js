@@ -612,10 +612,10 @@
       });
       var etRankMap = {}, stRankMap = {};
       etTimes.forEach(function(e, i2) {
-        etRankMap[e.boat] = i2;
+        if (e.val < 999) etRankMap[e.boat] = i2;
       });
       stTimes.forEach(function(e, i2) {
-        stRankMap[e.boat] = i2;
+        if (e.val < 999) stRankMap[e.boat] = i2;
       });
       var favSet = typeof _favIdSet === "function" ? _favIdSet() : {};
       boatsHtml = '<div class="section-title">\u51FA\u8D70\u8868<span class="sec-hint">\u9078\u624B\u540D\u3092\u62BC\u3059\u3068\u9078\u624B\u306E\u6210\u7E3E</span></div>';

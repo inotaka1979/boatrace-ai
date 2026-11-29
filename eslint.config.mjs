@@ -114,6 +114,15 @@ export default [
         getRacerCourseStyle: 'readonly',
         linearSlope: 'readonly',
         tideData: 'readonly',
+        // 2026-11-29: 風の表（src/analysis/wind_table.js = 自動生成）と、それを引く windScoreDelta、
+        //   展示の順位 previewRanks が参照する app.js globals
+        pf: 'readonly',
+        isHeadWind: 'readonly',
+        isTailWind: 'readonly',
+        L1_TEMPERATURE: 'readonly',
+        WIND_SCORE_BUCKETS: 'readonly',
+        WIND_SCORE_TABLE: 'readonly',
+        WIND_SCORE_UNIT: 'readonly',
         // 動的 import される lib
         Chart: 'readonly',
         // PWA / worker

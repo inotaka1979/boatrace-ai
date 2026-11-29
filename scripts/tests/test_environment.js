@@ -1,5 +1,5 @@
 /**
- * X4: 環境データ（潮汐 / 場別風向 / 風波交差項）テスト
+ * X4: 環境データ（潮汐 / 風向 / 風の加減点）テスト
  *
  *   node scripts/tests/test_environment.js
  */
@@ -72,15 +72,19 @@ t('場によって変わらない（従来は 7 場だけ別の表で、同じ�
   assert.strictEqual(typeof ctx.STADIUM_WIND_PROFILE, 'undefined', '方位を仮定した場別の表が残っている');
 });
 
-console.log('[stormBonus]');
-t('風 5m + 波 5cm + 1コース = -8', () => {
-  assert.strictEqual(ctx.stormBonus(5, 5, 1), -8);
+console.log('[風 × 波の交差項 (stormBonus)]');
+// 2026-11-29: 廃止。向かい風・追い風・波高・交差項の加減点は、過去 3 年の集計の表 (windScoreDelta) に置き換えた。
+//   表の引き方・採点は test_wind_score.js。
+t('stormBonus は無くなり、windScoreDelta / windBucketKey がある', () => {
+  assert.strictEqual(typeof ctx.stormBonus, 'undefined');
+  assert.strictEqual(typeof ctx.windScoreDelta, 'function');
+  assert.strictEqual(typeof ctx.windBucketKey, 'function');
 });
-t('風 5m + 波 5cm + 5コース = +4 (有利)', () => {
-  assert.strictEqual(ctx.stormBonus(5, 5, 5), 4);
-});
-t('風 2m + 波 2cm = 0', () => {
-  assert.strictEqual(ctx.stormBonus(2, 2, 1), 0);
+t('風 5m + 波 5cm でも、風の加減点は風向と場で決まる（波高は見ない。風向の番号が無ければ 0）', () => {
+  assert.strictEqual(ctx.windScoreDelta(12, 5, 0, 1), 0);
+  assert.ok(ctx.windScoreDelta(12, 5, 13, 1) < 0, '向かい風 5m の 1 コース');
+  assert.ok(ctx.windScoreDelta(12, 5, 13, 5) > 0, '向かい風 5m の 5 コース');
+  assert.strictEqual(ctx.windScoreDelta.length, 4, '引数は (場, 風速, 風向の番号, コース)。波高は受けない');
 });
 
 console.log('[classifyTidePhase]');

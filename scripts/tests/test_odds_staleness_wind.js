@@ -4,7 +4,8 @@
  *   - _raceOddsAgeMin: このレースの live 取得 (_live_at) と bulk updated_at の新しい方で分を返す
  *   - EV モードは ODDS_STALE_EV_MIN (10) 分より古いオッズでは使わない（確率順に落とし、その旨を出す）
  *   - 詳細画面: オッズの取得からの経過、EV で選んだ買い目が最新オッズで EV<1 なら「妙味消失」
- *   - 穴判定: 追い風なら風速では穴にしない（score_boat は追い風をイン有利として加点しており矛盾していた）
+ *   - 穴判定: 風 5m 以上は、向きを問わず穴（2026-11-29。11-20 に追い風だけ外したが、3 年のデータでは追い風も
+ *     向かい風と同じだけ 1 コースを弱くし、万舟率の上がり方も向きで変わらない）。本命の判定が先
  *
  *   node scripts/tests/test_odds_staleness_wind.js
  */
@@ -82,21 +83,27 @@ function withWind(fx, ws, wd) {
   pv.weather = Object.assign({}, pv.weather || {}, { wind_speed: ws, wind_direction: wd, wave_height: 1 });
   return pv;
 }
-t('追い風 6m なら風速では穴にしない、向かい風 6m なら穴（混戦レース。本命判定は風より先）', () => {
-  const fx = load('race_konsen');
+const typeWith = (name, ws, wd) => {
+  const fx = load(name);
   const ctx = makeCtx();
-  // 風向の番号は公式ページの矢印: 5 = 右向き = 追い風、13 = 左向き = 向かい風
-  const tailDir = 5, headDir = 13;
-  assert.ok(ctx.TAIL_WIND_DIRS.indexOf(tailDir) >= 0 && ctx.HEAD_WIND_DIRS.indexOf(headDir) >= 0);
-  setup(ctx, fx, { odds: [] }, { evMode: false, betMethod: 'prob' }, withWind(fx, 6, tailDir));
-  const tb = ctx.predictRace(fx.sid, fx.rno);
-  assert.notStrictEqual(tb.raceType, 'ana', '追い風で穴になった');
-  setup(ctx, fx, { odds: [] }, { evMode: false, betMethod: 'prob' }, withWind(fx, 6, headDir));
-  const hb = ctx.predictRace(fx.sid, fx.rno);
-  assert.strictEqual(hb.raceType, 'ana', '向かい風 6m で穴にならない (' + hb.raceType + ')');
-  // 横風（上向きの矢印 = 1）は追い風ではないので、従来どおり穴
-  setup(ctx, fx, { odds: [] }, { evMode: false, betMethod: 'prob' }, withWind(fx, 6, 1));
-  assert.strictEqual(ctx.predictRace(fx.sid, fx.rno).raceType, 'ana', '横風 6m で穴にならない');
+  setup(ctx, fx, { odds: [] }, { evMode: false, betMethod: 'prob' }, withWind(fx, ws, wd));
+  return ctx.predictRace(fx.sid, fx.rno).raceType;
+};
+t('風 6m は、追い風・向かい風・横風のどれでも穴（混戦レース）', () => {
+  // 風向の番号は公式ページの矢印: 5 = 右向き = 追い風、13 = 左向き = 向かい風、1 = 上向き・9 = 下向き = 横風
+  const ctx = makeCtx();
+  assert.ok(ctx.TAIL_WIND_DIRS.indexOf(5) >= 0 && ctx.HEAD_WIND_DIRS.indexOf(13) >= 0);
+  assert.strictEqual(typeWith('race_konsen', 0, 0), 'middle', 'フィクスチャが混戦でない');
+  for (const wd of [5, 13, 1, 9]) assert.strictEqual(typeWith('race_konsen', 6, wd), 'ana', '風向 ' + wd + ' の 6m で穴にならない');
+  // 2026-11-20〜11-28 は、追い風だけ「イン有利」として穴にしていなかった
+  assert.strictEqual(typeWith('race_konsen', 5, 5), 'ana', '追い風 5m');
+});
+t('風 4m では、向きを問わず穴にしない（境目は 5m）', () => {
+  assert.strictEqual(makeCtx().TUNING.RACE_TYPE.ANA_WIND_SPEED_MS, 5);
+  for (const wd of [5, 13, 1, 9]) assert.strictEqual(typeWith('race_konsen', 4, wd), 'middle', '風向 ' + wd);
+});
+t('本命の判定が先（1 着確率 50% 超・上位 2 艇で 65% 超なら、風 6m でも本命）', () => {
+  for (const wd of [5, 13]) assert.strictEqual(typeWith('race_honmei', 6, wd), 'honmei', '風向 ' + wd);
 });
 
 console.log(`\n=== Result: ${pass} passed, ${fail} failed ===`);

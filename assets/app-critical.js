@@ -634,7 +634,7 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
     }
   }
   var SCHEMA_KEY = "boatrace_schema_version";
-  var CURRENT_SCHEMA = 5;
+  var CURRENT_SCHEMA = 6;
   var MIGRATIONS = {
     // v1→v2: P0-3 で追加した kpiMode のデフォルト値を settings に流し込む
     2: function() {
@@ -717,6 +717,11 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
         } catch (_) {
         }
       });
+    },
+    // v5→v6 (2026-11-29): 風の採点を表に置き換え、展示が届く前の 1 号艇への加点を直した (MODEL_VERSION 3)。
+    //   保存済みの校正は、直す前の確率に当てはめたものなので、v5 と同じく消す（model_v=3 の予想が溜まってから当てはめ直す）。
+    6: function() {
+      MIGRATIONS[5]();
     }
   };
   function _runMigrations() {
@@ -1242,8 +1247,10 @@ var L1_TEMPERATURE = 25;
 var L1_COURSE_PRIOR_WEIGHT = 0.6;
 // 予想の生成モデルの版。履歴 (boatrace_history) の model_v に記録し、校正の当てはめは
 //   現行版の予想だけを使う（旧版の確率で fit した校正を新しい確率に掛けない）。
-//   1 = 2026-11-20 より前（記録なし）、2 = L1 確率変換の当てはめ後。
-var MODEL_VERSION = 2;
+//   1 = 2026-11-20 より前（記録なし）、2 = L1 確率変換の当てはめ後、
+//   3 = 2026-11-29: 風の採点を過去 3 年の集計の表に置き換え（wind_table.js）、展示が届く前のレースで 1 号艇に
+//       展示の加点が付いていたのを直した（score_helpers.js の previewRanks）。保存済みの校正は schema v6 で消す。
+var MODEL_VERSION = 3;
 
 // PB-7: 特徴量 z-score 正規化用 rolling 統計（Welford's online algorithm）
 //   既定: mean=0, var=1 → z(x) ≈ x（identity）。学習が進むと真の z-score へ収束。

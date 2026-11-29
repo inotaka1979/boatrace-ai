@@ -132,6 +132,15 @@ class WindBucketTest(unittest.TestCase):
         self.assertEqual(G.wind_bucket(float("nan"), 5), G.OTHER)
         self.assertEqual(G.wind_bucket(-1, 5), G.OTHER)
 
+    def test_same_table_as_the_app(self):
+        # アプリの windBucketKey（scripts/tests/test_wind_score.js）と同じ対応表。集計の列 = [2]（'calm' = 基準 = None）
+        cases = json.loads((HERE / "fixtures" / "wind_buckets.json").read_text(encoding="utf-8"))["cases"]
+        self.assertEqual(len(cases), 200)
+        for w, wd, want, _app in cases:
+            got = G.wind_bucket(w, wd)
+            self.assertEqual("calm" if got is None else got, want, (w, wd))
+        self.assertEqual({c[2] for c in cases}, set(G.SCORE_BUCKETS) | {G.OTHER})
+
     def test_buckets_cover_every_direction_and_speed(self):
         self.assertEqual(len(G.BUCKETS), 8)
         seen = {G.wind_bucket(w, wd) for w in range(0, 12) for wd in range(1, 18)}
@@ -456,6 +465,418 @@ class WindModelTest(unittest.TestCase):
         self.assertAlmostEqual(nat["tail5"]["c1"], 0.0, delta=0.05)   # そろえると、ほぼ 0
 
 
+def cells_tally(strata):
+    """層ごとの数から Tally を作る。strata = {(レース番号, 季節): {区分 (None = 弱い風): [n, 1c, …, 6c の 1 着の数]}}"""
+    t = G.Tally()
+    for (rno, se), by_bucket in strata.items():
+        for b, cell in by_bucket.items():
+            t.cells[(rno, se, b)] = list(cell)
+    return t
+
+
+def all_venues(make):
+    """1〜24 場に同じ形の Tally を置く（0 = 全国は使わない関数用）。"""
+    return {sid: make(sid) for sid in range(1, 25)}
+
+
+class MantelHaenszelTest(unittest.TestCase):
+    """コース別の風の効果（層 = 場 × レース番号 × 季節 の中で比べる）。数は手で決めてあり、答えが計算できる。"""
+
+    def test_recovers_a_known_odds_ratio(self):
+        # どの層も: その風 100 レース中 2 コースが 20 勝（オッズ 0.25）/ 弱い風 200 レース中 20 勝（オッズ 1/9）→ 比 2.25
+        t = all_venues(lambda sid: cells_tally({(r, 0): {"head5": [100, 50, 20, 10, 10, 5, 5], None: [200, 130, 20, 20, 15, 10, 5]}
+                                                for r in (1, 6, 12)}))
+        th, wins = G.mh_log_or(t, "head5", (2,))
+        self.assertAlmostEqual(th, math.log(2.25), places=9)
+        self.assertEqual(wins, 24 * 3 * 20)
+
+    def test_group_of_courses_is_summed(self):
+        t = all_venues(lambda sid: cells_tally({(1, 0): {"tail5": [100, 40, 20, 10, 10, 10, 10], None: [300, 180, 45, 30, 15, 15, 15]}}))
+        th, wins = G.mh_log_or(t, "tail5", (4, 5, 6))
+        self.assertAlmostEqual(th, math.log((30 / 70) / (45 / 255)), places=9)
+        self.assertEqual(wins, 24 * 30)
+
+    def test_other_buckets_are_ignored(self):
+        base = {(1, 0): {"tail5": [100, 40, 20, 10, 10, 10, 10], None: [300, 180, 45, 30, 15, 15, 15]}}
+        with_other = {(1, 0): dict(base[(1, 0)], head5=[500, 10, 400, 30, 30, 20, 10], x=[90, 10, 80, 0, 0, 0, 0])}
+        a = G.mh_log_or(all_venues(lambda sid: cells_tally(base)), "tail5", (2,))
+        b = G.mh_log_or(all_venues(lambda sid: cells_tally(with_other)), "tail5", (2,))
+        self.assertEqual(a, b)
+
+    def test_race_number_mix_is_not_mistaken_for_wind(self):
+        # 層の中では差が無い（1R はどちらも 20%、12R はどちらも 60%）。風は 1R に多い → そのまま比べると 28% 対 52%
+        strata = {(1, 0): {"right5": [400, 80, 64, 64, 64, 64, 64], None: [100, 20, 16, 16, 16, 16, 16]},
+                  (12, 0): {"right5": [100, 60, 8, 8, 8, 8, 8], None: [400, 240, 32, 32, 32, 32, 32]}}
+        t = all_venues(lambda sid: cells_tally(strata))
+        th, _ = G.mh_log_or(t, "right5", (1,))
+        self.assertAlmostEqual(th, 0.0, places=9)
+
+    def test_season_mix_is_not_mistaken_for_wind(self):
+        # 同じレース番号でも、季節が違えば別の層（冬に吹き、冬は 1 コースが強い → そのまま比べると「風で強い」に見える）
+        strata = {(5, 3): {"head34": [400, 280, 24, 24, 24, 24, 24], None: [100, 70, 6, 6, 6, 6, 6]},
+                  (5, 1): {"head34": [100, 40, 12, 12, 12, 12, 12], None: [400, 160, 48, 48, 48, 48, 48]}}
+        th, _ = G.mh_log_or(all_venues(lambda sid: cells_tally(strata)), "head34", (1,))
+        self.assertAlmostEqual(th, 0.0, places=9)
+
+    def test_venue_mix_is_not_mistaken_for_wind(self):
+        # 風の吹く場（1〜12）は 1 コースが弱い場。場の中では差が無い → 0
+        def make(sid):
+            p = 0.4 if sid <= 12 else 0.7
+            wind_n = 300 if sid <= 12 else 30
+            cell = lambda n: [n, round(n * p)] + [0] * 5  # noqa: E731
+            return cells_tally({(1, 0): {"left34": cell(wind_n), None: cell(300)}})
+        th, _ = G.mh_log_or(all_venues(make), "left34", (1,))
+        self.assertAlmostEqual(th, 0.0, places=9)
+
+    def test_no_data_is_zero(self):
+        empty = all_venues(lambda sid: G.Tally())
+        self.assertEqual(G.mh_log_or(empty, "head5", (6,)), (0.0, 0))
+        # その風で 1 回も勝っていない（分子が 0）→ 0（対数を取れない）
+        t = all_venues(lambda sid: cells_tally({(1, 0): {"head5": [50, 50, 0, 0, 0, 0, 0], None: [100, 60, 10, 10, 10, 5, 5]}}))
+        self.assertEqual(G.mh_log_or(t, "head5", (6,)), (0.0, 0))
+        # 弱い風の側が無い層は、比べる相手が無いので何も足さない
+        t = all_venues(lambda sid: cells_tally({(1, 0): {"head5": [50, 20, 10, 10, 5, 3, 2]}}))
+        self.assertEqual(G.mh_log_or(t, "head5", (2,)), (0.0, 24 * 10))
+
+
+class CourseEffectsTest(unittest.TestCase):
+    def tallies(self, c6_wins):
+        # 向かい風 5m 以上: 1 層 100 レース。6 コースの 1 着の数だけ変える（残りは 5 コースへ）
+        def make(sid):
+            return cells_tally({(1, 0): {"head5": [100, 40, 15, 15, 14, 16 - c6_wins, c6_wins],
+                                         None: [400, 240, 56, 48, 32, 16, 8]}})
+        return all_venues(make)
+
+    def test_six_buckets_times_six_courses(self):
+        fx = G.course_effects(self.tallies(4))
+        self.assertEqual(sorted(fx), sorted(G.BUCKETS))
+        for b in G.BUCKETS:
+            self.assertEqual(len(fx[b]), 6)
+        self.assertEqual(fx["tail5"], [0.0] * 6)     # データの無い風は 0
+
+    def test_course_with_few_wins_uses_the_outer_group(self):
+        # 6 コースの 1 着が 24 場 × 4 = 96 (< 100) → 4〜6 コースをまとめた値。5 コースは 24 × 12 = 288 → 自分の値
+        t = self.tallies(4)
+        fx = G.course_effects(t)["head5"]
+        outer, _ = G.mh_log_or(t, "head5", (4, 5, 6))
+        own6, wins6 = G.mh_log_or(t, "head5", (6,))
+        own5, wins5 = G.mh_log_or(t, "head5", (5,))
+        self.assertEqual((wins6, wins5), (96, 288))
+        self.assertEqual(fx[5], outer)
+        self.assertNotAlmostEqual(own6, outer, places=3)
+        self.assertEqual(fx[4], own5)
+
+    def test_each_outer_course_is_judged_on_its_own_wins(self):
+        # 4 コース 72 勝・6 コース 96 勝（どちらも 100 未満）→ まとめた値。5 コース 192 勝 → 自分の値
+        def make(sid):
+            return cells_tally({(1, 0): {"right5": [100, 45, 20, 20, 3, 8, 4], None: [400, 240, 56, 48, 32, 16, 8]}})
+        t = all_venues(make)
+        fx = G.course_effects(t)["right5"]
+        outer, _ = G.mh_log_or(t, "right5", (4, 5, 6))
+        own4, wins4 = G.mh_log_or(t, "right5", (4,))
+        own5, wins5 = G.mh_log_or(t, "right5", (5,))
+        self.assertEqual((wins4, wins5), (72, 192))
+        self.assertEqual(fx[3], outer)
+        self.assertNotAlmostEqual(own4, outer, places=3)
+        self.assertEqual(fx[4], own5)
+        self.assertEqual(fx[5], outer)
+
+    def test_exactly_the_minimum_uses_its_own_value(self):
+        # 24 場 × 5 = 120 → 100 以上なので自分の値。境目そのもの（100）も自分の値
+        t = self.tallies(5)
+        self.assertEqual(G.course_effects(t)["head5"][5], G.mh_log_or(t, "head5", (6,))[0])
+        t = self.tallies(4)
+        t[1].cells[(1, 0, "head5")] = [100, 40, 15, 15, 14, 8, 8]     # 96 + 4 = 100
+        self.assertEqual(G.mh_log_or(t, "head5", (6,))[1], G.MIN_COURSE_WINS)
+        self.assertEqual(G.course_effects(t)["head5"][5], G.mh_log_or(t, "head5", (6,))[0])
+
+    def test_inner_courses_never_fall_back(self):
+        # 1〜3 コースは、1 着が少なくても自分の値（まとめる相手が無い）
+        def make(sid):
+            return cells_tally({(1, 0): {"left5": [10, 1, 1, 1, 3, 2, 2], None: [400, 240, 56, 48, 32, 16, 8]}})
+        t = all_venues(make)
+        fx = G.course_effects(t)["left5"]
+        for c in (1, 2, 3):
+            own, wins = G.mh_log_or(t, "left5", (c,))
+            self.assertLess(wins, G.MIN_COURSE_WINS)
+            self.assertEqual(fx[c - 1], own)
+
+
+class ScoreTableTest(unittest.TestCase):
+    """採点に足す表（アプリの src/analysis/wind_table.js の元）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.fx = {"tail34": -0.15, "tail5": -0.30, "head34": -0.15, "head5": -0.35, "right34": -0.2, "left34": 0.1}
+        rows = synth(fx=cls.fx, venue_fx={5: {"head5": -1.2}, 9: {"head5": 0.4}})
+        cls.races = [G.read_race(r) for r in rows]
+        cls.t = G.tally(cls.races)
+        cls.nat, cls.venue = G.wind_model(cls.t)
+        cls.table = G.score_table(cls.t, cls.nat, cls.venue)
+
+    def row(self, sid, bucket):
+        return self.table[sid][G.SCORE_BUCKETS.index(bucket)]
+
+    def test_wind_dist(self):
+        p0 = [0.55, 0.14, 0.12, 0.10, 0.06, 0.03]
+        same = G._wind_dist(p0, [0.0] * 6)
+        for a, b in zip(same, p0):
+            self.assertAlmostEqual(a, b, places=12)
+        d = G._wind_dist(p0, [-0.4, 0.3, 0, 0, 0, 0])
+        self.assertAlmostEqual(sum(d), 1.0, places=12)
+        self.assertLess(d[0], p0[0])
+        self.assertGreater(d[1], p0[1])
+        # 足したのは 1・2 コースだけでも、合計を 1 にそろえるので、ほかのコースも少し動く（同じ比で）
+        self.assertAlmostEqual(d[2] / p0[2], d[5] / p0[5], places=12)
+        # 1 コースだけを見れば、足した logit のとおり（そろえる前）
+        raw1 = 1 / (1 + math.exp(-(math.log(0.55 / 0.45) - 0.4)))
+        self.assertAlmostEqual(d[0], raw1 / (raw1 + 1 / (1 + math.exp(-(math.log(0.14 / 0.86) + 0.3))) + sum(p0[2:])), places=12)
+
+    def test_shape(self):
+        self.assertEqual(G.SCORE_BUCKETS, ("calm",) + G.BUCKETS)
+        self.assertEqual(sorted(self.table), list(range(0, 25)))
+        for sid in range(0, 25):
+            self.assertEqual(len(self.table[sid]), 9)
+            for r in self.table[sid]:
+                self.assertEqual(len(r), 6)
+                for v in r:
+                    self.assertIs(type(v), int)
+
+    def test_value_is_100_times_log_ratio_to_the_venue_average(self):
+        # 定義どおりに、別の道で計算し直す（全国の行・向かい風 5m 以上・1 コース）
+        t = self.t[0]
+        theta = G.course_effects(self.t)
+        p0 = [(t.calm_win[c] + 0.5) / (t.calm_n + 3.0) for c in range(6)]
+        dists = {None: p0}
+        for b in G.BUCKETS:
+            dists[b] = G._wind_dist(p0, theta[b])
+        n = {b: t.bucket_n.get(b, 0) for b in dists}
+        mean1 = sum(n[b] * dists[b][0] for b in dists) / sum(n.values())
+        self.assertEqual(self.row(0, "head5")[0], int(round(100 * math.log(dists["head5"][0] / mean1))))
+        self.assertEqual(self.row(0, "calm")[0], int(round(100 * math.log(p0[0] / mean1))))
+
+    def test_weighted_average_of_the_ratios_is_one(self):
+        # 「その場の平均」で割っているので、風の出る割合で重みを付けた比の平均は 1（丸めの分だけずれる）
+        for sid in (0, 3, 5, 9, 24):
+            t = self.t[sid]
+            counts = [t.bucket_n.get(None, 0)] + [t.bucket_n.get(b, 0) for b in G.BUCKETS]
+            for c in range(6):
+                avg = sum(counts[i] * math.exp(self.table[sid][i][c] / 100.0) for i in range(9)) / sum(counts)
+                self.assertAlmostEqual(avg, 1.0, delta=0.006, msg=(sid, c))
+
+    def test_direction_follows_the_data(self):
+        # 作ったデータ: 追い風・向かい風・右横風で 1 コースが弱い。左横風 3〜4m は強い。弱い風は平均より強い
+        self.assertGreater(self.row(0, "calm")[0], 0)
+        for b in ("tail34", "tail5", "head34", "head5", "right34"):
+            self.assertLess(self.row(0, b)[0], self.row(0, "calm")[0], b)
+        self.assertGreater(self.row(0, "left34")[0], self.row(0, "calm")[0])
+        # 1 コースが弱くなる風では、ほかのコースが上がる
+        self.assertGreater(self.row(0, "head5")[1], 5)
+        # 大きさ: 向かい風 5m 以上の 1 コース（logit −0.35・基準 0.55 前後）→ 1 着率は約 0.84 倍 = −17 前後
+        self.assertAlmostEqual(self.row(0, "head5")[0] - self.row(0, "calm")[0], -18, delta=5)
+
+    def test_venue_difference_goes_to_course_1(self):
+        nat = self.row(0, "head5")
+        strong, weak = self.row(5, "head5"), self.row(9, "head5")
+        self.assertLess(strong[0], nat[0] - 15)          # 5 番の場は、向かい風で 1 コースがもっと弱い
+        self.assertGreater(weak[0], nat[0] + 5)          # 9 番の場は逆
+        # 2〜6 コースの効果は全国共通（1 コースが減った分、割合としては少し増える）
+        for c in range(1, 6):
+            self.assertGreaterEqual(strong[c], weak[c], c)
+            self.assertLess(abs(strong[c] - nat[c]), 25, c)
+        # ほかの風の区分では、その場も全国とほぼ同じ
+        for c in range(6):
+            self.assertLess(abs(self.row(5, "tail34")[c] - self.row(0, "tail34")[c]), 8, c)
+
+    def test_venue_without_calm_races_is_all_zero(self):
+        t = dict(self.t)
+        blank = G.Tally()
+        t[7] = blank
+        table = G.score_table(t, self.nat, self.venue)
+        self.assertEqual(table[7], [[0] * 6 for _ in range(9)])
+        self.assertNotEqual(table[8], [[0] * 6 for _ in range(9)])
+
+    def test_course_that_never_won_is_not_infinite(self):
+        # 6 コースが弱い風で 1 回も勝っていない場でも、対数が取れる（0.5 を足してある。足さないと math domain error）
+        t = dict(self.t)
+        v = G.tally([x for x in self.races if x["s"] == 2])[2]
+        v.calm_win = list(v.calm_win[:5]) + [0]
+        t[2] = v
+        table = G.score_table(t, self.nat, self.venue)
+        for r in table[2]:
+            for x in r:
+                self.assertLess(abs(x), 200)
+
+    def test_js_file_round_trip(self):
+        period = {"from": "2023-12-01", "to": "2026-11-28", "races": 164471}
+        js = G.wind_table_js(self.table, period)
+        self.assertTrue(js.startswith("// 自動生成: python3 scripts/build_venue_traits.py --emit-wind-table"))
+        self.assertTrue(js.endswith("globalThis.WIND_SCORE_TABLE = WIND_SCORE_TABLE;\n"))
+        self.assertIn("2023-12-01〜2026-11-28 の 164471 レース", js)
+        self.assertIn("'use strict';", js)
+        self.assertIn("var WIND_SCORE_UNIT = 100;", js)
+        self.assertIn("var WIND_SCORE_BUCKETS = ['calm', 'tail34', 'tail5', 'head34', 'head5', 'right34', 'right5', 'left34', 'left5'];", js)
+        self.assertIn("// prettier-ignore\nvar WIND_SCORE_TABLE = [\n", js)
+        self.assertEqual(parse_wind_table_js(js), ({sid: self.table[sid] for sid in range(25)}, period))
+        self.assertIn("], // 0 全国\n", js)
+        self.assertIn("], // 12 住之江\n", js)
+        self.assertTrue(any(v < 0 for r in self.table[0] for v in r))
+
+
+def parse_wind_table_js(js):
+    """wind_table_js の出力 → ({sid: 表}, {from, to, races})。"""
+    import re
+    m = re.search(r"集計: (\d{4}-\d{2}-\d{2})〜(\d{4}-\d{2}-\d{2}) の (\d+) レース", js)
+    period = {"from": m.group(1), "to": m.group(2), "races": int(m.group(3))}
+    body = js.split("var WIND_SCORE_TABLE = [\n", 1)[1].split("\n];\n", 1)[0]
+    table = {}
+    for line in body.split("\n"):
+        m = re.match(r"^  (\[.*\]), // (\d+) \S+$", line)
+        assert m, line
+        table[int(m.group(2))] = json.loads(m.group(1))
+    return table, period
+
+
+class ScoreProblemsTest(unittest.TestCase):
+    def doc(self):
+        return {"period": {"from": "2023-12-01", "to": "2026-11-28", "races": 1000},
+                "score": {"unit": 100, "buckets": list(G.SCORE_BUCKETS),
+                          "table": {str(sid): [[1, -2, 3, 0, 0, 0] for _ in range(9)] for sid in range(25)}}}
+
+    def test_valid(self):
+        self.assertEqual(G.score_problems(self.doc()), [])
+
+    def test_missing_or_wrong_header(self):
+        for bad in (None, [], "x", {}, {"score": None}, {"score": []}):
+            self.assertEqual(len(G.score_problems(bad)), 1, bad)
+        d = self.doc()
+        d["score"]["unit"] = 10
+        self.assertEqual(len(G.score_problems(d)), 1)
+        d = self.doc()
+        d["score"]["buckets"] = d["score"]["buckets"][::-1]
+        self.assertEqual(len(G.score_problems(d)), 1)
+
+    def test_table_needs_all_25_rows(self):
+        d = self.doc()
+        del d["score"]["table"]["24"]
+        self.assertEqual(G.score_problems(d), ["採点の表 (score.table) に 0〜24 がそろっていない"])
+        d = self.doc()
+        d["score"]["table"]["25"] = d["score"]["table"]["1"]
+        self.assertEqual(len(G.score_problems(d)), 1)
+        d = self.doc()
+        d["score"]["table"] = list(d["score"]["table"].values())
+        self.assertEqual(len(G.score_problems(d)), 1)
+
+    def test_bad_rows(self):
+        def with_row(sid, value):
+            d = self.doc()
+            d["score"]["table"][sid] = value
+            return G.score_problems(d)
+        good = [[1, -2, 3, 0, 0, 0] for _ in range(9)]
+        self.assertEqual(with_row("3", good[:8]), ["採点の表 3: 形か値がおかしい"])
+        self.assertEqual(with_row("3", good + [good[0]]), ["採点の表 3: 形か値がおかしい"])
+        self.assertEqual(with_row("3", None), ["採点の表 3: 形か値がおかしい"])
+        for bad_value in (1.5, None, "3", True, G.SCORE_LIMIT + 1, -G.SCORE_LIMIT - 1):
+            rows = [list(r) for r in good]
+            rows[4][5] = bad_value
+            self.assertEqual(with_row("0", rows), ["採点の表 0: 形か値がおかしい"], bad_value)
+        rows = [list(r) for r in good]
+        rows[4] = rows[4][:5]
+        self.assertEqual(with_row("9", rows), ["採点の表 9: 形か値がおかしい"])
+        rows[4] = "abcdef"
+        self.assertEqual(with_row("9", rows), ["採点の表 9: 形か値がおかしい"])
+        # 上限ちょうどは通す
+        rows = [list(r) for r in good]
+        rows[0][0] = G.SCORE_LIMIT
+        rows[0][1] = -G.SCORE_LIMIT
+        self.assertEqual(with_row("9", rows), [])
+
+    def test_all_zero_row_means_the_tally_failed(self):
+        d = self.doc()
+        d["score"]["table"]["7"] = [[0] * 6 for _ in range(9)]
+        self.assertEqual(G.score_problems(d), ["採点の表 7: すべて 0（集計できていない）"])
+
+
+class EmitWindTableTest(unittest.TestCase):
+    """--emit-wind-table: データ (JSON) の score を、アプリに埋め込む JS に写す。通信も集計もしない。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.src = Path(self.tmp.name) / "venue_traits.json"
+        self.dst = Path(self.tmp.name) / "wind_table.js"
+        self.doc = ScoreProblemsTest().doc()
+        self.src.write_text(json.dumps(self.doc), encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def emit(self):
+        so, se = io.StringIO(), io.StringIO()
+        with redirect_stderr(se):
+            rc = G.emit_wind_table(self.src, self.dst, log=lambda m: so.write(m + "\n"))
+        return rc, so.getvalue(), se.getvalue()
+
+    def test_writes_the_table_of_the_json(self):
+        rc, so, se = self.emit()
+        self.assertEqual((rc, se), (0, ""))
+        table = {int(k): v for k, v in self.doc["score"]["table"].items()}
+        self.assertEqual(self.dst.read_text(encoding="utf-8"), G.wind_table_js(table, self.doc["period"]))
+        self.assertIn("書いた", so)
+        self.assertIn("1000 レース", so)
+
+    def test_refuses_and_keeps_the_old_file(self):
+        def check(mutate, needle):
+            self.dst.write_text("OLD", encoding="utf-8")
+            d = json.loads(json.dumps(self.doc))
+            mutate(d)
+            self.src.write_text(json.dumps(d), encoding="utf-8")
+            rc, so, se = self.emit()
+            self.assertEqual(rc, 1, needle)
+            self.assertIn(needle, se)
+            self.assertEqual(self.dst.read_text(encoding="utf-8"), "OLD", needle)
+        check(lambda d: d.pop("score"), "採点の表")
+        check(lambda d: d["score"]["table"].pop("5"), "0〜24")
+        check(lambda d: d["score"]["table"]["5"][0].__setitem__(0, 999), "採点の表 5")
+        check(lambda d: d.pop("period"), "期間")
+        check(lambda d: d["period"].pop("races"), "期間")
+
+    def test_unreadable_source(self):
+        self.dst.write_text("OLD", encoding="utf-8")
+        self.src.write_text("{not json", encoding="utf-8")
+        rc, so, se = self.emit()
+        self.assertEqual(rc, 1)
+        self.assertIn("読めない", se)
+        self.src.unlink()
+        rc, so, se = self.emit()
+        self.assertEqual(rc, 1)
+        self.assertIn("読めない", se)
+        self.assertEqual(self.dst.read_text(encoding="utf-8"), "OLD")
+
+    def test_main_flag_does_not_fetch_or_rewrite_the_json(self):
+        before = self.src.read_bytes()
+        so, se = io.StringIO(), io.StringIO()
+
+        def no_fetch(*a, **k):
+            raise AssertionError("--emit-wind-table なのに取得しようとした")
+        real = G.fetch_history
+        G.fetch_history = no_fetch
+        try:
+            with redirect_stdout(so), redirect_stderr(se):
+                rc = G.main(["--emit-wind-table", "--out", str(self.src), "--wind-table", str(self.dst),
+                             "--cache", str(Path(self.tmp.name) / "no-such-cache")])
+        finally:
+            G.fetch_history = real
+        self.assertEqual(rc, 0, se.getvalue())
+        self.assertEqual(self.src.read_bytes(), before)
+        self.assertTrue(self.dst.read_text(encoding="utf-8").startswith("// 自動生成"))
+        self.assertFalse((Path(self.tmp.name) / "no-such-cache").exists())
+        self.assertNotIn("取得", so.getvalue())
+
+    def test_default_paths(self):
+        self.assertEqual(G.WIND_TABLE_PATH, ROOT / "src" / "analysis" / "wind_table.js")
+        self.assertEqual(G.OUT_PATH, ROOT / "data" / "db" / "venue_traits.json")
+
+
 class BuildTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -470,6 +891,14 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(d["period"], self.period)
         self.assertEqual(sorted(d["venues"], key=int), [str(i) for i in range(1, 25)])
         self.assertEqual(G.problems(d), [])
+
+    def test_score_section(self):
+        sc = self.doc["score"]
+        self.assertEqual(sc["unit"], G.SCORE_UNIT)
+        self.assertEqual(sc["buckets"], list(G.SCORE_BUCKETS))
+        self.assertEqual(sorted(sc["table"], key=int), [str(i) for i in range(0, 25)])
+        self.assertEqual(G.score_problems(self.doc), [])
+        self.assertEqual(sc["table"]["0"], G.score_table(G.tally(self.races), *G.wind_model(G.tally(self.races)))[0])
 
     def test_venue_fields(self):
         v = self.doc["venues"]["7"]
@@ -543,6 +972,15 @@ class BuildTest(unittest.TestCase):
         d = json.loads(json.dumps(self.doc))
         d["venues"]["3"]["win"][0] = None
         self.assertTrue(any("100% でない" in p for p in G.problems(d)))
+
+    def test_problems_include_the_score_table(self):
+        # 採点の表が無い・壊れている中身では、データを書かない（アプリに埋め込む表の元になるので）
+        d = json.loads(json.dumps(self.doc))
+        del d["score"]
+        self.assertTrue(any("採点の表" in p for p in G.problems(d)))
+        d = json.loads(json.dumps(self.doc))
+        d["score"]["table"]["7"][2][0] = G.SCORE_LIMIT + 1
+        self.assertEqual(G.problems(d), ["採点の表 7: 形か値がおかしい"])
 
     def test_problems_refuses_to_shrink(self):
         prev = json.loads(json.dumps(self.doc))
@@ -689,6 +1127,21 @@ class MainTest(unittest.TestCase):
         self.assertIn("書いた", so)
         self.assertFalse(out.with_suffix(".json.tmp").exists())
 
+    def test_tally_run_writes_the_score_section_but_not_the_js_table(self):
+        # 月に 1 回の作り直しは JSON だけを書く（アプリに埋め込む表は、開発の時に --emit-wind-table で写す）
+        js = Path(self.tmp.name) / "wind_table.js"
+        rc, so, se, out = self.run_main("--wind-table", str(js), out=str(Path(self.tmp.name) / "s.json"))
+        self.assertEqual(rc, 0, se)
+        self.assertFalse(js.exists())
+        doc = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(G.score_problems(doc), [])
+        # 書いた JSON から、そのまま表を作れる
+        so2 = io.StringIO()
+        with redirect_stdout(so2), redirect_stderr(io.StringIO()):
+            self.assertEqual(G.main(["--emit-wind-table", "--out", str(out), "--wind-table", str(js)]), 0)
+        self.assertEqual(parse_wind_table_js(js.read_text(encoding="utf-8"))[0],
+                         {int(k): v for k, v in doc["score"]["table"].items()})
+
     def test_refuses_when_days_are_missing(self):
         # 90 日を頼んだのに、控えには 60 日分しか無い
         out = Path(self.tmp.name) / "b.json"
@@ -746,6 +1199,27 @@ class RealFileTest(unittest.TestCase):
     def test_passes_the_write_checks(self):
         self.assertEqual(G.problems(self.doc), [])
         self.assertEqual(self.doc["version"], G.VERSION)
+
+    def test_score_table_is_in_the_expected_range(self):
+        t = self.doc["score"]["table"]
+        vals = [v for rows in t.values() for r in rows for v in r]
+        self.assertEqual(len(vals), 25 * 9 * 6)
+        self.assertLessEqual(max(abs(v) for v in vals), 60)
+        nat = dict(zip(self.doc["score"]["buckets"], t["0"]))
+        self.assertGreater(nat["calm"][0], 0)                 # 弱い風の日は、平均より 1 コースが強い
+        for b in ("tail5", "head5", "right5"):
+            self.assertLess(nat[b][0], -4, b)                 # 追い風も向かい風も、1 コースを弱くする
+        self.assertGreater(nat["tail5"][1], 8)                # 追い風で増えるのは 2 コース
+        self.assertGreater(nat["head5"][5], nat["head5"][2])  # 向かい風は外のコースほど増える
+
+    def test_embedded_js_table_is_the_generators_own_output(self):
+        # src/analysis/wind_table.js は手で直さない: 中身（表と期間）から作り直すと、1 バイトも変わらない
+        js = (ROOT / "src" / "analysis" / "wind_table.js").read_text(encoding="utf-8")
+        table, period = parse_wind_table_js(js)
+        self.assertEqual(sorted(table), list(range(25)))
+        self.assertEqual(G.wind_table_js(table, period), js)
+        self.assertEqual(G.score_problems({"score": {"unit": G.SCORE_UNIT, "buckets": list(G.SCORE_BUCKETS),
+                                                     "table": {str(k): v for k, v in table.items()}}}), [])
 
     def test_covers_about_three_years(self):
         p = self.doc["period"]
