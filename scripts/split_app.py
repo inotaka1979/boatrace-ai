@@ -265,6 +265,9 @@ REST_ONLY_BUILD_MARKERS = {
     'REPORTING_RACE_DETAIL',
     'REPORTING_RACE_DETAIL_BOATS',
     'DISCOVERY_RACER_STATS',
+    # 2026-11-29: 場の特徴（取得と表示）。レース一覧の見出し（rest の race_name.js）から typeof guard で呼ぶ。
+    'DISCOVERY_VENUE_TRAITS',
+    'REPORTING_VENUE_TRAITS',
     'REPORTING_RACE_DETAIL_PREDICTION',
     'REPORTING_RACE_DETAIL_BETS',
     # データ縮退バナー (PR-6) — DB fetch 完了後に描画。critical 起動には不要。
@@ -306,6 +309,8 @@ REST_DETAIL_BUILD_MARKERS = {
     'REPORTING_RACE_DETAIL',             # openRace orchestrator + header + weather + result + exhibition
     'REPORTING_RACE_DETAIL_BOATS',       # 出走表
     'DISCOVERY_RACER_STATS',             # 2026-11-20: 出走表の長期集計 (data/db/racer_stats_view.json) の取得
+    'DISCOVERY_VENUE_TRAITS',            # 2026-11-29: 場の特徴 (data/db/venue_traits.json) の取得
+    'REPORTING_VENUE_TRAITS',            # 2026-11-29: 場の特徴の表示（レース一覧の見出しの下）
     'REPORTING_RACE_DETAIL_PREDICTION',  # 番組予想 + 直前予想
     'REPORTING_RACE_DETAIL_BETS',        # 買い目 + 穴予想
 }

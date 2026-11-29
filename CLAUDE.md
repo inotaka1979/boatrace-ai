@@ -47,11 +47,12 @@ data/**                        取得したデータ（workflow が commit す�
   → 同じサイトの `data/programs/today.json`（番組表だけ。今日の行がある時）→ 上流 → 端末の控え。
 - オッズ: Worker `/odds-proxy`（締切前のレースをその都度）と `data/odds/today.json`。
   ほかの Worker の口: `/beforeinfo-proxy` `/result-proxy` `/racer-proxy` `/orig-exhibition-proxy` `/push/*` `/health` `/api/refresh-now`。
-- 同じサイトの `data/` から読むもの: `db/`（racerDB・racer_ext・racer_stats_view・racer_log/・stadiumDB）、
+- 同じサイトの `data/` から読むもの: `db/`（racerDB・racer_ext・racer_stats_view・racer_log/・stadiumDB・venue_traits）、
   `racedata/`（今節成績。today・series）、`schedule/`（day_labels・next_open・tomorrow）、tide、orig_exhibition、photos。
 - Worker の cron: 5 分毎（JST 8〜22 時）・30 分毎（夜）= データ更新、毎分 = 締切前通知。sentinel は 5 分毎。
 - GitHub Actions: `scrape-all.yml`（`scripts/scrape_all.py` が、着いた時刻で作業を決める: 結果・展示・オッズ・番組表・
-  今節成績・翌日の出走と番組表・アーカイブと集計）ほか。`data/**` を main に commit し、Pages が公開する。
+  今節成績・翌日の出走と番組表・アーカイブと集計）ほか（月に 1 回の `build-venue-traits.yml` = 場の特徴）。
+  `data/**` を main に commit し、Pages が公開する。
 - `cloudflare-worker/**` が main に入ると、`deploy-worker.yml` が本体と sentinel をデプロイして確かめる
   （/health・/racer-proxy・/push・cron）。手動の wrangler 操作は要らない。
 
@@ -150,6 +151,8 @@ GitHub:
   （Worker の毎分の cron。iPhone はホーム画面に追加した PWA）。利用者の iPhone で配達を確認済み（2026-11-27）。
 - 表示: レース名・グレード・何日目 / 最終日 / 中止・順延、気象（追い風 / 向かい風 / 横風）、展示、部品交換、今節成績、
   「まもなく締切」、番組表が届く前の「番組表待ち」、配信元が止まっている時の帯。
+- 場の特徴: レース一覧の見出しの下（たたんだ 1〜2 行 +「くわしく」）。過去 3 年の集計 `data/db/venue_traits.json`
+  （`scripts/build_venue_traits.py`）。風の数字は、レース番号と季節をそろえ、全国の値へ縮めた推定（`EB_K`）。
 - 監視と自己復旧: sentinel（本体の `/health?strict=1` を 5 分毎に見て、失敗なら `/api/refresh-now`）、`worker-watchdog.yml`、
   `data-freshness-monitor.yml`、取得元に拒否された時の issue `source-blocked`、`data/_status.json`（取得の成否と応答時間）。
 - 予備の置き場: https://boatrace-oracle.inotaka1979.workers.dev（2026-11-29 朝の版を手でアップロードしたもの。
@@ -164,7 +167,9 @@ GitHub:
 - 「配信元が止まっても控えで開く」修正は、iPhone (WebKit) では確かめていない（Chromium での模擬だけ）。
 - 予備の置き場を自動で最新に保つ仕組みは無い（未着手）。
 - 予測の優位性は確認できていない。アーカイブに展示・気象・オッズが溜まってから検証をやり直す
-  （風・調整重量の採点の大きさ、市場の確率への寄せ、買い目の作り方）。
+  （調整重量の採点の大きさ、市場の確率への寄せ、買い目の作り方）。
+- **風の採点は、3 年のデータと逆を向いている**（追い風で 1 コースに加点 / 荒天の交差項が大きすぎる。風を見ない場合より
+  悪い）。場の特徴の表に置き換える修正が未着手（検証は `docs/history/2026-11-5.md`。「穴」の判定の「追い風を除く」も根拠が無い）。
 - 公式サイトが応答を遅らせる条件は分かっていない。米国の拠点 (IAD) を通る Worker の取得は 403 になることがある
   （デプロイの確認はそこを通るので、日本の経路のことは分からない）。
 - 取ってあった展示・結果が「減った」ことを、外から検知する仕組みが無い。締切の窓を過ぎたレースの展示は取り直さない。
@@ -174,7 +179,8 @@ GitHub:
 - レース詳細の選手写真の `onerror`（属性のハンドラ）は CSP で動かず、写真の無い選手は灰色の枠が残る。
 - `score_helpers.js` は、展示 ST の標本が少ない選手の基準に、名簿の級（来期の級）を使う（影響は小さい）。
 - 履歴 1 件が約 2KB（半分は `pred_snapshot`）。過去日の分を落とせば半分にできる。
-- rest（約 178KB）と worker_predictor.js（約 112KB）は、予算の警告を超えている（通知の設定などを、必要な時だけ読む分に出せる）。
+- rest（約 179KB）・worker_predictor.js（約 112KB）・app-rest-detail（約 47KB）は、予算の警告を超えている（通知の設定などを、
+  必要な時だけ読む分に出せる。ビルドが日本語を `\uXXXX` で書くのをやめれば、どれも小さくなる。未検証）。
 - 安定板・進入固定の表示と、結果ページの気象は読んでいない。レース名は、通知の文面と選手ページには出していない。
 - `docs/architecture.md` と `CONTRIBUTING.md` には、古い数字（テストの step 数・予算）が残っている。
 
@@ -187,7 +193,9 @@ GitHub:
   - `2026-11-2.md`（11/25〜26）選手機能・公式サイトの遅延・アーカイブの後追い
   - `2026-11-3.md`（11/27）締切前通知・Web Push・気象と風向・展示が消えた件
   - `2026-11-4.md`（11/28〜）前の晩の番組表・レース名・アカウント制限と予備の置き場
+  - `2026-11-5.md`（11/29〜）場の特徴（3 年の集計）・風の影響の出し方と検証
 - `docs/RUNBOOK.md`: §3.1 E2E / §8 Worker の監視と復旧 / §10 VRT / §11 取得元の拒否・遅延・/racer-proxy / §12 Web Push /
-  §13 気象と風向 / §14 展示が消える / §15 番組表と schedule の遅れ / §16 レース名 / §17 配信元の障害・アカウント制限・予備の置き場
+  §13 気象と風向 / §14 展示が消える / §15 番組表と schedule の遅れ / §16 レース名 / §17 配信元の障害・アカウント制限・予備の置き場 /
+  §18 場の特徴
 - `cloudflare-worker/README.md`・`cloudflare-worker/sentinel/README.md`・`docs/BACKTEST.md`
 - コードや RUNBOOK にある「CLAUDE.md の修正履歴」「YYYY-MM-DD の修正履歴「題」」は、`docs/history/` の同じ題の節を指す。

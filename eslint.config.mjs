@@ -175,6 +175,8 @@ export default [
       'src/reporting/stadium_day.js',
       'src/reporting/race_name.js',
       'src/discovery/origin_health.js',
+      'src/discovery/venue_traits_loader.js',
+      'src/reporting/venue_traits.js',
     ],
     languageOptions: {
       ecmaVersion: 2022,

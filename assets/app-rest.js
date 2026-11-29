@@ -3724,6 +3724,25 @@
     var d = _raceDayInfo(sid);
     return d.text ? '<span class="rh-day' + (d.cls ? " " + d.cls : "") + '">' + escText(d.text) + "</span>" : "";
   }
+  var _rhTraitsWait = false;
+  function _racesHeadTraits(sid) {
+    var fn = globalThis._venueTraitsHtml;
+    if (typeof fn === "function") return fn(sid);
+    if (!_rhTraitsWait && typeof _ensureRaceDetailChunk === "function") {
+      _rhTraitsWait = true;
+      _ensureRaceDetailChunk().then(
+        function() {
+          _rhTraitsWait = false;
+          var refresh = globalThis._vtRefresh;
+          if (typeof refresh === "function") refresh();
+        },
+        function() {
+          _rhTraitsWait = false;
+        }
+      );
+    }
+    return "";
+  }
   function _racesHead(sid) {
     if (typeof document === "undefined") return;
     var el = document.getElementById("racesTitle");
@@ -3733,7 +3752,7 @@
     if (!first) return;
     var name = typeof STADIUMS !== "undefined" && STADIUMS[parseInt(sid, 10)] || "\u5834" + sid;
     var title = _raceTitleOf(first);
-    el.innerHTML = escText(name) + " " + _raceGradeHtml(first) + _raceDayHtml(sid) + (title ? '<div class="rh-title">' + escText(title) + "</div>" : "");
+    el.innerHTML = escText(name) + " " + _raceGradeHtml(first) + _raceDayHtml(sid) + (title ? '<div class="rh-title">' + escText(title) + "</div>" : "") + _racesHeadTraits(sid);
   }
   function _raceInfoLineHtml(sid, rn) {
     var race = _raceOf(sid, rn);
