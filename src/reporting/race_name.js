@@ -8,6 +8,7 @@
 // 出す場所:
 //   - レース一覧（AI 予想・結果一覧）の各行: レース名。優勝戦・準優勝戦は色付き
 //   - レース一覧の見出し: 場名・グレード・何日目・開催名
+//     （2026-11-29: その下に「場の特徴」。中身は venue_traits.js = 必要な時だけ読む分。_racesHeadTraits）
 //   - レース詳細の見出しの下: レース名・距離（1800m 以外の時）・グレード・何日目・開催名
 //   - TOP「まもなく締切」: 優勝戦・準優勝戦の時だけ印
 //
@@ -16,7 +17,7 @@
 //
 // Public: _raceNameOf / _raceKind / _raceNameCellHtml / _raceKindTagHtml / _racesHead / _raceInfoLineHtml
 
-/* global programData, raceData, escText, todayStr, STADIUMS, GRADE_CLASS */
+/* global programData, raceData, escText, todayStr, STADIUMS, GRADE_CLASS, _ensureRaceDetailChunk */
 'use strict';
 
 var RACE_NAME_MAX = 12; // レース名の上限（公式の欄は全角 7 文字まで。想定外の長さで表を崩さない）
@@ -107,7 +108,29 @@ function _raceDayHtml(sid) {
   return d.text ? '<span class="rh-day' + (d.cls ? ' ' + d.cls : '') + '">' + escText(d.text) + '</span>' : '';
 }
 
-// レース一覧の見出し（#racesTitle）: 場名・グレード・何日目 + 開催名
+// 見出しの下に入れる「場の特徴」（venue_traits.js。必要な時だけ読む分 = app-rest-detail にある）。
+//   読み込み前なら何も足さず、届いてから見出しを書き直す（レース一覧を開いた時に、同じ分を先読みしている）。
+var _rhTraitsWait = false;
+function _racesHeadTraits(sid) {
+  var fn = globalThis._venueTraitsHtml;
+  if (typeof fn === 'function') return fn(sid);
+  if (!_rhTraitsWait && typeof _ensureRaceDetailChunk === 'function') {
+    _rhTraitsWait = true;
+    _ensureRaceDetailChunk().then(
+      function () {
+        _rhTraitsWait = false;
+        var refresh = globalThis._vtRefresh;
+        if (typeof refresh === 'function') refresh();
+      },
+      function () {
+        _rhTraitsWait = false; // 次に見出しを書く時に、もう一度試す
+      }
+    );
+  }
+  return '';
+}
+
+// レース一覧の見出し（#racesTitle）: 場名・グレード・何日目 + 開催名 + 場の特徴
 function _racesHead(sid) {
   if (typeof document === 'undefined') return;
   var el = document.getElementById('racesTitle');
@@ -123,7 +146,8 @@ function _racesHead(sid) {
     ' ' +
     _raceGradeHtml(first) +
     _raceDayHtml(sid) +
-    (title ? '<div class="rh-title">' + escText(title) + '</div>' : '');
+    (title ? '<div class="rh-title">' + escText(title) + '</div>' : '') +
+    _racesHeadTraits(sid);
 }
 
 // レース詳細の見出しの下の 1 行: レース名・距離・グレード・何日目・開催名（何も分からなければ ''）

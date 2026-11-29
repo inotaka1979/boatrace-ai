@@ -1,0 +1,69 @@
+name: Build Venue Traits (monthly)
+
+# 場の特徴（data/db/venue_traits.json）を月に 1 回作り直す（2026-11-29）。
+#   scripts/build_venue_traits.py が、上流 (openapi) の過去 3 年の結果（1 日 1 ファイル・約 1,100 件）を
+#   1 件ずつ取って集計する。所要は 6〜8 分（取得 5〜6 分 + 集計 5 秒）。
+#   3 年分の集計なので、1 か月で数字はほとんど動かない。月 1 回で足りる。
+#   取れた日が足りない・前回より大きく減った時は、スクリプトが書かずに失敗で終わる（前の内容が残る）。
+on:
+  schedule:
+    # 毎月 3 日 03:41 JST（= 2 日 18:41 UTC）。schedule は数時間遅れて届くが、月 1 回なので困らない。
+    #   1 行だけにする（1 行で何度も発火する書き方は、間引かれて届かない）。
+    - cron: '41 18 2 * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      # 集計の方法を変えた時は、マージの直後に作り直す
+      - 'scripts/build_venue_traits.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-venue-traits
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # チェックアウト時にトークンを .git/config に残さない
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Build (3 years of results from upstream)
+        run: python scripts/build_venue_traits.py --cache "$RUNNER_TEMP/venue_history"
+      - name: Commit & Push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "Automated"
+          git config user.email "actions@users.noreply.github.com"
+          git config rebase.autoStash true
+          git add data/db/venue_traits.json
+          if git diff --staged --quiet; then
+            echo "::notice::no change in venue traits"
+          else
+            git commit -m "venue-traits: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            REMOTE="https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git"
+            # 先に commit → rebase → やり直し（衝突しても、作ったデータを捨てない）
+            pushed=0
+            for i in 1 2 3 4 5; do
+              git fetch "$REMOTE" main
+              if git rebase FETCH_HEAD; then
+                if git push "$REMOTE" HEAD:main; then echo "venue-traits push ok ($i)"; pushed=1; break; fi
+              else
+                git rebase --abort || true
+              fi
+              sleep $((RANDOM % 5 + i))
+            done
+            if [ "$pushed" -ne 1 ]; then echo "::error::venue-traits push failed after 5 attempts"; exit 1; fi
+          fi

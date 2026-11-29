@@ -873,3 +873,49 @@ python3 -m unittest scripts.tests.test_make_standby_site
 - iPhone (WebKit) での確認はしていない（Chromium での模擬だけ）。
 - 予備の置き場は手でアップロードした版のまま。GitHub Actions から自動で配る仕組みは無い。
 - アカウントが制限された理由は分かっていない。再発しうる。
+
+## 18. 場の特徴（レース一覧の見出しの下）が出ない / 数字を作り直す（2026-11-29）
+
+場のレース一覧の見出しの下に、その場の特徴（インの強さ・コース別・決まり手・季節・風）を出している。
+経過と、風の数字の出し方・検証は `docs/history/2026-11-5.md`。
+
+### 18.1 どこから来るか
+
+```
+上流 (openapi) の過去 3 年の結果（1 日 1 ファイル）
+  └─ scripts/build_venue_traits.py（月に 1 回。build-venue-traits.yml）→ data/db/venue_traits.json（24 場 + 全国）
+       └─ アプリ: src/discovery/venue_traits_loader.js が 1 回だけ取る
+            └─ src/reporting/venue_traits.js が、見出し (#racesTitle) の中に書く（race_name.js の _racesHead から）
+```
+
+- 表示と取得の部品は「必要な時だけ読む分」(`assets/app-rest-detail.min.js`)。場を開いた時に読み込む。
+- 風の数字は「レース番号と季節の違いをそろえ、全国の値へ縮めた推定」。そのまま集計した率とは合わない（合わなくて正しい）。
+
+### 18.2 確かめる順番
+
+1. データがあるか: `python3 -c "import json;d=json.load(open('data/db/venue_traits.json'));print(d['generated_at'],d['period'])"`
+   （公開されている分は `https://raw.githubusercontent.com/inotaka1979/boatrace-ai/main/data/db/venue_traits.json`）。
+2. その場の欄があるか: `d['venues']['7']`。1 コース 1 着率 (`win[0]`) が数値でない場は、アプリは何も出さない。
+3. アプリが取れているか: 開発者ツールで `data/db/venue_traits.json` の応答と、`globalThis._venueTraits`。
+   取れなかった時は 5 分あけて取り直す（場を開き直す）。形が違う時（24 場の欄・全国の欄が無い）も同じ扱い。
+4. 部品が読み込まれているか: `typeof _venueTraitsHtml`。`undefined` のままなら `app-rest-detail.min.js` が読めていない。
+5. workflow: Actions の「Build Venue Traits (monthly)」。失敗で終わっている時は、ログの `NG …` の行
+   （取れた日が足りない / 24 場そろわない / 前回より大きく減った）。前の内容は残っている。
+
+### 18.3 作り直す
+
+```bash
+python3 scripts/build_venue_traits.py --cache /tmp/venue_history     # 3 年分を取る（約 5 分）→ data/db/venue_traits.json
+python3 scripts/build_venue_traits.py --cache /tmp/venue_history --no-fetch   # 取った分だけで作り直す（5 秒）
+```
+
+- 上流へは 1 件ずつ・0.1 秒あけて取る。控え (`--cache`) があれば続きから。控えはリポジトリに入れない。
+- 前回より 1 割以上レースが減る結果は書かない（取得の失敗を疑う）。集計の範囲を意図して変えた時だけ `--force`。
+- 集計のコードを変えたら、`scripts/tests/test_build_venue_traits.py` と `scripts/tests/test_venue_traits.js` を通す
+  （表示側のテストは、リポジトリの `data/db/venue_traits.json` をそのまま読む）。
+
+### 18.4 限界
+
+- 開催していない場は開けないので、特徴は見られない。
+- 場ごとの風の違いは、その風のレースが少ない場ほど全国の値に近い。潮・安定板・ナイターは見ていない。
+- 上流に進入の記録が無いレース（中止・欠場）は数えていない（江戸川は 1 割強）。

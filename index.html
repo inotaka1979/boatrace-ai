@@ -57,8 +57,8 @@
 <!-- PI-fix: critical + rest の両方を preload して起動を確実にする
      （rest 内に renderStats / predictRace / openRace / calcTodayStats 等
       ユーザ操作で即必要な関数があり、lazy load では race condition の温床） -->
-<link rel="preload" href="assets/app-critical.min.js?v=c28db124" as="script">
-<link rel="preload" href="assets/app-rest.min.js?v=c28db124" as="script">
+<link rel="preload" href="assets/app-critical.min.js?v=591be6d9" as="script">
+<link rel="preload" href="assets/app-rest.min.js?v=591be6d9" as="script">
 <!-- PG-8: critical data fetch を preload で先行（HTML parse と並列化） -->
 <link rel="preload" href="https://boatraceopenapi.github.io/programs/v2/today.json" as="fetch" crossorigin>
 <link rel="preload" href="https://boatraceopenapi.github.io/previews/v2/today.json" as="fetch" crossorigin>
@@ -277,6 +277,26 @@ table.lg td{white-space:nowrap}table.lg .lg-v{text-align:left}table.lg .pl{margi
 .rh-day.day-final{background:#FFD54F;color:#3E2723;border-radius:4px;padding:0 6px}
 .rh-day.day-cancel{background:#C62828;color:#fff;border-radius:4px;padding:0 6px}
 .rh-title{font-size:12px;line-height:18px;font-weight:400;color:var(--text-sub);margin-top:2px}
+/* 2026-11-29: 場の特徴（レース一覧の見出しの下。venue_traits.js）。見出し (#racesTitle) の太字・16px は引き継がない */
+.vt{font-weight:400;font-size:12px;line-height:18px;color:var(--text);margin-top:6px;background:var(--card-bg);border:1px solid var(--border);border-radius:8px}
+.vt-head{display:flex;align-items:flex-start;gap:8px;width:100%;padding:6px 8px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.vt-lead{flex:1;min-width:0}
+.vt-tag{display:inline-block;font-size:11px;line-height:16px;font-weight:700;color:#fff;background:var(--header-bg);border-radius:4px;padding:0 5px;margin-right:6px}
+.vt-more{flex-shrink:0;font-size:11px;line-height:18px;color:var(--accent);white-space:nowrap}
+.vt-body{padding:0 8px 8px;border-top:1px solid var(--border)}
+.vt-body[hidden]{display:none}
+.vt-h{font-weight:700;margin-top:8px}
+.vt-h2{font-weight:700;font-size:11px;line-height:16px;color:var(--text-sub);margin-top:6px}
+.vt-sub,.vt-note{font-size:11px;line-height:16px;color:var(--text-sub)}
+.vt-note{margin-top:6px}
+.vt-scroll{overflow-x:auto}
+.vt-t{width:100%;border-collapse:collapse;font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}
+.vt-t th,.vt-t td{padding:2px 4px;text-align:right;font-weight:400;white-space:nowrap;border-bottom:1px solid var(--border)}
+.vt-t th:first-child{text-align:left}
+.vt-t .boat-badge{width:18px;height:18px;font-size:11px}
+.vt-nat th,.vt-nat td,.vt-t td.vt-natc{color:var(--text-dim)}
+.vt-up{color:#C62828}
+.vt-dn{color:#1565C0}
 #detailRaceInfo{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:-2px 0 8px;font-size:12px;line-height:18px;color:var(--text-sub)}
 #detailRaceInfo:empty{display:none}
 #detailRaceInfo .rh-day{margin-left:0}
@@ -907,7 +927,7 @@ button.action-btn:active{background:#F0F0F0}
      旧 lazy 方式は code split 境界で race condition を起こし、ユーザ操作で
      ReferenceError が頻発するため撤廃。?v=N は HTTP cache bypass の
      cache-bust（SW は normalizeRequest で query を剥がす）。 -->
-<script src="assets/app-critical.min.js?v=c28db124" defer></script>
-<script src="assets/app-rest.min.js?v=c28db124" defer></script>
+<script src="assets/app-critical.min.js?v=591be6d9" defer></script>
+<script src="assets/app-rest.min.js?v=591be6d9" defer></script>
 </body>
 </html>

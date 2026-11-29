@@ -29,6 +29,54 @@
 /* BUILD:DISCOVERY_RACER_STATS:END */
 
 
+/* BUILD:DISCOVERY_VENUE_TRAITS:START */
+"use strict";
+(() => {
+  // ../src/discovery/venue_traits_loader.js
+  var VT_URL = "data/db/venue_traits.json";
+  var VT_RETRY_MS = 5 * 6e4;
+  var _vtLoad = { loading: false, failedAt: 0 };
+  function _vtIsObj(x) {
+    return !!x && typeof x === "object" && !Array.isArray(x);
+  }
+  function _venueTraitsOk(j) {
+    if (!_vtIsObj(j) || !_vtIsObj(j.national) || !_vtIsObj(j.venues)) return false;
+    if (!Array.isArray(j.national.win) || j.national.win.length !== 6) return false;
+    for (var sid = 1; sid <= 24; sid++) {
+      var v = j.venues[String(sid)];
+      if (_vtIsObj(v) && Array.isArray(v.win) && v.win.length === 6) return true;
+    }
+    return false;
+  }
+  function _loadVenueTraits(onLoaded, now) {
+    var t = typeof now === "number" ? now : Date.now();
+    if (globalThis._venueTraits || _vtLoad.loading || typeof fetch !== "function") return false;
+    if (_vtLoad.failedAt && t - _vtLoad.failedAt < VT_RETRY_MS) return false;
+    _vtLoad.loading = true;
+    fetch(VT_URL, { cache: "no-cache" }).then(function(r) {
+      return r && r.ok ? r.json() : null;
+    }).then(function(j) {
+      if (!_venueTraitsOk(j)) {
+        _vtLoad.failedAt = t;
+        return;
+      }
+      _vtLoad.failedAt = 0;
+      globalThis._venueTraits = j;
+      if (typeof onLoaded === "function") onLoaded();
+    }).catch(function() {
+      _vtLoad.failedAt = t;
+    }).then(function() {
+      _vtLoad.loading = false;
+    });
+    return true;
+  }
+  globalThis._loadVenueTraits = _loadVenueTraits;
+  globalThis._venueTraitsOk = _venueTraitsOk;
+})();
+
+/* BUILD:DISCOVERY_VENUE_TRAITS:END */
+
+
 /* BUILD:REPORTING_RACE_DETAIL:START */
 "use strict";
 (() => {
@@ -1096,6 +1144,264 @@
 })();
 
 /* BUILD:REPORTING_RACE_DETAIL_PREDICTION:END */
+
+
+/* BUILD:REPORTING_VENUE_TRAITS:START */
+"use strict";
+(() => {
+  // ../src/reporting/venue_traits.js
+  var VT_DIR_JA = { tail: "\u8FFD\u3044\u98A8", head: "\u5411\u304B\u3044\u98A8", right: "\u53F3\u6A2A\u98A8", left: "\u5DE6\u6A2A\u98A8" };
+  var VT_DIRS = ["tail", "head", "right", "left"];
+  var VT_SPEED_JA = { 34: "3\u301C4m", 5: "5m\u4EE5\u4E0A" };
+  var VT_KIMARITE = ["\u9003\u3052", "\u5DEE\u3057", "\u307E\u304F\u308A", "\u307E\u304F\u308A\u5DEE\u3057"];
+  var VT_SEASONS = ["\u6625", "\u590F", "\u79CB", "\u51AC"];
+  var VT_WATER = ["\u6DE1\u6C34", "\u6D77\u6C34", "\u6C7D\u6C34"];
+  var VT_MINUS = "\u2212";
+  function _vtNum(x) {
+    return typeof x === "number" && Number.isFinite(x) ? x : null;
+  }
+  function _vtFix(x) {
+    var n = _vtNum(x);
+    return n === null ? "\u2014" : n.toFixed(1);
+  }
+  function _vtSigned(x) {
+    var n = _vtNum(x);
+    if (n === null) return "\u2014";
+    var r = Math.round(n * 10) / 10;
+    if (r === 0) return "\xB10.0";
+    return (r > 0 ? "+" : VT_MINUS) + Math.abs(r).toFixed(1);
+  }
+  function _vtInt(x) {
+    var n = _vtNum(x);
+    return n === null ? "\u2014" : Math.round(n).toLocaleString("ja-JP");
+  }
+  function _vtArr(a, len) {
+    return Array.isArray(a) && a.length >= len ? a : null;
+  }
+  function _vtData(sid) {
+    var d = globalThis._venueTraits;
+    var id = parseInt(sid, 10);
+    if (!d || !d.venues || !d.national || !(id >= 1 && id <= 24)) return null;
+    var v = d.venues[String(id)];
+    if (!v || !_vtArr(v.win, 6) || _vtNum(v.win[0]) === null) return null;
+    if (!_vtArr(d.national.win, 6) || _vtNum(d.national.win[0]) === null) return null;
+    return { sid: id, v, nat: d.national, period: d.period && typeof d.period === "object" ? d.period : {} };
+  }
+  function _vtInLabel(diff) {
+    var d = Math.round(diff * 10) / 10;
+    if (d >= 4) return "\u30A4\u30F3\u304C\u5F37\u3044";
+    if (d >= 1.5) return "\u30A4\u30F3\u3084\u3084\u5F37\u3044";
+    if (d > -1.5) return "\u30A4\u30F3\u306F\u5168\u56FD\u4E26\u307F";
+    if (d > -4) return "\u30A4\u30F3\u3084\u3084\u5F31\u3044";
+    return "\u30A4\u30F3\u304C\u5F31\u3044";
+  }
+  function _vtLead(v, nat) {
+    var c1 = _vtNum(v.win[0]);
+    var n1 = _vtNum(nat.win[0]);
+    var rank = _vtNum(v.rank);
+    var html = "<b>" + _vtInLabel(c1 - n1) + "</b>\uFF081\u30B3\u30FC\u30B91\u7740\u7387 " + c1.toFixed(1) + "%";
+    if (rank !== null && rank >= 1 && rank <= 24) html += "\u30FB24\u5834\u4E2D" + Math.round(rank) + "\u4F4D";
+    html += "\uFF09";
+    var s3 = v.wind ? _vtNum(v.wind.share3) : null;
+    if (s3 !== null) {
+      var p = Math.round(s3) + "%";
+      html += "\u30FB" + (s3 >= 60 ? "\u98A8\u306E\u5F37\u3044\u65E5\u304C\u591A\u3044\uFF083m\u4EE5\u4E0A " + p + "\uFF09" : s3 <= 35 ? "\u98A8\u306E\u5F31\u3044\u65E5\u304C\u591A\u3044\uFF083m\u4EE5\u4E0A " + p + "\uFF09" : "3m\u4EE5\u4E0A\u306E\u98A8 " + p);
+    }
+    return html;
+  }
+  function _vtBadge(n) {
+    return typeof boatBadge === "function" ? boatBadge(n) : String(n);
+  }
+  function _vtCls(val, base, th) {
+    var a = _vtNum(val);
+    var b = _vtNum(base);
+    if (a === null || b === null) return "";
+    var d = Math.round((a - b) * 10) / 10;
+    return d >= th ? ' class="vt-up"' : d <= -th ? ' class="vt-dn"' : "";
+  }
+  function _vtRow(label, arr, n, cmp, th, cls) {
+    var h = "<tr" + (cls ? ' class="' + cls + '"' : "") + "><th>" + label + "</th>";
+    for (var i = 0; i < n; i++) h += "<td" + (cmp ? _vtCls(arr[i], cmp[i], th) : "") + ">" + _vtFix(arr[i]) + "</td>";
+    return h + "</tr>";
+  }
+  function _vtCourseHtml(v, nat) {
+    var h = '<div class="vt-h">\u30B3\u30FC\u30B9\u5225\uFF08%\uFF09</div><div class="vt-scroll"><table class="vt-t"><tr><th></th>';
+    for (var c = 1; c <= 6; c++) h += "<th>" + _vtBadge(c) + "</th>";
+    h += "</tr>" + _vtRow("1\u7740\u7387", v.win, 6, nat.win, 2);
+    h += _vtRow("\u5168\u56FD", nat.win, 6, null, 0, "vt-nat");
+    if (_vtArr(v.top2, 6)) h += _vtRow("2\u9023\u5BFE\u7387", v.top2, 6);
+    if (_vtArr(v.top3, 6)) h += _vtRow("3\u9023\u5BFE\u7387", v.top3, 6);
+    return h + "</table></div>";
+  }
+  function _vtKimariteHtml(v, nat) {
+    var k = _vtArr(v.kimarite, 4);
+    var nk = _vtArr(nat.kimarite, 4);
+    if (!k) return "";
+    var h = '<div class="vt-h">\u6C7A\u307E\u308A\u624B\uFF08%\uFF09</div><div class="vt-scroll"><table class="vt-t"><tr><th></th>';
+    for (var i = 0; i < 4; i++) h += "<th>" + VT_KIMARITE[i] + "</th>";
+    h += "</tr>" + _vtRow("\u3053\u306E\u5834", k, 4, nk, 2);
+    if (nk) h += _vtRow("\u5168\u56FD", nk, 4, null, 0, "vt-nat");
+    return h + "</table></div>";
+  }
+  function _vtSeasonHtml(v, nat) {
+    var s = _vtArr(v.season, 4);
+    var ns = _vtArr(nat.season, 4);
+    if (!s) return "";
+    var h = '<div class="vt-h">\u5B63\u7BC0\u3054\u3068\u306E1\u30B3\u30FC\u30B91\u7740\u7387\uFF08%\uFF09</div><div class="vt-scroll"><table class="vt-t"><tr><th></th>';
+    for (var i = 0; i < 4; i++) h += "<th>" + VT_SEASONS[i] + "</th>";
+    h += "</tr>" + _vtRow("\u3053\u306E\u5834", s, 4);
+    if (ns) h += _vtRow("\u5168\u56FD", ns, 4, null, 0, "vt-nat");
+    return h + "</table></div>";
+  }
+  function _vtRoughHtml(v, nat) {
+    var parts = [];
+    if (_vtNum(v.man) !== null) parts.push("\u4E07\u821F\u7387 <b>" + _vtFix(v.man) + "%</b>\uFF08\u5168\u56FD " + _vtFix(nat.man) + "%\uFF09");
+    if (_vtNum(v.wakunari) !== null)
+      parts.push("\u67A0\u306A\u308A\u7387 <b>" + _vtFix(v.wakunari) + "%</b>\uFF08\u5168\u56FD " + _vtFix(nat.wakunari) + "%\uFF09");
+    return parts.length ? '<div class="vt-h">\u8352\u308C\u3084\u3059\u3055\u30FB\u9032\u5165</div><div>' + parts.join("\u30FB") + "</div>" : "";
+  }
+  function _vtBucketLabel(key) {
+    var m = /^(tail|head|right|left)(34|5)$/.exec(String(key));
+    return m ? VT_DIR_JA[m[1]] + " " + VT_SPEED_JA[m[2]] : "";
+  }
+  function _vtWindRows(v) {
+    var w = v && v.wind;
+    var eff = w && w.eff && typeof w.eff === "object" ? w.eff : null;
+    var calm = w ? _vtNum(w.calm_c1) : null;
+    if (!eff || calm === null) return [];
+    var rows = [];
+    Object.keys(eff).forEach(function(key) {
+      var label = _vtBucketLabel(key);
+      var e = eff[key];
+      var n = e ? _vtNum(e.n) : null;
+      var pp = e ? _vtNum(e.c1) : null;
+      if (!label || n === null || pp === null || n <= 0) return;
+      rows.push({ key, label, n, pp, rate: calm + pp });
+    });
+    rows.sort(function(a, b) {
+      return b.n - a.n || (a.key < b.key ? -1 : 1);
+    });
+    return rows;
+  }
+  function _vtWindHtml(v, nat) {
+    var w = v.wind;
+    if (!w || typeof w !== "object") return "";
+    var h = '<div class="vt-h">\u98A8</div>';
+    var s3 = _vtNum(w.share3);
+    var s5 = _vtNum(w.share5);
+    if (s3 !== null) {
+      h += "<div>3m\u4EE5\u4E0A\u306E\u98A8\u304C\u5439\u304F\u30EC\u30FC\u30B9 <b>" + Math.round(s3) + "%</b>";
+      if (s5 !== null) h += "\uFF085m\u4EE5\u4E0A " + Math.round(s5) + "%\uFF09";
+      var dirs = _vtArr(w.dirs, 4);
+      if (dirs) {
+        var ds = [];
+        VT_DIRS.forEach(function(d, i2) {
+          var p = _vtNum(dirs[i2]);
+          if (p !== null && p >= 1) ds.push({ p, t: VT_DIR_JA[d] + " " + Math.round(p) + "%" });
+        });
+        ds.sort(function(a, b) {
+          return b.p - a.p;
+        });
+        if (ds.length)
+          h += "\u3002\u5439\u304F\u6642\u306E\u5411\u304D: " + ds.map(function(x) {
+            return x.t;
+          }).join("\u30FB");
+      }
+      h += "</div>";
+    }
+    var se = _vtArr(w.season3, 4);
+    if (se) {
+      var parts = [];
+      for (var i = 0; i < 4; i++) if (_vtNum(se[i]) !== null) parts.push(VT_SEASONS[i] + " " + Math.round(se[i]) + "%");
+      if (parts.length === 4) h += '<div class="vt-sub">\u5B63\u7BC0\u3054\u3068\u306E\u300C3m\u4EE5\u4E0A\u300D: ' + parts.join("\u30FB") + "</div>";
+    }
+    var ne = nat.wind && nat.wind.eff && typeof nat.wind.eff === "object" ? nat.wind.eff : null;
+    var rows = _vtWindRows(v);
+    var calm = _vtNum(w.calm_c1);
+    if (rows.length && calm !== null) {
+      h += '<div class="vt-h2">\u98A8\u3054\u3068\u306E1\u30B3\u30FC\u30B91\u7740\u7387\uFF08\u3053\u306E\u5834\u30FB\u63A8\u5B9A\uFF09</div><div class="vt-scroll"><table class="vt-t"><tr><th>\u98A8</th><th>\u30EC\u30FC\u30B9</th><th>1\u7740\u7387</th><th>\u5DEE</th><th>\u5168\u56FD</th></tr><tr><th>\u5F31\u3044\u98A8\uFF080\u301C2m\uFF09</th><td>' + _vtInt(w.calm_n) + "</td><td>" + calm.toFixed(1) + "%</td><td>\u2014</td><td>\u2014</td></tr>";
+      rows.forEach(function(r) {
+        var ncell = ne && ne[r.key] ? _vtArr(ne[r.key].c, 4) : null;
+        h += "<tr><th>" + r.label + "</th><td>" + _vtInt(r.n) + "</td><td>" + r.rate.toFixed(1) + "%</td><td" + (r.pp >= 1 ? ' class="vt-up"' : r.pp <= -1 ? ' class="vt-dn"' : "") + ">" + _vtSigned(r.pp) + '</td><td class="vt-natc">' + _vtSigned(ncell ? ncell[0] : null) + "</td></tr>";
+      });
+      h += "</table></div>";
+    }
+    if (ne) {
+      var body = "";
+      VT_DIRS.forEach(function(d) {
+        ["34", "5"].forEach(function(s) {
+          var e = ne[d + s];
+          var c = e ? _vtArr(e.c, 4) : null;
+          if (!c) return;
+          body += "<tr><th>" + _vtBucketLabel(d + s) + "</th>";
+          for (var i2 = 0; i2 < 4; i2++) {
+            var x = _vtNum(c[i2]);
+            body += "<td" + (x !== null && x >= 1 ? ' class="vt-up"' : x !== null && x <= -1 ? ' class="vt-dn"' : "") + ">" + _vtSigned(x) + "</td>";
+          }
+          body += "</tr>";
+        });
+      });
+      if (body)
+        h += '<div class="vt-h2">\u5168\u56FD\u306E\u50BE\u5411\uFF08\u5F31\u3044\u98A8\u306E\u6642\u3068\u6BD4\u3079\u305F1\u7740\u7387\u306E\u5909\u5316\u30FB\u30DD\u30A4\u30F3\u30C8\uFF09</div><div class="vt-scroll"><table class="vt-t"><tr><th>\u98A8</th><th>' + _vtBadge(1) + "</th><th>" + _vtBadge(2) + "</th><th>" + _vtBadge(3) + "</th><th>4\u301C6</th></tr>" + body + "</table></div>";
+    }
+    h += '<div class="vt-note">\u98A8\u306E\u6570\u5B57\u306F\u3001\u30EC\u30FC\u30B9\u756A\u53F7\u3068\u5B63\u7BC0\u306E\u9055\u3044\u3092\u305D\u308D\u3048\u3001\u5168\u56FD\u306E\u50BE\u5411\u3078\u5BC4\u305B\u305F\u63A8\u5B9A\u3067\u3059\uFF08\u305D\u306E\u98A8\u306E\u30EC\u30FC\u30B9\u304C\u5C11\u306A\u3044\u5834\u307B\u3069\u3001\u5168\u56FD\u306E\u5024\u306B\u8FD1\u304F\u306A\u308A\u307E\u3059\uFF09\u3002\u53F3\u6A2A\u98A8\u306F\u30B9\u30BF\u30F3\u30C9\u5074\u304B\u3089\u3001\u5DE6\u6A2A\u98A8\u306F\u30D0\u30C3\u30AF\u5074\u304B\u3089\u5439\u304F\u98A8\u3002</div>';
+    return h;
+  }
+  function _vtFootHtml(d) {
+    var v = d.v;
+    var parts = [];
+    if (VT_WATER.indexOf(v.water) >= 0)
+      parts.push("\u6C34\u9762: " + v.water + (v.tide === true ? "\u30FB\u5E72\u6E80\u5DEE\u3042\u308A" : v.tide === false ? "\u30FB\u5E72\u6E80\u5DEE\u306A\u3057" : ""));
+    var from = typeof d.period.from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.period.from) ? d.period.from : "";
+    var to = typeof d.period.to === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.period.to) ? d.period.to : "";
+    var n = _vtNum(v.n);
+    if (from && to && n !== null)
+      parts.push("\u96C6\u8A08: " + from.replace(/-/g, "/") + "\u301C" + to.replace(/-/g, "/") + "\uFF08" + _vtInt(n) + "\u30EC\u30FC\u30B9\uFF09");
+    return parts.length ? '<div class="vt-note">' + parts.join("\u3002") + "\u3002</div>" : "";
+  }
+  function _venueTraitsHtml(sid) {
+    var d = _vtData(sid);
+    if (!d) {
+      if (typeof globalThis._loadVenueTraits === "function") globalThis._loadVenueTraits(_vtRefresh);
+      return "";
+    }
+    var open = globalThis._vtOpen === true;
+    var name = typeof STADIUMS !== "undefined" && STADIUMS[d.sid] || "";
+    return '<div class="vt"><button type="button" class="vt-head" id="vtHead" data-action="vtToggle" aria-expanded="' + (open ? "true" : "false") + '" aria-controls="vtBody"><span class="vt-lead"><span class="vt-tag">\u5834\u306E\u7279\u5FB4</span>' + _vtLead(d.v, d.nat) + '</span><span class="vt-more" id="vtMore">' + (open ? "\u9589\u3058\u308B \u25B4" : "\u304F\u308F\u3057\u304F \u25BE") + '</span></button><div class="vt-body" id="vtBody" role="region" aria-label="' + name + '\u306E\u7279\u5FB4"' + (open ? "" : " hidden") + ">" + _vtCourseHtml(d.v, d.nat) + _vtKimariteHtml(d.v, d.nat) + _vtSeasonHtml(d.v, d.nat) + _vtRoughHtml(d.v, d.nat) + _vtWindHtml(d.v, d.nat) + _vtFootHtml(d) + "</div></div>";
+  }
+  function _vtRefresh() {
+    if (typeof document === "undefined") return;
+    var page = document.getElementById("pageRaces");
+    if (!page || !page.classList || !page.classList.contains("active")) return;
+    if (typeof currentStadium === "undefined" || currentStadium == null) return;
+    var head = globalThis._racesHead;
+    if (typeof head === "function") head(currentStadium);
+  }
+  function _vtToggle() {
+    var open = globalThis._vtOpen !== true;
+    globalThis._vtOpen = open;
+    if (typeof document === "undefined") return;
+    var body = document.getElementById("vtBody");
+    var btn = document.getElementById("vtHead");
+    var more = document.getElementById("vtMore");
+    if (body) body.hidden = !open;
+    if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (more) more.textContent = open ? "\u9589\u3058\u308B \u25B4" : "\u304F\u308F\u3057\u304F \u25BE";
+  }
+  if (typeof ACTION_HANDLERS === "object" && ACTION_HANDLERS) {
+    ACTION_HANDLERS.vtToggle = function() {
+      _vtToggle();
+    };
+  }
+  globalThis._venueTraitsHtml = _venueTraitsHtml;
+  globalThis._vtRefresh = _vtRefresh;
+  globalThis._vtToggle = _vtToggle;
+  globalThis._vtLead = _vtLead;
+  globalThis._vtInLabel = _vtInLabel;
+  globalThis._vtWindRows = _vtWindRows;
+})();
+
+/* BUILD:REPORTING_VENUE_TRAITS:END */
 
 
 

@@ -39,6 +39,7 @@ DATA_FILES = [
     "data/db/racer_ext.json",
     "data/db/racer_stats_view.json",
     "data/db/stadiumDB.json",
+    "data/db/venue_traits.json",
     "data/odds/today.json",
     "data/orig_exhibition/today.json",
     "data/previews/today.json",
