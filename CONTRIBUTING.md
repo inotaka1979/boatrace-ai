@@ -189,4 +189,5 @@ git push --no-verify origin <branch>            # push hook skip (該当 hook �
 
 - 完全な refactor 経緯: `.refactor/BASELINE.md` (Phase 0) + `.refactor/PHASE2_NOTES.md`
 - 設計書類: `docs/A_PLUS_化設計書.md` / `docs/STABILITY_PLAN.md` / `docs/RUNBOOK.md`
-- 過去の致命バグ事例: `CLAUDE.md` § PJ Phase (iOS standalone PWA silent halt)
+- 過去の致命バグ事例: `docs/history/2026-05.md` の PJ Phase (iOS standalone PWA silent halt)。
+  作業の経過（修正履歴）は `docs/history/`、決まりと現在の構成は `CLAUDE.md`

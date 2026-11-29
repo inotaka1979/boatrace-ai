@@ -772,7 +772,7 @@ scrape-all は Actions の run の開始時刻、ほかは commit の時刻（�
 
 アプリの配信元は GitHub Pages、データを配るのは Cloudflare Worker（別系統）。配信元が止まっても Worker は動き続ける。
 2026-11-29 の朝、GitHub がアカウントに制限（フラグ）を付け、6:02〜8:2x の約 2 時間半、アプリのサイト・リポジトリ・
-公開ファイルが外から 404 になった（GitHub Actions も止まった）。経過は CLAUDE.md の同日の修正履歴。
+公開ファイルが外から 404 になった（GitHub Actions も止まった）。経過は `docs/history/2026-11-4.md` の同日の修正履歴。
 
 ### 17.1 何が止まっているかを見分ける
 

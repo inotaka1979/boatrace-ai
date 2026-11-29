@@ -329,6 +329,12 @@ step "Origin guard: refresh buttons keep the saved copy / stale own programs fal
 step "Standby site bundle (scripts/make_standby_site.py)" \
      "python3 -m unittest scripts.tests.test_make_standby_site"
 
+# 2026-11-29: CLAUDE.md を短く保つ（作業のたびに全文が読み込まれる。経過を足し続けて 27 万バイトになっていた）
+#   - CLAUDE.md の上限・経過の節を置かない・挙げている名前（ファイル / 関数 / 定数）が実在する
+#   - 経過は docs/history/。一覧 (README.md) は scripts/build_history_index.py が見出しから作る（古ければ落ちる）
+step "CLAUDE.md stays short / history index is current (docs/history)" \
+     "python3 -m unittest scripts.tests.test_claude_md_budget"
+
 # 9g2x) 今節成績(racedata)が空のまま一日ロックされない
 step "racedata empty lock-in guard (今節成績)" \
      "python3 -m unittest scripts.tests.test_racedata_empty_lockin"
