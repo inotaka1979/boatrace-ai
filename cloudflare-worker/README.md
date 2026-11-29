@@ -164,7 +164,16 @@ KV の previews / results には、上流に無いものが入っている（こ
   公式ページの気象の欄の形が変わった可能性がある（`scripts/tests/test_preview_weather.mjs` のフィクスチャを取り直す）。
 
 CORS は Origin 許可リスト方式（`https://inotaka1979.github.io` と localhost:8000/8080）。
-追加したい場合だけ、環境変数 `ALLOWED_ORIGINS`（カンマ区切り）を設定する。
+追加したい場合だけ、`ALLOWED_ORIGINS`（カンマ区切り）を設定する。
+
+- Cloudflare の画面で登録する時は、種類を**シークレット**にする。テキストの変数は、次の `wrangler deploy`
+  （= `cloudflare-worker/**` を変えた push）で消える（`wrangler.toml` に `[vars]` も `keep_vars` も無いため）。
+- 値は origin（`https://<host>`）。ブラウザの Origin ヘッダには末尾の「/」が付かないので、「/」付きの値は一致しない。
+  2026-11-29 に、リンクとしてコピーした値（末尾に「/」）を登録して許可が効かなかったので、末尾の「/」は読み飛ばすようにした。
+- 2026-11-29 から、アプリの予備の置き場 `https://boatrace-oracle.inotaka1979.workers.dev` を登録してある
+  （配信元 (GitHub Pages) が止まった時に使う。`docs/RUNBOOK.md` §17）。
+- 許可が効いているかは、Origin を付けて叩いて `access-control-allow-origin` が返るかで分かる
+  （`curl -s -o /dev/null -D - -H 'Origin: https://<host>' <Worker>/health`）。
 
 ## デプロイ
 

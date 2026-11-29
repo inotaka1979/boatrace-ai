@@ -24,7 +24,7 @@
 //   PD-3 update 検出時にクライアントへ通知（NEW_VERSION）
 //   P1-B5/C6 戦略 3 層を docstring で明示、CDN_ORIGINS の意図を inline 化
 
-const VERSION = 'br-oracle-8cf80771';   // 場別レース一覧の 的中判定を保存済 trifecta_bets ベースに統一
+const VERSION = 'br-oracle-c28db124';   // 場別レース一覧の 的中判定を保存済 trifecta_bets ベースに統一
 const CDN_CACHE = 'br-oracle-cdn-v1';
 // STATIC: 自オリジンの不変アセット（VERSION bump で全更新される）
 const STATIC_ASSETS = [
@@ -193,23 +193,56 @@ function _injectCOIHeaders(resp, req) {
 }
 
 // network-first 共通関数
+//   2026-11-29: サイトがエラーを返した時（404 / 5xx など）も、控えがあれば控えを返す。
+//     従来は「通信できない時」だけ控えに落ち、通信はできるがサイトが 404 を返す時（配信元の障害。
+//     2026-11-29 に GitHub Pages が 2 時間半 404 を返した）は 404 をそのまま返していたので、
+//     端末に控えがあってもアプリを開けなかった。
+//   - 正常な応答 (2xx) だけを控えに入れる（エラーの応答で控えを上書きしない）
+//   - 転送の応答 (opaqueredirect, status 0) は、そのまま返す（ブラウザが転送先へ進む）
+//   - 控えが無ければ、サイトの応答をそのまま返す（通信できなかった時は 503）
+//   - 控えに入れる時の失敗（容量の上限など）では、取れた応答をそのまま返す
+//     （従来は fetch と同じ try の中にあり、入れられないと「通信できない」扱いで古い控えか 503 を返していた）
 async function netFirst(req) {
   const cacheKey = normalizeRequest(req);
+  let resp = null;
   try {
-    const resp = await fetch(req);
-    if (resp.ok) {
+    resp = await fetch(req);
+  } catch (_) {
+    resp = null;
+  }
+  if (resp && resp.ok) {
+    try {
       const cache = await caches.open(VERSION);
       await cache.put(cacheKey, resp.clone());
-    }
+    } catch (_) { /* 控えに入れられなくても（容量の上限など）、取れた応答は返す */ }
     return resp;
-  } catch (_) {
+  }
+  if (!resp || resp.status >= 400) {
     const cached = await caches.match(cacheKey);
     if (cached) return cached;
-    return new Response(
-      JSON.stringify({ error: 'offline' }),
-      { status: 503, headers: { 'Content-Type': 'application/json' } }
-    );
   }
+  if (resp) return resp;
+  return new Response(
+    JSON.stringify({ error: 'offline' }),
+    { status: 503, headers: { 'Content-Type': 'application/json' } }
+  );
+}
+
+// 静的アセット: キャッシュ優先。控えに無ければ取りに行き、正常な応答なら控えに入れる。
+//   2026-11-29: 入れ直しが無かったので、控えを消した後（旧「更新」ボタン）は、service worker が次の版に
+//     替わるまで圏外でアプリを開けなかった（install の時にしか入らないため）。
+//   キーは querystring を除いた URL（?v= の違いで控えを増やさない。install 時の控えと同じキー）。
+async function cacheFirstStatic(req) {
+  const cached = await caches.match(req, { ignoreSearch: true });
+  if (cached) return cached;
+  const resp = await fetch(req);
+  if (resp && resp.ok) {
+    try {
+      const cache = await caches.open(VERSION);
+      await cache.put(normalizeRequest(req), resp.clone());
+    } catch (_) { /* 控えに入れられなくても、応答は返す */ }
+  }
+  return resp;
 }
 
 // PD-2: CDN/Fonts 用 cache-first + Stale-While-Revalidate
@@ -274,7 +307,5 @@ self.addEventListener('fetch', (e) => {
   //   上の normalizeRequest のコメント通り「静的アセットの cache bust は VERSION
   //   (cache 名) で行い ?v= には依存しない」設計に実装を合わせる。activate で旧
   //   VERSION の cache ごと削除されるため stale を掴むことはない。
-  e.respondWith(
-    caches.match(e.request, { ignoreSearch: true }).then((cached) => cached || fetch(e.request))
-  );
+  e.respondWith(cacheFirstStatic(e.request));
 });

@@ -71,6 +71,8 @@ interface BoatRaceGlobalAPI {
   _lastFetchOkAt: number;
   /** rt-fix3 P0-6: Worker /health?strict=1 の死活結果 (true=正常 / false=stale/down)。 */
   _workerHealthy?: boolean;
+  /** 2026-11-29: アプリの配信元（このサイト）が応答していない（hardReload / _probeOriginHealth が立てる）。 */
+  _originDown?: boolean;
   /** rt-fix3 P0-6: アプリ内 Worker 死活プローブ (discovery 層, 5 分毎)。 */
   _probeWorkerHealth: () => void;
 

@@ -2362,9 +2362,28 @@ function cacheKey(url){var cleanUrl=url.split('?')[0];var h=0;for(var i=0;i<clea
 //        3) すべての SW を unregister
 //        4) cache:'reload' を使って index.html を一度 fetch し HTTP キャッシュも無効化
 //        5) location.assign で再ナビゲート（履歴に残してデバッグ容易に）
+//   2026-11-29: 控えを消す前に、サイトから読み込めることを確かめる（_originOk）。
+//     読み込めない時（圏外・配信元の障害で 404 / 5xx）に控えと SW を消すと、読み込み直しが失敗して
+//     アプリを開けなくなり、控えから開く道も無くなる（2026-11-29 に実際に起きた）。
+//     その時は控えを残し、データだけ取り直す（forceRefresh）。
+// サイトそのものが応答しているか。HEAD は service worker を通らない（sw.js は GET だけを扱う）ので、
+//   控えではなく配信元の応答が分かる。
+async function _originOk(){
+  try{
+    var r = await fetch('manifest.json?_='+Date.now(), {method:'HEAD', cache:'no-store', signal:capabilities.makeTimeoutSignal(5000)});
+    return !!r.ok;
+  }catch(_){ return false; }
+}
 async function hardReload(){
   var btn = event && event.target;
+  var label = btn && btn.textContent;
   if(btn){ btn.disabled=true; btn.textContent='⏳ 削除中...'; }
+  if(!(await _originOk())){
+    if(btn){ btn.disabled=false; btn.textContent=label; }
+    globalThis._originDown = true;
+    if(typeof _renderApiHealthBanner==='function') _renderApiHealthBanner();
+    return forceRefresh();
+  }
   try{
     // 1) アクティブな SW に purge を依頼（cache を SW が握っている場合の救済）
     if(capabilities.has('service_worker') && navigator.serviceWorker.controller){
@@ -2414,7 +2433,7 @@ async function hardReload(){
 }
 
 // F9: 強制更新を全面修正
-//   - 全 SW cache を削除（旧 'api' 名チェックは新 v4 cache に当たらない）
+//   - service worker の控え (caches) は消さない（2026-11-29。旧: 全 SW cache を削除していた）
 //   - bc_* localStorage キャッシュも削除（最大 10分 stale 防止）
 //   - 自前 data/previews/today.json を fetch & merge（finished/result の最新化）
 //   - 鮮度バッジを再描画
@@ -2424,11 +2443,9 @@ async function forceRefresh(){
   var origText = navBtn ? navBtn.innerHTML : '';
   if(navBtn){ navBtn.disabled=true; navBtn.innerHTML='<span class="nav-icon">⏳</span>更新中'; }
   try {
-    // 1) Service Worker cache を全削除
-    if(capabilities.has('cache_api')){
-      var keys = await caches.keys();
-      await Promise.all(keys.map(function(k){ return caches.delete(k); }));
-    }
+    // 1) 2026-11-29: service worker の控え (caches) は消さない。
+    //    データは network-first なので、消さなくても最新が取れる。消すと、アプリ本体の控えまで無くなり、
+    //    圏外・配信元の障害の時に開けなくなる（静的ファイルは install の時にしか入らなかった）。
     // 2) bc_* localStorage キャッシュを削除
     var bcKeys=[];
     for(var i=0;i<localStorage.length;i++){
@@ -3638,6 +3655,13 @@ function pf(v){return parseFloat(v)||0}
         if (!d || !Array.isArray(d.programs) || d.programs.length === 0) {
           throw new Error("official-empty");
         }
+        const t = typeof _g.todayStr === "function" ? _g.todayStr() : "";
+        const iso = t ? t.slice(0, 4) + "-" + t.slice(4, 6) + "-" + t.slice(6, 8) : "";
+        if (iso && !d.programs.some(function(r) {
+          return r && r.race_date === iso;
+        })) {
+          throw new Error("official-empty");
+        }
         return _onOk(d);
       }).catch(function(offErr) {
         if (offErr && offErr.message !== "official-empty") {
@@ -3846,11 +3870,13 @@ function pf(v){return parseFloat(v)||0}
       else if (health[k] === "cached") cached.push(k);
     }
     const workerDown = _g._workerHealthy === false;
-    if (fails.length === 0 && cached.length === 0 && !workerDown) {
+    const originDown = _g._originDown === true;
+    if (fails.length === 0 && cached.length === 0 && !workerDown && !originDown) {
       banner.style.display = "none";
       return;
     }
     const parts = [];
+    if (originDown) parts.push("\u30A2\u30D7\u30EA\u306E\u914D\u4FE1\u5143\u306B\u3064\u306A\u304C\u308A\u307E\u305B\u3093 \u2014 \u7AEF\u672B\u5185\u306E\u63A7\u3048\u3067\u8868\u793A\u4E2D");
     if (workerDown) parts.push("\u30EA\u30A2\u30EB\u30BF\u30A4\u30E0\u914D\u4FE1\u304C\u505C\u6B62\u4E2D \u2014 \u76F4\u63A5\u53D6\u5F97\u306B\u5207\u66FF\u6E08\u307F");
     if (fails.length) parts.push("API\u53D6\u5F97\u5931\u6557: " + fails.join("/"));
     if (cached.length) parts.push("\u30AD\u30E3\u30C3\u30B7\u30E5\u4F7F\u7528\u4E2D: " + cached.join("/"));
@@ -9821,6 +9847,43 @@ function racerBadges(boat,form,divergence){
 })();
 
 /* BUILD:DISCOVERY_TOMORROW:END */
+
+/* BUILD:DISCOVERY_ORIGIN_HEALTH:START */
+"use strict";
+(() => {
+  // ../src/discovery/origin_health.js
+  var ORIGIN_PROBE_MS = 3e5;
+  var ORIGIN_PROBE_FIRST_MS = 8e3;
+  function _probeOriginHealth() {
+    var g = globalThis;
+    if (typeof g._originOk !== "function") return Promise.resolve(null);
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return Promise.resolve(null);
+    return Promise.resolve().then(function() {
+      return g._originOk();
+    }).then(function(ok) {
+      var down = ok === false;
+      if (g._originDown === true !== down) {
+        g._originDown = down;
+        if (typeof g._renderApiHealthBanner === "function") g._renderApiHealthBanner();
+      }
+      return ok;
+    }).catch(function() {
+      return null;
+    });
+  }
+  globalThis._probeOriginHealth = _probeOriginHealth;
+  (function() {
+    if (typeof setTimeout !== "function") return;
+    setTimeout(function() {
+      _probeOriginHealth();
+      var every = globalThis.setManagedInterval;
+      if (typeof every === "function") every(_probeOriginHealth, ORIGIN_PROBE_MS);
+      else if (typeof setInterval === "function") setInterval(_probeOriginHealth, ORIGIN_PROBE_MS);
+    }, ORIGIN_PROBE_FIRST_MS);
+  })();
+})();
+
+/* BUILD:DISCOVERY_ORIGIN_HEALTH:END */
 
 /* BUILD:REPORTING_FAV_NOTIFY:START */
 "use strict";

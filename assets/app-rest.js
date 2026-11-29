@@ -2184,6 +2184,44 @@
 /* BUILD:BANDIT:END */
 
 
+/* BUILD:DISCOVERY_ORIGIN_HEALTH:START */
+"use strict";
+(() => {
+  // ../src/discovery/origin_health.js
+  var ORIGIN_PROBE_MS = 3e5;
+  var ORIGIN_PROBE_FIRST_MS = 8e3;
+  function _probeOriginHealth() {
+    var g = globalThis;
+    if (typeof g._originOk !== "function") return Promise.resolve(null);
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return Promise.resolve(null);
+    return Promise.resolve().then(function() {
+      return g._originOk();
+    }).then(function(ok) {
+      var down = ok === false;
+      if (g._originDown === true !== down) {
+        g._originDown = down;
+        if (typeof g._renderApiHealthBanner === "function") g._renderApiHealthBanner();
+      }
+      return ok;
+    }).catch(function() {
+      return null;
+    });
+  }
+  globalThis._probeOriginHealth = _probeOriginHealth;
+  (function() {
+    if (typeof setTimeout !== "function") return;
+    setTimeout(function() {
+      _probeOriginHealth();
+      var every = globalThis.setManagedInterval;
+      if (typeof every === "function") every(_probeOriginHealth, ORIGIN_PROBE_MS);
+      else if (typeof setInterval === "function") setInterval(_probeOriginHealth, ORIGIN_PROBE_MS);
+    }, ORIGIN_PROBE_FIRST_MS);
+  })();
+})();
+
+/* BUILD:DISCOVERY_ORIGIN_HEALTH:END */
+
+
 /* BUILD:DISCOVERY_PUSH_CLIENT:START */
 "use strict";
 (() => {

@@ -188,6 +188,20 @@ function fetchWithFallback(url) {
         if (!d || !Array.isArray(d.programs) || d.programs.length === 0) {
           throw new Error('official-empty');
         }
+        // 2026-11-29: 今日の行が 1 つも無ければ、上流 (openapi) へ進む。
+        //   自前の番組表が今日の分になるのは、その日の最初の取得の後（GitHub schedule の遅れで昼すぎ）。
+        //   それまでは前日の分が置いてあり、従来はそれを「取れた」として採用していたので、
+        //   Worker が落ちている朝は上流に今日の番組表があっても全場が「番組表待ち」になった。
+        const t = typeof _g.todayStr === 'function' ? _g.todayStr() : '';
+        const iso = t ? t.slice(0, 4) + '-' + t.slice(4, 6) + '-' + t.slice(6, 8) : '';
+        if (
+          iso &&
+          !d.programs.some(function (/** @type {any} */ r) {
+            return r && r.race_date === iso;
+          })
+        ) {
+          throw new Error('official-empty');
+        }
         return _onOk(d);
       })
       .catch(function (offErr) {

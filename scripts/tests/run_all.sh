@@ -274,7 +274,7 @@ step "Post-deploy check of /racer-proxy (scripts/verify_racer_proxy.sh)" \
 # 選手ページのテストを別の日時でも走らせる（書いた日にだけ通るテストを残さない）。
 #   級の適用開始（1/1・7/1）の後、日付が変わる直前、過去の日付。
 step "Racer tests under other dates (no real-clock dependence)" \
-     "( for w in 2027-01-05T09:00:00+09:00 2027-07-02T23:55:00+09:00 2025-03-01T00:10:00+09:00; do for f in test_racer_fav.js test_racer_page.js test_racer_log.js test_tomorrow.js test_fav_notify.js test_fav_push.js test_push_worker.mjs test_push_crypto.mjs test_preview_weather.mjs test_preview_weather_app.js test_worker_serve_stale.mjs test_worker_programs_eve.mjs test_stadium_waiting.js test_race_name.js; do FAKE_NOW=\$w node -r ./scripts/tests/_fake_clock.js scripts/tests/\$f >/dev/null 2>&1 || { echo \"FAIL: \$f at \$w\"; exit 1; }; done; done )"
+     "( for w in 2027-01-05T09:00:00+09:00 2027-07-02T23:55:00+09:00 2025-03-01T00:10:00+09:00; do for f in test_racer_fav.js test_racer_page.js test_racer_log.js test_tomorrow.js test_fav_notify.js test_fav_push.js test_push_worker.mjs test_push_crypto.mjs test_preview_weather.mjs test_preview_weather_app.js test_worker_serve_stale.mjs test_worker_programs_eve.mjs test_stadium_waiting.js test_race_name.js test_origin_guard.js; do FAKE_NOW=\$w node -r ./scripts/tests/_fake_clock.js scripts/tests/\$f >/dev/null 2>&1 || { echo \"FAIL: \$f at \$w\"; exit 1; }; done; done )"
 # 2026-11-25: 意図した見た目の変更の申告（tests/e2e/vrt-baseline-request → VRT の baseline を自動で差し替える）
 step "VRT baseline request (scripts/vrt_request.sh)" \
      "python3 -m unittest scripts.tests.test_vrt_request -v"
@@ -316,6 +316,18 @@ step "TOP: a venue racing today without programs shows 'waiting', not 'next seri
 #   （ユーザー報告「レースが一般戦なのか優勝戦なのかとかがわからない」。取得側は test_programs_parse / test_scrape_all_decide）
 step "Race names: qualifier / semi-final / final shown in the race list, results list and race detail" \
      "node scripts/tests/test_race_name.js"
+
+# 2026-11-29: 配信元の障害（GitHub Pages が 2 時間半 404 を返した）に備える
+#   - sw.js: 配信元がエラーを返す時も、端末の控えで開く / 静的ファイルの控えを入れ直す
+#   - 「更新」「再試行」: 配信元の応答を確かめてから控えを消す / 下メニューの「更新」は控えを消さない
+#   - 番組表: Worker が読めない朝、同じサイトの前日の分を採用せず上流へ進む
+step "Service worker: fall back to the saved copy when the site answers with an error" \
+     "node scripts/tests/test_sw_fallback.js"
+step "Origin guard: refresh buttons keep the saved copy / stale own programs fall through to upstream" \
+     "node scripts/tests/test_origin_guard.js"
+#   - 予備の置き場に置くファイル一式を作る道具（scripts/make_standby_site.py、docs/RUNBOOK.md §17）
+step "Standby site bundle (scripts/make_standby_site.py)" \
+     "python3 -m unittest scripts.tests.test_make_standby_site"
 
 # 9g2x) 今節成績(racedata)が空のまま一日ロックされない
 step "racedata empty lock-in guard (今節成績)" \

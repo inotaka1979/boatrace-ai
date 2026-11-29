@@ -273,6 +273,8 @@ REST_ONLY_BUILD_MARKERS = {
     'REPORTING_RACER_FAV',
     # 2026-11-26: 翌日の出走の取得（TOP のお気に入り欄と選手ページが使う）。
     'DISCOVERY_TOMORROW',
+    # 2026-11-29: 配信元（このサイト）が応答しているかの確認。5 分おきの HEAD。critical 起動には不要。
+    'DISCOVERY_ORIGIN_HEALTH',
     # 2026-11-26: お気に入り選手の締切前通知（アプリを開いている間）。
     'REPORTING_FAV_NOTIFY',
     'DISCOVERY_PUSH_CLIENT',  # 2026-11-27: Web Push の登録口との通信
