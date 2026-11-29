@@ -2,82 +2,82 @@
   "raceType": "ana",
   "typeLabel": "穴",
   "method": "prob",
-  "confidence": 31,
-  "confStars": 5,
-  "confLift": 2.55,
+  "confidence": 37,
+  "confStars": 1,
+  "confLift": 0.66,
   "marks": [
     {
-      "boat": 3,
-      "mark": "◎",
-      "course": 3,
-      "prob": 0.305555
-    },
-    {
       "boat": 1,
-      "mark": "○",
+      "mark": "◎",
       "course": 1,
-      "prob": 0.220827
+      "prob": 0.365035
     },
     {
-      "boat": 4,
-      "mark": "▲",
-      "course": 4,
-      "prob": 0.190938
+      "boat": 3,
+      "mark": "○",
+      "course": 3,
+      "prob": 0.245856
     },
     {
       "boat": 2,
-      "mark": "△",
+      "mark": "▲",
       "course": 2,
-      "prob": 0.152197
+      "prob": 0.192058
+    },
+    {
+      "boat": 4,
+      "mark": "△",
+      "course": 4,
+      "prob": 0.11156
     },
     {
       "boat": 5,
       "mark": "×",
       "course": 5,
-      "prob": 0.091038
+      "prob": 0.057622
     },
     {
       "boat": 6,
       "mark": "×",
       "course": 6,
-      "prob": 0.039445
+      "prob": 0.027869
     }
   ],
-  "trifectaSum": 0.309452,
+  "trifectaSum": 0.449154,
   "trifectaTop5": [
     {
-      "combo": "3-1-4",
-      "prob": 0.039171
+      "combo": "1-3-2",
+      "prob": 0.069763
     },
     {
-      "combo": "3-4-1",
-      "prob": 0.036846
-    },
-    {
-      "combo": "1-3-4",
-      "prob": 0.034912
-    },
-    {
-      "combo": "4-3-1",
-      "prob": 0.031626
+      "combo": "1-2-3",
+      "prob": 0.061289
     },
     {
       "combo": "3-1-2",
-      "prob": 0.031223
+      "prob": 0.058738
+    },
+    {
+      "combo": "2-1-3",
+      "prob": 0.048167
+    },
+    {
+      "combo": "3-2-1",
+      "prob": 0.040662
     }
   ],
   "exactaTop3": [
     {
-      "combo": "3-1",
-      "prob": 0.097163
-    },
-    {
       "combo": "1-3",
-      "prob": 0.086598
+      "prob": 0.14134
     },
     {
-      "combo": "3-4",
-      "prob": 0.084012
+      "combo": "3-1",
+      "prob": 0.119004
+    },
+    {
+      "combo": "1-2",
+      "prob": 0.110412
     }
   ],
   "ana": [],

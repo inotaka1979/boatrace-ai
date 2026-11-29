@@ -1,6 +1,6 @@
 // Analysis 層: scoreBoatV2 が使うスコア補正ヘルパ群 (A-05 / 2026-07-26)。
 //
-// selfStyleScore / seriesAdjustmentScore / stDivergenceScore / stormBonus /
+// selfStyleScore / seriesAdjustmentScore / stDivergenceScore / stormBonus（2026-11-29 に廃止）/
 // tideScore は canonical assets/app.js に定義され、assets/worker_predictor.js に
 // 手動コピーされていた (twin drift リスク)。PR-2 と同じく src 化し、build marker
 // 経由で app.js に注入 + worker twin sources 登録で auto-gen 対象にする
@@ -9,7 +9,8 @@
 // 依存 (globalThis): racerDB / stadiumDB / tideData / getRacerCourseStyle /
 //   getRacerCourseStats / COURSE_WIN_RATE 等 (score_boat.js と同じ globals)。
 //
-// Public: seriesAdjustmentScore / tideScore / stormBonus / stDivergenceScore / selfStyleScore
+// Public: seriesAdjustmentScore / tideScore / windBucketKey / windScoreDelta / windBucketLabel /
+//   previewRanks / exhibitionTimeOf / exhibitionStOf / stDivergenceScore / selfStyleScore
 
 'use strict';
 
@@ -46,14 +47,96 @@ function tideScore(sid, course, raceHour) {
   return (TIDE_COURSE_BIAS[phase] || {})[course] || 0;
 }
 
-function stormBonus(ws, wh, course) {
-  var base = 0;
-  if (ws >= 5 && wh >= 5) base = -8;
-  else if (ws >= 4 && wh >= 4) base = -4;
-  else if (ws >= 3 && wh >= 3) base = -2;
-  if (course <= 2) return base; // インほど荒れに弱い
-  if (course >= 4) return -base / 2; // アウトはむしろ有利になる
-  return 0;
+// 2026-11-29: 風の採点を、過去 3 年の集計の表（wind_table.js = 自動生成）に置き換えた。
+//   それまでの採点（向かい風で 1 コース −8・追い風で +4・波高で 1〜2 コース −4・風と波の交差項 stormBonus −8）は、
+//   見ていない期間で確かめると、風を何も見ない場合より予想を悪くしていた（docs/BACKTEST.md「風の採点」）。
+//   - 追い風も、向かい風と同じだけ 1 コースを弱くする（増えるのは、向かい風では 3〜6 コース、追い風では 2 コース）
+//   - 風の弱い日（0〜2m）は、場の平均より 1 コースが少し強い（場の平均は、風の日も含めた値だから）
+//   - 波高は足していない（風の区分を決めた後では、ほとんど情報が増えない）
+//
+// 風の区分: 'calm'（0〜2m）/ 向き（tail 追い風・head 向かい風・right 右横風・left 左横風）+ 強さ（34 = 3〜4m・5 = 5m 以上）。
+//   風向の番号（公式ページの矢印。1〜17）が無い = 気象が届いていない → null（何も足さない。「風が弱い」とは扱わない）。
+//   3m 以上なのに向きが「無風 (17)」の時も null。
+function windBucketKey(ws, wd) {
+  var d = typeof wd === 'number' ? wd : parseInt(wd, 10);
+  if (!(d >= 1 && d <= 17)) return null;
+  var s = typeof ws === 'number' ? ws : parseFloat(ws);
+  if (!Number.isFinite(s) || s < 0) return null;
+  if (s <= 2) return 'calm';
+  var dir = isTailWind(d)
+    ? 'tail'
+    : isHeadWind(d)
+      ? 'head'
+      : d === 16 || d <= 2
+        ? 'right'
+        : d >= 8 && d <= 10
+          ? 'left'
+          : '';
+  return dir ? dir + (s <= 4 ? '34' : '5') : null;
+}
+
+// その場・その風で、そのコースの score に足す値。
+//   表の値は 100 × ln(その風の時の 1 着率 ÷ その場の平均の 1 着率)。score/温度 が logit なので、温度を掛けて足すと
+//   1 着率がちょうどその比で動く。場の番号が 1〜24 でなければ全国の行。
+function windScoreDelta(sid, ws, wd, course) {
+  var bi = WIND_SCORE_BUCKETS.indexOf(windBucketKey(ws, wd));
+  var id = parseInt(sid, 10);
+  var rows = WIND_SCORE_TABLE[id >= 1 && id <= 24 ? id : 0];
+  // 区分なし（気象が届いていない。bi = −1）・表に無い場・コース（1〜6 以外）は undefined になり、下の「数値でなければ 0」に落ちる
+  var v = rows && rows[bi] ? rows[bi][course - 1] : 0;
+  if (typeof v !== 'number' || !Number.isFinite(v)) return 0;
+  // 温度の既定値は predict_race.js と同じ（score を確率にする所と、同じ温度でなければ比がずれる）
+  var temp = typeof L1_TEMPERATURE === 'number' && L1_TEMPERATURE > 0 ? L1_TEMPERATURE : 15;
+  return (temp * v) / WIND_SCORE_UNIT;
+}
+
+// 風の区分 → 「向かい風」などの言葉（calm・不明は ''）
+function windBucketLabel(key) {
+  var m = /^(tail|head|right|left)/.exec(String(key || ''));
+  return m ? { tail: '追い風', head: '向かい風', right: '右横風', left: '左横風' }[m[1]] : '';
+}
+
+// 2026-11-29: 展示の値（展示タイム・展示 ST）のレース内の順位を、1 か所で決める
+//   （採点 score_boat.js・予想 predict_race.js・学習 learning.js が同じ関数を使う）。
+//
+//   値の届いている艇が PREVIEW_RANK_MIN_BOATS 艇に満たない時は null（順位を付けない = 番組表だけの予想と同じ扱い）。
+//   それまでは、届いていない艇を 99 として 6 艇を並べていたので、**展示がまだ届いていないレース**（previews の行は
+//   あるが、展示タイムは全艇 0・ST は全艇 null）では、並びが艇番の順のまま残り、1 号艇が毎回「展示タイム最速」(+6)・
+//   「ST 1 位」になっていた（2 号艇 +4・3 号艇 +2、A1 の 5・6 号艇は「展示下位」−4）。本番の応答で、1 号艇の
+//   1 着確率が平均 5 ポイント高く出ていた（docs/BACKTEST.md「展示が届く前の加点」）。
+//
+//   4 艇以上に届いている時は、これまでどおり 6 艇を並べる（届いていない艇 = 欠場など = は最下位）。
+var PREVIEW_RANK_MIN_BOATS = 4;
+var PREVIEW_VALUE_MISSING = 99;
+
+// 展示タイム（秒）。届いていない（null・0 以下）時は PREVIEW_VALUE_MISSING
+function exhibitionTimeOf(pv) {
+  return pv && pv.racer_exhibition_time > 0 ? pf(pv.racer_exhibition_time) : PREVIEW_VALUE_MISSING;
+}
+
+// 展示 ST（秒。0 も負 = フライングも値）。届いていない (null) 時は PREVIEW_VALUE_MISSING
+function exhibitionStOf(pv) {
+  return pv && pv.racer_start_timing != null ? pf(pv.racer_start_timing) : PREVIEW_VALUE_MISSING;
+}
+
+// pvBoats = previews の boats（キーは "1"〜"6"）、valueOf = 上の 2 つのどちらか。
+//   返り値: { rank: { 艇番: 0 始まりの順位（小さい値ほど上。同じ値は艇番の順）}, best: いちばん小さい値 } / null
+function previewRanks(pvBoats, valueOf) {
+  if (!pvBoats) return null;
+  var list = [];
+  var have = 0;
+  for (var bn = 1; bn <= 6; bn++) {
+    var v = valueOf(pvBoats[String(bn)]);
+    if (v < PREVIEW_VALUE_MISSING) have++;
+    list.push({ boat: bn, v: v });
+  }
+  if (have < PREVIEW_RANK_MIN_BOATS) return null;
+  list.sort(function (a, b) {
+    return a.v - b.v;
+  });
+  var rank = {};
+  for (var i = 0; i < list.length; i++) rank[list[i].boat] = i;
+  return { rank: rank, best: list[0].v };
 }
 
 function stDivergenceScore(thisSt, rid, course) {
@@ -174,6 +257,11 @@ function _renormalizeProbs(list) {
 globalThis._renormalizeProbs = _renormalizeProbs;
 globalThis.seriesAdjustmentScore = seriesAdjustmentScore;
 globalThis.tideScore = tideScore;
-globalThis.stormBonus = stormBonus;
+globalThis.windBucketKey = windBucketKey;
+globalThis.windScoreDelta = windScoreDelta;
+globalThis.windBucketLabel = windBucketLabel;
+globalThis.previewRanks = previewRanks;
+globalThis.exhibitionTimeOf = exhibitionTimeOf;
+globalThis.exhibitionStOf = exhibitionStOf;
 globalThis.stDivergenceScore = stDivergenceScore;
 globalThis.selfStyleScore = selfStyleScore;

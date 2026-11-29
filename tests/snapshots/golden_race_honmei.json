@@ -4,80 +4,80 @@
   "method": "prob",
   "confidence": 83,
   "confStars": 5,
-  "confLift": 1.51,
+  "confLift": 1.52,
   "marks": [
     {
       "boat": 1,
       "mark": "◎",
       "course": 1,
-      "prob": 0.828326
+      "prob": 0.834271
     },
     {
       "boat": 2,
       "mark": "○",
       "course": 2,
-      "prob": 0.062938
+      "prob": 0.062759
     },
     {
       "boat": 3,
       "mark": "▲",
       "course": 3,
-      "prob": 0.04951
+      "prob": 0.047911
     },
     {
       "boat": 4,
       "mark": "△",
       "course": 4,
-      "prob": 0.035517
+      "prob": 0.033354
     },
     {
       "boat": 5,
       "mark": "×",
       "course": 5,
-      "prob": 0.017213
+      "prob": 0.015844
     },
     {
       "boat": 6,
       "mark": "×",
       "course": 6,
-      "prob": 0.006496
+      "prob": 0.005861
     }
   ],
-  "trifectaSum": 0.713708,
+  "trifectaSum": 0.726886,
   "trifectaTop5": [
     {
       "combo": "1-2-3",
-      "prob": 0.138271
+      "prob": 0.146997
     },
     {
       "combo": "1-3-2",
-      "prob": 0.123073
+      "prob": 0.128471
     },
     {
       "combo": "1-2-4",
-      "prob": 0.099191
+      "prob": 0.102335
     },
     {
       "combo": "1-4-2",
-      "prob": 0.079215
+      "prob": 0.079603
     },
     {
       "combo": "1-3-4",
-      "prob": 0.069453
+      "prob": 0.068277
     }
   ],
   "exactaTop3": [
     {
       "combo": "1-2",
-      "prob": 0.303675
+      "prob": 0.315926
     },
     {
       "combo": "1-3",
-      "prob": 0.238887
+      "prob": 0.24118
     },
     {
       "combo": "1-4",
-      "prob": 0.17137
+      "prob": 0.167902
     }
   ],
   "ana": [],

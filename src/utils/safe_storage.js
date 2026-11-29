@@ -309,7 +309,7 @@ function reportError(payload) {
 //   起動時に boot から `_runMigrations()` を呼び、CURRENT_SCHEMA まで段階適用する。
 //   各 migration は idempotent（多重実行しても無害）に書くこと。
 const SCHEMA_KEY = 'boatrace_schema_version';
-const CURRENT_SCHEMA = 5;
+const CURRENT_SCHEMA = 6;
 const MIGRATIONS = {
   // v1→v2: P0-3 で追加した kpiMode のデフォルト値を settings に流し込む
   2: function () {
@@ -392,6 +392,11 @@ const MIGRATIONS = {
         localStorage.removeItem(k);
       } catch (_) {}
     });
+  },
+  // v5→v6 (2026-11-29): 風の採点を表に置き換え、展示が届く前の 1 号艇への加点を直した (MODEL_VERSION 3)。
+  //   保存済みの校正は、直す前の確率に当てはめたものなので、v5 と同じく消す（model_v=3 の予想が溜まってから当てはめ直す）。
+  6: function () {
+    MIGRATIONS[5]();
   },
 };
 function _runMigrations() {

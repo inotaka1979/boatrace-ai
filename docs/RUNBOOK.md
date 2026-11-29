@@ -900,7 +900,7 @@ python3 -m unittest scripts.tests.test_make_standby_site
    取れなかった時は 5 分あけて取り直す（場を開き直す）。形が違う時（24 場の欄・全国の欄が無い）も同じ扱い。
 4. 部品が読み込まれているか: `typeof _venueTraitsHtml`。`undefined` のままなら `app-rest-detail.min.js` が読めていない。
 5. workflow: Actions の「Build Venue Traits (monthly)」。失敗で終わっている時は、ログの `NG …` の行
-   （取れた日が足りない / 24 場そろわない / 前回より大きく減った）。前の内容は残っている。
+   （取れた日が足りない / 24 場そろわない / 前回より大きく減った / 採点の表がおかしい）。前の内容は残っている。
 
 ### 18.3 作り直す
 
@@ -914,7 +914,33 @@ python3 scripts/build_venue_traits.py --cache /tmp/venue_history --no-fetch   # 
 - 集計のコードを変えたら、`scripts/tests/test_build_venue_traits.py` と `scripts/tests/test_venue_traits.js` を通す
   （表示側のテストは、リポジトリの `data/db/venue_traits.json` をそのまま読む）。
 
-### 18.4 限界
+### 18.4 予想の風の表（アプリに埋め込む分）を作り直す
+
+予想の採点が足す風の加減点は、同じ集計から作った表（場 × 風の区分 9 × コース 6）。**2 か所にある**:
+
+```
+data/db/venue_traits.json の score          月に 1 回、workflow が作り直す（最新の集計）
+src/analysis/wind_table.js                  アプリが使う（自動生成。JSON の score を写したもの。手で直さない）
+```
+
+アプリの表は、作り直してビルドするまで変わらない（予想を、通信や取得の順番に左右させないため）。作り直す時:
+
+```bash
+git pull                                               # 最新の data/db/venue_traits.json
+python3 scripts/build_venue_traits.py --emit-wind-table   # JSON の score → src/analysis/wind_table.js（通信しない）
+cd build && node build.mjs && python3 ../scripts/split_app.py && node build.mjs
+UPDATE_SNAPSHOTS=1 node scripts/tests/test_golden_races.js    # 差を見てから（風のあるレースの確率が少し動く）
+```
+
+- いつ作り直すか: `scripts/tests/test_wind_score.js` の「埋め込みの表が … 離れていない」が落ちた時
+  （表と JSON の差が、平均 3・最大 15 を超えた。単位は 100 = 1 着率が 2.7 倍）。それまでは作り直さなくてよい。
+- 表の値がおかしい時（±100 を超える・すべて 0 の場がある・0〜24 がそろわない）は、集計の側が JSON を書かない
+  （`score_problems`）。`--emit-wind-table` も、同じ検査に通らない JSON からは書かない。
+- 表を変えると予想の確率が変わる。大きく変える時（集計の方法を変えた時）は `MODEL_VERSION` を上げ、
+  `docs/BACKTEST.md`「風の採点」と同じ比べ方で、見ていない期間で確かめる。
+- 風の区分は、集計 (`wind_bucket`) とアプリ (`windBucketKey`) で同じ（`scripts/tests/fixtures/wind_buckets.json` を両方のテストが使う）。
+
+### 18.5 限界
 
 - 開催していない場は開けないので、特徴は見られない。
 - 場ごとの風の違いは、その風のレースが少ない場ほど全国の値に近い。潮・安定板・ナイターは見ていない。

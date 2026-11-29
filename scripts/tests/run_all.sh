@@ -274,7 +274,7 @@ step "Post-deploy check of /racer-proxy (scripts/verify_racer_proxy.sh)" \
 # 選手ページのテストを別の日時でも走らせる（書いた日にだけ通るテストを残さない）。
 #   級の適用開始（1/1・7/1）の後、日付が変わる直前、過去の日付。
 step "Racer tests under other dates (no real-clock dependence)" \
-     "( for w in 2027-01-05T09:00:00+09:00 2027-07-02T23:55:00+09:00 2025-03-01T00:10:00+09:00; do for f in test_racer_fav.js test_racer_page.js test_racer_log.js test_tomorrow.js test_fav_notify.js test_fav_push.js test_push_worker.mjs test_push_crypto.mjs test_preview_weather.mjs test_preview_weather_app.js test_worker_serve_stale.mjs test_worker_programs_eve.mjs test_stadium_waiting.js test_race_name.js test_origin_guard.js test_venue_traits.js; do FAKE_NOW=\$w node -r ./scripts/tests/_fake_clock.js scripts/tests/\$f >/dev/null 2>&1 || { echo \"FAIL: \$f at \$w\"; exit 1; }; done; done )"
+     "( for w in 2027-01-05T09:00:00+09:00 2027-07-02T23:55:00+09:00 2025-03-01T00:10:00+09:00; do for f in test_racer_fav.js test_racer_page.js test_racer_log.js test_tomorrow.js test_fav_notify.js test_fav_push.js test_push_worker.mjs test_push_crypto.mjs test_preview_weather.mjs test_preview_weather_app.js test_worker_serve_stale.mjs test_worker_programs_eve.mjs test_stadium_waiting.js test_race_name.js test_origin_guard.js test_venue_traits.js test_wind_score.js test_worker_protocol.js; do FAKE_NOW=\$w node -r ./scripts/tests/_fake_clock.js scripts/tests/\$f >/dev/null 2>&1 || { echo \"FAIL: \$f at \$w\"; exit 1; }; done; done )"
 # 2026-11-25: 意図した見た目の変更の申告（tests/e2e/vrt-baseline-request → VRT の baseline を自動で差し替える）
 step "VRT baseline request (scripts/vrt_request.sh)" \
      "python3 -m unittest scripts.tests.test_vrt_request -v"
@@ -342,6 +342,12 @@ step "Venue traits: generator (course / kimarite / wind effects from 3 years of 
      "python3 -m unittest scripts.tests.test_build_venue_traits"
 step "Venue traits: card under the race-list heading (real data file)" \
      "node scripts/tests/test_venue_traits.js"
+
+# 2026-11-29: 予想の風の採点を、過去 3 年の集計の表に置き換えた / 展示が届く前のレースで 1 号艇に展示の加点が付いていた
+#   - 表の引き方（風の区分・場・コース）、採点（波高・交差項は無い）、理由の文、埋め込みの表と月 1 回のデータの差
+#   - 展示の順位 (previewRanks): 4 艇分そろっていなければ順位を付けない（本番の応答 4 行で、予想・学習の両方）
+step "Wind scoring table / exhibition ranks before the exhibition arrives" \
+     "node scripts/tests/test_wind_score.js"
 
 # 9g2x) 今節成績(racedata)が空のまま一日ロックされない
 step "racedata empty lock-in guard (今節成績)" \

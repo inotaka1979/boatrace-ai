@@ -323,9 +323,46 @@ async function learnEquivalence() {
   assert.deepStrictEqual(r.featureStats, JSON.parse(JSON.stringify(m._featureStats)), 'featureStats 不一致');
 }
 
+// 2026-11-29: 展示が届いていない行・5 艇分だけ届いた行でも、main と worker の学習が同じ順位を使う。
+//   それまでは、展示タイム 0 の艇を main は「最速」、worker は「最下位」として学習していた（previewRanks に一本化）。
+//   行は本番の応答（scripts/tests/fixtures/previews_before_exhibition.json）。
+async function learnEquivalenceWithoutExhibition() {
+  const FX = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts', 'tests', 'fixtures', 'previews_before_exhibition.json'), 'utf8'));
+  const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  const rows = (k) => FX[k].map((r) => Object.assign(JSON.parse(JSON.stringify(r)), { race_date: today }));
+  const idx = makeCtx();
+  const programData = JSON.parse(JSON.stringify(idx.indexByStadiumRace({ programs: rows('programs') }, 'programs')));
+  const previewData = JSON.parse(JSON.stringify(idx.indexPreviews({ previews: rows('previews') })));
+  const resultData = {};
+  for (const [sid, rn, win] of [[1, 2, 1], [6, 12, 2], [14, 12, 6], [1, 1, 3]]) {
+    const order = [win].concat([1, 2, 3, 4, 5, 6].filter((b) => b !== win));
+    (resultData[sid] = resultData[sid] || {})[rn] = { isFinished: true, results: order.map((b, i) => ({ place: i + 1, racer_boat_number: b })) };
+  }
+  const freshStats = () => ({ mean: new Array(24).fill(0), m2: new Array(24).fill(0), n: 0 });
+  const m = makeCtx();
+  const init = vm.runInContext('L2_INIT_WEIGHTS.slice()', m);
+  Object.assign(m, { programData, previewData, resultData, l2weights: init.slice(), l2trainStep: 0, l2learnedKeys: {}, _featureStats: freshStats() });
+  m._getAppWorker = () => null;
+  await m.learnFromResults();
+  assert.strictEqual(m.l2trainStep, 4, 'main が 4 レース学習していない: ' + m.l2trainStep);
+
+  const w = makeWorker();
+  w.send({ type: 'batch_learn', reqId: 1, input: { resultData, programData, previewData,
+    state: { l2weights: init.slice(), featureStats: freshStats(), trainStep: 0, learnedKeys: {} } } });
+  const done = w.posted.find((p) => p.type === 'batch_learn_done');
+  assert.ok(done && done.result, 'batch_learn_done が無い: ' + JSON.stringify(w.posted.find((p) => p.type === 'error') || {}));
+  assert.strictEqual(done.result.trainStep, 4);
+  assert.deepStrictEqual(done.result.l2weights, Array.from(m.l2weights), '学習後の重み不一致');
+  assert.deepStrictEqual(done.result.featureStats, JSON.parse(JSON.stringify(m._featureStats)), 'featureStats 不一致');
+  assert.notDeepStrictEqual(done.result.l2weights, init, '重みが動いていない（学習していない）');
+}
+
 learnEquivalence().then(
   () => { console.log('  PASS: 3 レース分の学習で重み・学習回数・学習済みキー・featureStats が main と完全一致'); pass++; },
   (e) => { console.log('  FAIL: 学習の等価性\n    ', e.message); fail++; }
+).then(learnEquivalenceWithoutExhibition).then(
+  () => { console.log('  PASS: 展示が届いていない行・5 艇分の行（本番の応答）でも、学習後の重みが main と完全一致'); pass++; },
+  (e) => { console.log('  FAIL: 学習の等価性（展示が届いていない行）\n    ', e.message); fail++; }
 ).then(() => {
   console.log(`\n=== Result: ${pass} passed, ${fail} failed ===`);
   process.exit(fail);

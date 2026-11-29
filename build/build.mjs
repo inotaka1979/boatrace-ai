@@ -124,6 +124,7 @@ async function main() {
     { marker: 'REPORTING_STATUS_BANNER', src: 'reporting/status_banner.js' }, // Clearwing Phase 2d
     { marker: 'REPORTING_DEGRADED_BANNER', src: 'reporting/degraded_banner.js' }, // PR-6 (2026-07-26): データ縮退バナー
     { marker: 'CONTEXT_DOMAIN', src: 'context/domain_constants.js' },         // Clearwing Phase 2e
+    { marker: 'ANALYSIS_WIND_TABLE', src: 'analysis/wind_table.js' }, // 2026-11-29: 風による 1 着率の変化の表（自動生成。採点に足す）
     { marker: 'ANALYSIS_SCORE_HELPERS', src: 'analysis/score_helpers.js' },   // A-05 (2026-07-26): scoreBoatV2 補正ヘルパを src 化
     { marker: 'ANALYSIS_SCORE_BOAT', src: 'analysis/score_boat.js' },         // Phase 2 完遂 (scoreBoatV2)
     { marker: 'ANALYSIS_CALIBRATION', src: 'analysis/calibration.js' },       // Phase 2 完遂続き (Platt + featureStats)
@@ -185,6 +186,7 @@ async function main() {
       'analysis/calibration.js',
       'analysis/gbdt_runtime.js', // Tier 3 (2026-05-24): GBDT runtime
       'analysis/l2_features.js',
+      'analysis/wind_table.js', // 2026-11-29: 風の表（score_helpers の windScoreDelta が引く）
       'analysis/score_helpers.js', // A-05: scoreBoatV2 補正ヘルパ (手動コピー撲滅)
       'analysis/score_boat.js',
       'analysis/predict_scenarios.js',

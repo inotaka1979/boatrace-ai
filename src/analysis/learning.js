@@ -124,37 +124,13 @@ async function learnFromResults() {
       });
       var winnerBoat = sorted[0].racer_boat_number;
 
-      var stRanks = {};
-      if (prev && prev.boats) {
-        var sts = [];
-        for (var si = 1; si <= 6; si++) {
-          var spv = prev.boats[String(si)];
-          var stVal = spv && spv.racer_start_timing != null ? pf(spv.racer_start_timing) : 99;
-          sts.push({ boat: si, st: stVal });
-        }
-        sts.sort(function (a, b) {
-          return a.st - b.st;
-        });
-        sts.forEach(function (s, idx) {
-          stRanks[s.boat] = idx;
-        });
-      }
-
-      var etRanks = {};
-      if (prev && prev.boats) {
-        var ets = [];
-        for (var ei = 1; ei <= 6; ei++) {
-          var epv = prev.boats[String(ei)];
-          var etVal = epv && epv.racer_exhibition_time != null ? pf(epv.racer_exhibition_time) : 99;
-          ets.push({ boat: ei, et: etVal });
-        }
-        ets.sort(function (a, b) {
-          return a.et - b.et;
-        });
-        ets.forEach(function (e, idx) {
-          etRanks[e.boat] = idx;
-        });
-      }
+      // 2026-11-29: 展示 ST・展示タイムの順位は、予想と同じ previewRanks（score_helpers.js）で決める。
+      //   それまでは、届いていない艇を 99（展示タイムは 0 のまま = 最速）として並べていて、展示の無いレースでは
+      //   1 号艇が「順位 1 位」の特徴量で学習されていた（予想の側も同じ並びだったので、同時に直す）。
+      var _stRk = prev && prev.boats ? previewRanks(prev.boats, exhibitionStOf) : null;
+      var _etRk = prev && prev.boats ? previewRanks(prev.boats, exhibitionTimeOf) : null;
+      var stRanks = _stRk ? _stRk.rank : {};
+      var etRanks = _etRk ? _etRk.rank : {};
 
       var weather = prev && prev.weather ? prev.weather : null;
       var features6 = prog.boats.map(function (b) {

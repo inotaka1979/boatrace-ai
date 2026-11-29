@@ -5,6 +5,8 @@
   python3 scripts/build_venue_traits.py --cache DIR        # 取った分を DIR に残す（次回は続きから）
   python3 scripts/build_venue_traits.py --cache DIR --no-fetch   # 取りに行かず、DIR にある分だけで作る
   python3 scripts/build_venue_traits.py --end 20261128 --days 1095 --out /tmp/x.json
+  python3 scripts/build_venue_traits.py --emit-wind-table  # 集計はしない。data/db/venue_traits.json の score から
+                                                           # src/analysis/wind_table.js（予想の採点に足す表）を書く
 
 背景（2026-11-29）: 利用者の依頼「各場の特徴の詳細を調べれますか？インが強いとかどんな風が吹くとアウトが強くなるとか」。
 アプリの各場の画面（レース一覧の見出しの下）に出す。月に 1 回、build-venue-traits.yml が作り直す。
@@ -16,7 +18,7 @@
   コース別の 1 着率・2 連対率・3 連対率 / 決まり手 / 万舟率 / 枠なり率 / 季節ごとの 1 コース 1 着率 /
   風の吹き方（3m 以上・5m 以上の割合、向き）/ 風による 1 コース 1 着率の変化
 
-風による変化の出し方（docs/history/2026-11-4.md の「場の特徴」の節に検証の結果）:
+風による変化の出し方（docs/history/2026-11-5.md の「場の特徴」の節に検証の結果）:
   - 風の強い日と弱い日では、レース番号（番組）と季節の構成が違う（1 コース 1 着率は 1R 59% → 3R 46% → 12R 71%）。
     そのまま比べると番組の違いを風の効果と取り違えるので、場ごとにロジスティック回帰で、レース番号と季節をそろえる:
         logit P(そのコースが 1 着) = レース番号 (12) + 季節 (3) + 風の区分（基準 = 風 0〜2m）
@@ -25,6 +27,14 @@
   - 場ごとの係数はばらつきが大きい（検証期間では、そのまま使うと全国共通の値より悪い）。全国の値（場ごとの係数を
     誤差の逆数の重みで合わせたもの）へ縮めて使う。縮める強さは、場の間の本当のばらつき τ² と、その場の誤差で決まる
     （レースの少ない風ほど全国の値に近づく）。τ² は半分に見積もる（EB_K。検証でいちばん良かった強さ）。
+
+予想の採点に足す表（score。2026-11-29）:
+  - 上の集計から、場 (0 = 全国, 1〜24) × 風の区分（弱い風 + 8 区分）× コース (1〜6) の表を作る。
+    値 = 100 × ln(その風の時の 1 着率 ÷ その場の平均の 1 着率)。
+  - コースごとの効果は全国共通（層 = 場 × レース番号 × 季節 の中で比べる Mantel–Haenszel）。1 コースだけ、場ごとの差
+    （上の「全国の値へ縮めた」係数）を足す。見ていない期間の検証は docs/BACKTEST.md「風の採点」。
+  - アプリは、この表を src/analysis/wind_table.js として固定で持つ（--emit-wind-table で写し、ビルドする）。
+    月に 1 回の作り直しでは JSON だけが変わる。差が大きくなったら scripts/tests/test_wind_score.js が知らせる。
 
 numpy は使わない（GitHub Actions・開発環境のどちらにも入れていない）。集計したセル（レース番号 × 季節 × 風の区分）に
 対して IRLS を回すので、1 回の当てはめは一瞬で終わる。
@@ -41,6 +51,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_PATH = ROOT / "data" / "db" / "venue_traits.json"
+WIND_TABLE_PATH = ROOT / "src" / "analysis" / "wind_table.js"
 UPSTREAM = "https://boatraceopenapi.github.io/results/v2/{y}/{ymd}.json"
 VERSION = 1
 
@@ -497,6 +508,182 @@ def wind_model(tallies):
     return nat, venue
 
 
+# ───────────────────────── 採点に足す表 ─────────────────────────
+
+SCORE_BUCKETS = ("calm",) + BUCKETS   # 弱い風（0〜2m）+ 向き 4 × 強さ 2
+SCORE_UNIT = 100                      # 表の値 = 100 × ln(その風の時の 1 着率 ÷ その場の平均の 1 着率)
+SCORE_LIMIT = 100                     # 表の値の上限（100 = 1 着率が約 2.7 倍。実際は −20〜+45。超えたら当てはめの失敗とみなす）
+
+
+MIN_COURSE_WINS = 100   # その風での 1 着がこれ未満のコース（4〜6 コース）は、4〜6 コースをまとめた値を使う
+
+
+def mh_log_or(tallies, bucket, courses):
+    """その風と弱い風を、場 × レース番号 × 季節 の層の中で比べた共通オッズ比の対数（Mantel–Haenszel）。
+
+    courses = 1 着を数えるコースの組（(6,) や (4, 5, 6)）。返り値: (対数オッズ比, その風での 1 着の数)。
+    コース別（特に 5・6 コース）は 1 着が少なく、場ごとのロジスティック回帰を合わせると標本の小さい区分で上に偏る。
+    層の中の 2×2 表を足し合わせるこの推定は、反復が要らず、標本の小さい層にも強い。
+    """
+    num = den = 0.0
+    wins = 0
+    for sid in range(1, 25):
+        strata = {}
+        for (rno, se, b), cell in tallies[sid].cells.items():
+            if b != bucket and b is not None:
+                continue
+            k = sum(cell[c] for c in courses)
+            st = strata.setdefault((rno, se), [0, 0, 0, 0])
+            if b == bucket:
+                st[0] += k
+                st[1] += cell[0] - k
+                wins += k
+            else:
+                st[2] += k
+                st[3] += cell[0] - k
+        for win_w, lose_w, win_c, lose_c in strata.values():
+            n = win_w + lose_w + win_c + lose_c
+            if n:
+                num += win_w * lose_c / n
+                den += lose_w * win_c / n
+    return (math.log(num / den) if num > 0 and den > 0 else 0.0), wins
+
+
+def course_effects(tallies):
+    """全国の、風の区分 × コース（1〜6）の効果（logit）。{区分: [6 コース]}
+
+    4〜6 コースで、その風での 1 着が MIN_COURSE_WINS に満たない所（横風 5m 以上の 6 コースなど）は、
+    4〜6 コースをまとめた値にする（1 着が数十件では、コースごとの違いと標本の揺れを見分けられない）。
+    """
+    out = {}
+    for b in BUCKETS:
+        outer, _ = mh_log_or(tallies, b, (4, 5, 6))
+        row = []
+        for c in range(1, 7):
+            th, wins = mh_log_or(tallies, b, (c,))
+            row.append(outer if c >= 4 and wins < MIN_COURSE_WINS else th)
+        out[b] = row
+    return out
+
+
+def _wind_dist(p0, theta):
+    """弱い風の時の分布 p0（6 コース）に、コースごとの logit の増減 theta を足した分布（合計 1）。"""
+    p = [_sigmoid(_logit(p0[c]) + theta[c]) for c in range(6)]
+    s = sum(p)
+    return [x / s for x in p]
+
+
+def score_table(tallies, nat_fx, venue_fx):
+    """採点に足す表。返り値: {sid (0 = 全国): [区分ごとに [6 コースの値]]}（区分の並びは SCORE_BUCKETS）。
+
+    値 = 100 × ln(その風の時の 1 着率 ÷ その場の平均の 1 着率)。アプリは L1 の温度を掛けて score に足す
+    （score/温度 が logit なので、1 着率がちょうどこの比で動く）。
+    - コースごとの風の効果は全国共通（course_effects）。1 コースだけ、その場の差（全国へ縮めた値 − 全国の値）を足す。
+    - 「その場の平均」で割る: 場の基準（コース別の勝率）は、風の日も含めた平均だから。弱い風の日は 1 コースが少し上がる。
+      平均を引かずに足すと、風の無い場合より悪くなることを検証で確かめた（docs/history/2026-11-5.md）。
+    """
+    nat_theta = course_effects(tallies)
+    out = {}
+    for sid in range(0, 25):
+        t = tallies[sid]
+        if not t.calm_n:
+            out[sid] = [[0] * 6 for _ in SCORE_BUCKETS]
+            continue
+        # 0.5 を足す: 弱い風で 1 回も勝っていないコースがあっても 0 にしない（0 だと、弱い風の行で対数が取れない）
+        p0 = [(t.calm_win[c] + 0.5) / (t.calm_n + 3.0) for c in range(6)]
+        dists = [p0]
+        for b in BUCKETS:
+            theta = list(nat_theta[b])
+            if sid:
+                theta[0] += venue_fx[sid][b][0] - nat_fx[b]["c1"]   # その場の 1 コースへの効き方の差
+            dists.append(_wind_dist(p0, theta))
+        counts = [t.bucket_n.get(None, 0)] + [t.bucket_n.get(b, 0) for b in BUCKETS]
+        total = float(sum(counts))
+        mean = [sum(counts[i] * dists[i][c] for i in range(len(dists))) / total for c in range(6)]
+        out[sid] = [[int(round(SCORE_UNIT * math.log(d[c] / mean[c]))) for c in range(6)] for d in dists]
+    return out
+
+
+def wind_table_js(table, period):
+    """アプリに埋め込む表（src/analysis/wind_table.js）の中身。"""
+    lines = [
+        "// 自動生成: python3 scripts/build_venue_traits.py --emit-wind-table（手で直さない。作り直した後はビルドする）",
+        "//",
+        "// 風による 1 着率の変化を、採点 (score_boat.js) に足すための表。",
+        "//   集計: %s〜%s の %d レース（上流の過去の結果）。作り方と検証は docs/history/2026-11-5.md・docs/BACKTEST.md。"
+        % (period["from"], period["to"], period["races"]),
+        "//   WIND_SCORE_TABLE[場の番号 (0 = 全国)][風の区分][コース - 1]",
+        "//     = %d × ln(その風の時の 1 着率 ÷ その場の平均の 1 着率)" % SCORE_UNIT,
+        "//   風の区分は WIND_SCORE_BUCKETS の並び（calm = 風 0〜2m。34 = 3〜4m、5 = 5m 以上）。",
+        "//   コースごとの効果は全国共通。1 コースだけ、場ごとの差（全国の値へ縮めたもの）が入っている。",
+        "//   月に 1 回作り直すデータ (data/db/venue_traits.json の score) を写したもの。アプリはこのファイルの値だけを使う",
+        "//   （予想を、取得の順番や通信に左右させないため。main と Web Worker で同じ値になる）。",
+        "//   データとの差が大きくなると scripts/tests/test_wind_score.js が落ちるので、上のコマンドで作り直す。",
+        "",
+        "'use strict';",
+        "",
+        "var WIND_SCORE_UNIT = %d;" % SCORE_UNIT,
+        "var WIND_SCORE_BUCKETS = [%s];" % ", ".join("'%s'" % b for b in SCORE_BUCKETS),
+        "// prettier-ignore",
+        "var WIND_SCORE_TABLE = [",
+    ]
+    for sid in range(0, 25):
+        rows = ", ".join("[" + ",".join(str(v) for v in row) + "]" for row in table[sid])
+        lines.append("  [%s], // %d %s" % (rows, sid, NAMES.get(sid, "全国")))
+    lines += [
+        "];",
+        "",
+        "globalThis.WIND_SCORE_UNIT = WIND_SCORE_UNIT;",
+        "globalThis.WIND_SCORE_BUCKETS = WIND_SCORE_BUCKETS;",
+        "globalThis.WIND_SCORE_TABLE = WIND_SCORE_TABLE;",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def score_problems(doc):
+    """採点に足す表 (doc["score"]) が、アプリに埋め込んでよい形か。問題の一覧（空ならよい）。"""
+    score = doc.get("score") if isinstance(doc, dict) else None
+    if not isinstance(score, dict) or score.get("unit") != SCORE_UNIT or score.get("buckets") != list(SCORE_BUCKETS):
+        return ["採点の表 (score) が無いか、単位・風の区分が違う"]
+    table = score.get("table")
+    if not isinstance(table, dict) or sorted(table) != sorted(str(i) for i in range(25)):
+        return ["採点の表 (score.table) に 0〜24 がそろっていない"]
+    out = []
+    for sid in range(25):
+        rows = table[str(sid)]
+        ok = isinstance(rows, list) and len(rows) == len(SCORE_BUCKETS) and all(
+            isinstance(r, list) and len(r) == 6 and all(
+                isinstance(v, int) and not isinstance(v, bool) and abs(v) <= SCORE_LIMIT for v in r)
+            for r in rows)
+        if not ok:
+            out.append(f"採点の表 {sid}: 形か値がおかしい")
+        elif not any(v for r in rows for v in r):
+            out.append(f"採点の表 {sid}: すべて 0（集計できていない）")
+    return out
+
+
+def emit_wind_table(src, dst, log=print):
+    """venue_traits.json (src) の score から、アプリに埋め込む表 (dst) を書く。通信しない。返り値 = 終了コード。"""
+    try:
+        doc = json.loads(Path(src).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        print(f"NG {src} を読めない: {e}", file=sys.stderr)
+        return 1
+    period = doc.get("period") if isinstance(doc, dict) else None
+    bad = score_problems(doc)
+    if not (isinstance(period, dict) and all(k in period for k in ("from", "to", "races"))):
+        bad.append("期間 (period) が無い")
+    for b in bad:
+        print("NG " + b, file=sys.stderr)
+    if bad:
+        return 1
+    table = {int(k): v for k, v in doc["score"]["table"].items()}
+    Path(dst).write_text(wind_table_js(table, period), encoding="utf-8")
+    log(f"書いた: {dst}（採点に足す表。{period['from']}〜{period['to']}・{period['races']} レース）")
+    return 0
+
+
 # ───────────────────────── 出力 ─────────────────────────
 
 def _pct(k, n):
@@ -563,6 +750,7 @@ def build(races, period, generated_at):
                 veff[b] = {"n": n, "c1": round(shift_pp(p0v, th), 1)}
         v["wind"]["eff"] = veff
         venues[str(sid)] = v
+    table = score_table(tallies, nat_fx, venue_fx)
     return {
         "version": VERSION,
         "generated_at": generated_at,
@@ -570,6 +758,8 @@ def build(races, period, generated_at):
         "period": period,
         "national": national,
         "venues": venues,
+        # 採点に足す表（アプリには src/analysis/wind_table.js として固定で埋め込む。ここは最新の集計での値）
+        "score": {"unit": SCORE_UNIT, "buckets": list(SCORE_BUCKETS), "table": {str(sid): table[sid] for sid in range(0, 25)}},
     }
 
 
@@ -585,6 +775,7 @@ def problems(doc, prev=None):
         win = v.get("win") or []
         if len(win) != 6 or any(not isinstance(x, (int, float)) for x in win) or abs(sum(win) - 100.0) > 0.6:
             out.append(f"{sid}: コース別 1 着率の合計が 100% でない ({win})")
+    out += score_problems(doc)
     races = (doc.get("period") or {}).get("races") or 0
     if prev:
         before = (prev.get("period") or {}).get("races") or 0
@@ -601,7 +792,12 @@ def main(argv=None):
     ap.add_argument("--out", default=str(OUT_PATH))
     ap.add_argument("--no-fetch", action="store_true", help="取りに行かず、控えにある分だけで作る")
     ap.add_argument("--force", action="store_true", help="前回より減っていても書く")
+    ap.add_argument("--emit-wind-table", action="store_true",
+                    help="集計はしない。--out の score から、アプリに埋め込む表 (--wind-table) を書く（通信しない）")
+    ap.add_argument("--wind-table", default=str(WIND_TABLE_PATH))
     args = ap.parse_args(argv)
+    if args.emit_wind_table:
+        return emit_wind_table(args.out, args.wind_table)
 
     jst = timezone(timedelta(hours=9))
     end = (datetime.strptime(args.end, "%Y%m%d").date() if args.end else datetime.now(jst).date() - timedelta(days=1))

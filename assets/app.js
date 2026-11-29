@@ -629,7 +629,7 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
     }
   }
   var SCHEMA_KEY = "boatrace_schema_version";
-  var CURRENT_SCHEMA = 5;
+  var CURRENT_SCHEMA = 6;
   var MIGRATIONS = {
     // v1→v2: P0-3 で追加した kpiMode のデフォルト値を settings に流し込む
     2: function() {
@@ -712,6 +712,11 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
         } catch (_) {
         }
       });
+    },
+    // v5→v6 (2026-11-29): 風の採点を表に置き換え、展示が届く前の 1 号艇への加点を直した (MODEL_VERSION 3)。
+    //   保存済みの校正は、直す前の確率に当てはめたものなので、v5 と同じく消す（model_v=3 の予想が溜まってから当てはめ直す）。
+    6: function() {
+      MIGRATIONS[5]();
     }
   };
   function _runMigrations() {
@@ -1237,8 +1242,10 @@ var L1_TEMPERATURE = 25;
 var L1_COURSE_PRIOR_WEIGHT = 0.6;
 // 予想の生成モデルの版。履歴 (boatrace_history) の model_v に記録し、校正の当てはめは
 //   現行版の予想だけを使う（旧版の確率で fit した校正を新しい確率に掛けない）。
-//   1 = 2026-11-20 より前（記録なし）、2 = L1 確率変換の当てはめ後。
-var MODEL_VERSION = 2;
+//   1 = 2026-11-20 より前（記録なし）、2 = L1 確率変換の当てはめ後、
+//   3 = 2026-11-29: 風の採点を過去 3 年の集計の表に置き換え（wind_table.js）、展示が届く前のレースで 1 号艇に
+//       展示の加点が付いていたのを直した（score_helpers.js の previewRanks）。保存済みの校正は schema v6 で消す。
+var MODEL_VERSION = 3;
 
 // PB-7: 特徴量 z-score 正規化用 rolling 統計（Welford's online algorithm）
 //   既定: mean=0, var=1 → z(x) ≈ x（identity）。学習が進むと真の z-score へ収束。
@@ -4440,6 +4447,70 @@ function linearSlope(values){
 }
 
 // 節間調整スコア (R-07): 同一節中のモーター 2連率 / 着順の推移
+/* BUILD:ANALYSIS_WIND_TABLE:START */
+"use strict";
+(() => {
+  // ../src/analysis/wind_table.js
+  var WIND_SCORE_UNIT = 100;
+  var WIND_SCORE_BUCKETS = ["calm", "tail34", "tail5", "head34", "head5", "right34", "right5", "left34", "left5"];
+  var WIND_SCORE_TABLE = [
+    [[3, -1, -5, -7, -7, -10], [-3, 10, 4, 1, -2, -10], [-8, 17, 8, 9, -4, 0], [-2, -11, 5, 8, 12, 18], [-10, -4, 13, 14, 22, 35], [-2, 2, -2, 2, 13, 6], [-8, 15, 9, -3, 15, 6], [6, -14, -14, -1, -2, 2], [1, -15, 6, 8, -9, -1]],
+    // 0 全国
+    [[2, 0, -1, -3, -3, -5], [-7, 12, 8, 5, 2, -5], [-10, 17, 11, 12, -2, 4], [-6, -11, 8, 11, 14, 22], [-14, -4, 16, 16, 23, 39], [-5, 3, 1, 5, 15, 10], [-9, 15, 10, -2, 16, 9], [4, -14, -10, 2, 1, 6], [-1, -15, 9, 11, -6, 4]],
+    // 1 桐生
+    [[4, -1, -3, -4, -4, -6], [-6, 8, 4, 3, -1, -8], [-13, 14, 8, 10, -3, 2], [-5, -11, 6, 10, 13, 21], [-16, -6, 13, 14, 22, 37], [-4, 0, -2, 3, 13, 7], [-13, 13, 8, -3, 16, 8], [8, -13, -11, 2, 1, 6], [0, -14, 7, 10, -7, 2]],
+    // 2 戸田
+    [[7, -1, -7, -10, -8, -15], [-1, 8, 0, -4, -5, -17], [-6, 12, 2, 3, -9, -8], [1, -11, 1, 3, 8, 11], [-3, -10, 5, 5, 13, 24], [0, 1, -5, -2, 10, 0], [-9, 13, 5, -8, 12, 0], [11, -13, -15, -4, -3, -3], [4, -13, 4, 6, -10, -5]],
+    // 3 江戸川
+    [[4, -1, -3, -4, -3, -6], [-2, 6, 2, 0, -2, -9], [-5, 9, 2, 5, -7, -2], [-5, -13, 5, 9, 14, 20], [-11, -9, 9, 11, 20, 34], [-4, 1, -2, 3, 15, 9], [-12, 13, 8, -3, 17, 9], [8, -14, -12, 1, 1, 6], [1, -16, 6, 9, -6, 3]],
+    // 4 平和島
+    [[2, 0, -2, -4, -3, -4], [-5, 9, 6, 3, 1, -6], [-12, 18, 11, 13, 0, 6], [-5, -11, 7, 11, 15, 23], [-11, -6, 13, 15, 23, 39], [-4, 2, 0, 5, 16, 11], [-10, 15, 10, -1, 18, 11], [5, -14, -11, 2, 2, 7], [-1, -14, 8, 11, -5, 5]],
+    // 5 多摩川
+    [[6, 0, -7, -10, -11, -17], [0, 9, 0, -3, -8, -18], [-6, 17, 5, 6, -9, -7], [0, -11, 2, 4, 6, 11], [-12, 0, 14, 15, 20, 32], [-1, 3, -5, 0, 8, -1], [-7, 16, 6, -6, 11, 0], [9, -14, -16, -4, -7, -5], [3, -14, 4, 5, -14, -7]],
+    // 6 浜名湖
+    [[2, 1, -2, -5, -7, -9], [-4, 12, 6, 3, -3, -10], [-10, 22, 12, 13, -3, 2], [-3, -10, 6, 9, 10, 17], [-8, -6, 12, 12, 18, 32], [-3, 5, 0, 4, 12, 6], [-9, 20, 12, 0, 16, 8], [4, -13, -12, 0, -3, 2], [-1, -14, 8, 10, -10, -1]],
+    // 7 蒲郡
+    [[3, 1, -6, -8, -9, -14], [-2, 12, 4, 1, -4, -14], [-7, 19, 8, 8, -6, -4], [-1, -10, 4, 6, 9, 13], [-13, 3, 18, 19, 25, 37], [-2, 4, -3, 1, 10, 1], [-7, 19, 9, -3, 14, 3], [6, -13, -15, -2, -5, -3], [1, -13, 6, 7, -11, -5]],
+    // 8 常滑
+    [[4, -1, -7, -8, -8, -12], [-2, 9, 2, 0, -4, -13], [-6, 15, 5, 7, -7, -4], [-1, -12, 3, 6, 10, 15], [-8, -5, 11, 13, 20, 33], [-1, 2, -4, 1, 11, 3], [-6, 15, 7, -5, 14, 4], [7, -15, -16, -3, -4, -1], [2, -15, 4, 7, -11, -3]],
+    // 9 津
+    [[4, -2, -5, -7, -7, -10], [-2, 7, 2, 0, -4, -12], [-5, 11, 4, 5, -8, -4], [-1, -13, 4, 7, 11, 17], [-11, -4, 14, 15, 23, 37], [-1, 0, -4, 1, 12, 5], [-6, 11, 5, -6, 13, 4], [8, -15, -14, -1, -2, 2], [2, -16, 5, 8, -9, -1]],
+    // 10 三国
+    [[4, -3, -6, -7, -7, -9], [-4, 10, 5, 3, 0, -7], [-7, 15, 7, 9, -4, 1], [-2, -12, 4, 9, 12, 20], [-12, -4, 14, 17, 24, 39], [-1, 0, -3, 2, 13, 7], [-7, 13, 7, -4, 15, 7], [7, -16, -15, -2, -2, 3], [2, -17, 5, 8, -9, 0]],
+    // 11 びわこ
+    [[2, -2, -3, -3, -2, -2], [-5, 10, 7, 6, 3, -2], [-7, 14, 8, 11, -2, 5], [-4, -12, 7, 12, 17, 25], [-11, -4, 17, 19, 27, 44], [-3, 1, 0, 6, 17, 13], [-9, 14, 11, 1, 20, 14], [4, -15, -12, 3, 2, 9], [0, -16, 8, 12, -4, 7]],
+    // 12 住之江
+    [[4, 2, -7, -9, -11, -18], [-2, 13, 2, -2, -7, -19], [-7, 21, 7, 7, -8, -8], [0, -9, 2, 4, 6, 9], [-7, -3, 10, 10, 15, 26], [0, 4, -5, -1, 7, -3], [-6, 18, 6, -7, 10, -2], [7, -11, -16, -4, -7, -6], [2, -11, 4, 6, -14, -9]],
+    // 13 尼崎
+    [[5, -4, -5, -7, -5, -7], [-4, 7, 3, 2, 0, -7], [-11, 15, 8, 10, -1, 4], [-1, -15, 3, 7, 12, 19], [-13, -6, 13, 15, 24, 39], [-2, -1, -4, 2, 14, 8], [-9, 11, 7, -4, 16, 8], [9, -17, -14, -1, 0, 4], [3, -17, 5, 8, -7, 2]],
+    // 14 鳴門
+    [[3, 2, -4, -7, -8, -12], [-5, 14, 6, 3, -2, -12], [-8, 20, 9, 10, -5, -2], [-3, -8, 6, 9, 11, 16], [-9, -2, 14, 15, 20, 33], [-3, 5, -1, 3, 12, 4], [-8, 18, 9, -3, 14, 4], [5, -11, -13, -1, -3, -1], [1, -12, 7, 9, -10, -3]],
+    // 15 丸亀
+    [[4, 0, -6, -8, -8, -12], [-3, 11, 3, 0, -3, -12], [-8, 19, 8, 9, -5, -2], [-2, -9, 4, 8, 11, 16], [-11, 0, 15, 17, 24, 36], [-1, 3, -4, 1, 11, 3], [-7, 16, 8, -4, 14, 4], [6, -13, -15, -2, -4, -1], [2, -13, 5, 8, -10, -3]],
+    // 16 児島
+    [[3, 0, -5, -7, -8, -12], [-4, 13, 5, 2, -2, -11], [-9, 20, 9, 10, -4, 0], [-2, -10, 5, 8, 11, 16], [-10, -2, 14, 15, 22, 35], [-2, 3, -3, 2, 12, 4], [-7, 17, 8, -4, 14, 4], [6, -13, -15, -2, -3, 0], [1, -14, 5, 8, -10, -2]],
+    // 17 宮島
+    [[2, -1, -3, -6, -4, -6], [-3, 9, 5, 2, 0, -7], [-7, 17, 10, 11, -2, 4], [-2, -10, 8, 11, 15, 23], [-9, -1, 19, 19, 27, 43], [-2, 2, 0, 4, 16, 10], [-8, 17, 12, -1, 20, 12], [4, -14, -12, 0, 0, 6], [0, -14, 9, 11, -6, 4]],
+    // 18 徳山
+    [[3, -3, -5, -6, -7, -8], [-4, 11, 6, 4, 1, -6], [-7, 18, 10, 12, -1, 4], [-2, -13, 5, 9, 12, 20], [-8, -6, 14, 16, 23, 38], [-1, 0, -3, 3, 13, 8], [-6, 14, 9, -3, 16, 9], [5, -17, -15, -1, -2, 3], [1, -18, 6, 9, -9, 1]],
+    // 19 下関
+    [[4, -5, -6, -7, -7, -8], [-2, 8, 4, 2, -1, -7], [-7, 16, 10, 12, -2, 4], [-1, -16, 3, 7, 11, 19], [-9, -7, 14, 16, 23, 38], [-1, -2, -4, 2, 12, 7], [-7, 15, 10, -1, 18, 10], [6, -19, -16, -2, -3, 3], [2, -19, 5, 8, -10, 1]],
+    // 20 若松
+    [[4, -2, -6, -8, -7, -10], [-2, 10, 4, 1, -1, -10], [-6, 18, 9, 10, -2, 1], [-2, -13, 4, 7, 11, 17], [-9, -5, 13, 14, 22, 35], [-1, 1, -4, 1, 12, 5], [-5, 15, 8, -4, 16, 6], [5, -17, -16, -3, -3, 0], [1, -17, 5, 7, -10, -2]],
+    // 21 芦屋
+    [[0, 4, 0, -6, -6, -10], [-6, 15, 8, 2, -1, -11], [-10, 21, 12, 10, -4, -1], [-5, -5, 11, 10, 14, 19], [-11, 1, 18, 16, 23, 36], [-4, 7, 2, 3, 14, 6], [-10, 21, 13, -2, 17, 7], [4, -9, -8, 0, -1, 2], [-2, -9, 11, 10, -8, 0]],
+    // 22 福岡
+    [[5, -5, -8, -10, -9, -12], [-2, 8, 2, 0, -3, -11], [-8, 16, 8, 10, -3, 1], [1, -16, 1, 5, 9, 15], [-5, -9, 10, 11, 19, 33], [0, -2, -5, 0, 11, 4], [-4, 10, 4, -8, 12, 3], [8, -19, -17, -5, -5, -1], [3, -19, 3, 5, -11, -3]],
+    // 23 唐津
+    [[1, 2, -2, -4, -4, -7], [-4, 12, 6, 4, 0, -8], [-9, 21, 12, 13, 0, 4], [-3, -9, 7, 11, 14, 20], [-6, -6, 12, 13, 21, 35], [-4, 5, 0, 5, 16, 9], [-9, 18, 12, 0, 19, 10], [4, -12, -11, 1, 1, 5], [-1, -12, 9, 12, -6, 3]]
+    // 24 大村
+  ];
+  globalThis.WIND_SCORE_UNIT = WIND_SCORE_UNIT;
+  globalThis.WIND_SCORE_BUCKETS = WIND_SCORE_BUCKETS;
+  globalThis.WIND_SCORE_TABLE = WIND_SCORE_TABLE;
+})();
+
+/* BUILD:ANALYSIS_WIND_TABLE:END */
 /* BUILD:ANALYSIS_SCORE_HELPERS:START */
 "use strict";
 (() => {
@@ -4472,14 +4543,52 @@ function linearSlope(values){
     if (!phase) return 0;
     return (TIDE_COURSE_BIAS[phase] || {})[course] || 0;
   }
-  function stormBonus(ws, wh, course) {
-    var base = 0;
-    if (ws >= 5 && wh >= 5) base = -8;
-    else if (ws >= 4 && wh >= 4) base = -4;
-    else if (ws >= 3 && wh >= 3) base = -2;
-    if (course <= 2) return base;
-    if (course >= 4) return -base / 2;
-    return 0;
+  function windBucketKey(ws, wd) {
+    var d = typeof wd === "number" ? wd : parseInt(wd, 10);
+    if (!(d >= 1 && d <= 17)) return null;
+    var s = typeof ws === "number" ? ws : parseFloat(ws);
+    if (!Number.isFinite(s) || s < 0) return null;
+    if (s <= 2) return "calm";
+    var dir = isTailWind(d) ? "tail" : isHeadWind(d) ? "head" : d === 16 || d <= 2 ? "right" : d >= 8 && d <= 10 ? "left" : "";
+    return dir ? dir + (s <= 4 ? "34" : "5") : null;
+  }
+  function windScoreDelta(sid, ws, wd, course) {
+    var bi = WIND_SCORE_BUCKETS.indexOf(windBucketKey(ws, wd));
+    var id = parseInt(sid, 10);
+    var rows = WIND_SCORE_TABLE[id >= 1 && id <= 24 ? id : 0];
+    var v = rows && rows[bi] ? rows[bi][course - 1] : 0;
+    if (typeof v !== "number" || !Number.isFinite(v)) return 0;
+    var temp = typeof L1_TEMPERATURE === "number" && L1_TEMPERATURE > 0 ? L1_TEMPERATURE : 15;
+    return temp * v / WIND_SCORE_UNIT;
+  }
+  function windBucketLabel(key) {
+    var m = /^(tail|head|right|left)/.exec(String(key || ""));
+    return m ? { tail: "\u8FFD\u3044\u98A8", head: "\u5411\u304B\u3044\u98A8", right: "\u53F3\u6A2A\u98A8", left: "\u5DE6\u6A2A\u98A8" }[m[1]] : "";
+  }
+  var PREVIEW_RANK_MIN_BOATS = 4;
+  var PREVIEW_VALUE_MISSING = 99;
+  function exhibitionTimeOf(pv) {
+    return pv && pv.racer_exhibition_time > 0 ? pf(pv.racer_exhibition_time) : PREVIEW_VALUE_MISSING;
+  }
+  function exhibitionStOf(pv) {
+    return pv && pv.racer_start_timing != null ? pf(pv.racer_start_timing) : PREVIEW_VALUE_MISSING;
+  }
+  function previewRanks(pvBoats, valueOf) {
+    if (!pvBoats) return null;
+    var list = [];
+    var have = 0;
+    for (var bn = 1; bn <= 6; bn++) {
+      var v = valueOf(pvBoats[String(bn)]);
+      if (v < PREVIEW_VALUE_MISSING) have++;
+      list.push({ boat: bn, v });
+    }
+    if (have < PREVIEW_RANK_MIN_BOATS) return null;
+    list.sort(function(a, b) {
+      return a.v - b.v;
+    });
+    var rank = {};
+    for (var i = 0; i < list.length; i++) rank[list[i].boat] = i;
+    return { rank, best: list[0].v };
   }
   function stDivergenceScore(thisSt, rid, course) {
     if (thisSt < 0) return -6;
@@ -4568,7 +4677,12 @@ function linearSlope(values){
   globalThis._renormalizeProbs = _renormalizeProbs;
   globalThis.seriesAdjustmentScore = seriesAdjustmentScore;
   globalThis.tideScore = tideScore;
-  globalThis.stormBonus = stormBonus;
+  globalThis.windBucketKey = windBucketKey;
+  globalThis.windScoreDelta = windScoreDelta;
+  globalThis.windBucketLabel = windBucketLabel;
+  globalThis.previewRanks = previewRanks;
+  globalThis.exhibitionTimeOf = exhibitionTimeOf;
+  globalThis.exhibitionStOf = exhibitionStOf;
   globalThis.stDivergenceScore = stDivergenceScore;
   globalThis.selfStyleScore = selfStyleScore;
 })();
@@ -5593,6 +5707,8 @@ var CLASS_COURSE_MULT = [
 "use strict";
 (() => {
   // ../src/analysis/score_boat.js
+  var WIND_NOTE_RISK = -2;
+  var WIND_NOTE_REASON = 3;
   function scoreBoatV2(boat, preview, weather, allBoats, allPreviews, sid, predictedEntries, rno) {
     var score = 0;
     var reasons = [];
@@ -5734,36 +5850,29 @@ var CLASS_COURSE_MULT = [
     score += boatRate * 0.08;
     var etRank = 5, etTime = 99;
     if (allPreviews && allPreviews.boats) {
-      var times = [];
-      for (var ei = 1; ei <= 6; ei++) {
-        var epv = allPreviews.boats[String(ei)];
-        var etime = epv && epv.racer_exhibition_time != null && epv.racer_exhibition_time > 0 ? pf(epv.racer_exhibition_time) : 99;
-        times.push({ boat: ei, time: etime });
-      }
-      times.sort(function(a, b) {
-        return a.time - b.time;
-      });
-      etRank = times.findIndex(function(t) {
-        return t.boat === bn;
-      });
+      var etRanks = previewRanks(allPreviews.boats, exhibitionTimeOf);
+      var etKnown = !!etRanks;
       var myPv = allPreviews.boats[String(bn)];
-      etTime = myPv ? pf(myPv.racer_exhibition_time) : 99;
-      var bestTime = times[0].time;
       var decay = ET_COURSE_DECAY[course] || 1;
       var etBonus = 0;
-      if (etRank === 0) etBonus = 6;
-      else if (etRank === 1) etBonus = 4;
-      else if (etRank === 2) etBonus = 2;
-      else if (etRank >= 4) {
-        var diff = etTime - bestTime;
-        if (diff >= 0.08) etBonus = -5;
-        else if (diff >= 0.03) etBonus = -Math.round(diff * 60);
+      if (etRanks) {
+        etRank = etRanks.rank[bn];
+        etTime = myPv ? pf(myPv.racer_exhibition_time) : 99;
+        var bestTime = etRanks.best;
+        if (etRank === 0) etBonus = 6;
+        else if (etRank === 1) etBonus = 4;
+        else if (etRank === 2) etBonus = 2;
+        else if (etRank >= 4) {
+          var diff = etTime - bestTime;
+          if (diff >= 0.08) etBonus = -5;
+          else if (diff >= 0.03) etBonus = -Math.round(diff * 60);
+        }
+        score += etBonus * decay;
+        if (etRank === 0) reasons.push("\u5C55\u793A\u30BF\u30A4\u30E0\u6700\u901F(" + etTime + "s)");
+        var ezAux = exhibitionZScore(etTime, sid);
+        if (ezAux !== 0) score += -ezAux * 2 * decay;
+        if (ezAux <= -1) reasons.push("\u5C55\u793A\u30BF\u30A4\u30E0\u5834\u76F8\u5BFE\u7684\u306B\u8D85\u901F(z=" + ezAux.toFixed(1) + ")");
       }
-      score += etBonus * decay;
-      if (etRank === 0) reasons.push("\u5C55\u793A\u30BF\u30A4\u30E0\u6700\u901F(" + etTime + "s)");
-      var ezAux = exhibitionZScore(etTime, sid);
-      if (ezAux !== 0) score += -ezAux * 2 * decay;
-      if (ezAux <= -1) reasons.push("\u5C55\u793A\u30BF\u30A4\u30E0\u5834\u76F8\u5BFE\u7684\u306B\u8D85\u901F(z=" + ezAux.toFixed(1) + ")");
       var oeRace = ((typeof globalThis !== "undefined" && globalThis._origExhibIndex || {})[sid] || {})[rno] || null;
       if (oeRace) {
         var _oeRank = function(field) {
@@ -5807,7 +5916,8 @@ var CLASS_COURSE_MULT = [
         if (stScore >= 4) reasons.push("ST\u92ED\u3044(" + st + "s)");
         else if (stScore <= -2 && st > 0) risks.push("ST\u51FA\u9045\u308C(" + st + "s)");
         else if (st < 0) risks.push("F\u30B9\u30BF\u30FC\u30C8\u6C17\u5473(" + st + "s)");
-        if (etRank <= 1 && st > 0 && st <= 0.1) score += 3;
+        if (!etKnown) {
+        } else if (etRank <= 1 && st > 0 && st <= 0.1) score += 3;
         else if (etRank <= 1 && st > 0.15) score += 1;
         else if (etRank >= 4 && st > 0 && st <= 0.1) score += 1;
         else if (etRank >= 4 && st >= 0.15) score -= 3;
@@ -5836,7 +5946,7 @@ var CLASS_COURSE_MULT = [
           reasons.push("\u6574\u5099\u5B9F\u65BD: " + escText(partsTxt));
         }
       }
-      if (boat.racer_class_number === 1 && etRank >= 4) {
+      if (etKnown && boat.racer_class_number === 1 && etRank >= 4) {
         score -= 4;
         risks.push("A1\u3060\u304C\u5C55\u793A\u4E0B\u4F4D(\u30E2\u30FC\u30BF\u30FC\u4E0D\u5B89)");
       }
@@ -5853,35 +5963,13 @@ var CLASS_COURSE_MULT = [
     if (weather) {
       var ws = weather.wind_speed || weather.race_wind || 0;
       var wd = weather.wind_direction || weather.race_wind_direction_number || 0;
-      var isHead = isHeadWind(wd);
-      var isTail = isTailWind(wd);
-      if (isHead && ws >= 5) {
-        if (course === 1) {
-          score -= 8;
-          risks.push("\u5411\u304B\u3044\u98A8" + ws + "m(\u30A4\u30F3\u4E0D\u5229)");
-        } else if (course === 2) score -= 3;
-        else if (course >= 4) score += 4;
-      } else if (isHead && ws >= 3) {
-        if (course === 1) score -= 4;
-        if (course >= 4) score += 2;
-      }
-      if (isTail && ws >= 3) {
-        if (course === 1) {
-          score += 4;
-          reasons.push("\u8FFD\u3044\u98A8" + ws + "m(\u30A4\u30F3\u6709\u5229)");
-        }
-        if (course >= 4) score -= 2;
-      }
-      var wh = weather.wave_height || weather.race_wave || 0;
-      if (wh >= 7 && course <= 2) {
-        score -= 4;
-        risks.push("\u6CE2\u9AD8" + wh + "cm(\u8352\u308C\u6A21\u69D8)");
-      } else if (wh >= 4 && course <= 2) score -= 2;
-      var stormDelta = stormBonus(ws, wh, course);
-      if (stormDelta !== 0) {
-        score += stormDelta;
-        if (stormDelta <= -4) risks.push("\u8352\u5929\u4EA4\u5DEE\u9805" + stormDelta);
-        else if (stormDelta >= 4) reasons.push("\u8352\u308C\u5C55\u958B\u3067\u6069\u6075+" + stormDelta);
+      var windDelta = windScoreDelta(sid, ws, wd, course);
+      if (windDelta !== 0) {
+        score += windDelta;
+        var windName = windBucketLabel(windBucketKey(ws, wd));
+        if (windName && course === 1 && windDelta <= WIND_NOTE_RISK) risks.push(windName + ws + "m(\u30A4\u30F3\u4E0D\u5229)");
+        else if (windName && course > 1 && windDelta >= WIND_NOTE_REASON)
+          reasons.push(windName + ws + "m(" + course + "\u30B3\u30FC\u30B9\u6709\u5229)");
       }
     }
     if (preview && preview.race_closed_at) {
@@ -6569,19 +6657,8 @@ function _syncWorkerState(){
     var l1probs = l1logits.map(function(z) {
       return Math.exp(z - _l1max) / l1total;
     });
-    var stRanks = [];
-    if (preview && preview.boats) {
-      var sts = [];
-      for (var si = 1; si <= 6; si++) {
-        var spv = preview.boats[String(si)];
-        var stVal = spv && spv.racer_start_timing != null ? pf(spv.racer_start_timing) : 99;
-        sts.push({ boat: si, st: stVal });
-      }
-      sts.sort(function(a, b) {
-        return a.st - b.st;
-      });
-      for (var sr = 0; sr < sts.length; sr++) stRanks[sts[sr].boat] = sr;
-    }
+    var _stRk = preview && preview.boats ? previewRanks(preview.boats, exhibitionStOf) : null;
+    var stRanks = _stRk ? _stRk.rank : {};
     var features6 = boats.map(function(b) {
       var pv = preview && preview.boats ? preview.boats[String(b.racer_boat_number)] : null;
       var l1s = l1scores.find(function(s) {
@@ -6673,9 +6750,7 @@ function _syncWorkerState(){
     var raceType, typeLabel, typeCls;
     var wh = weather ? weather.wave_height || weather.race_wave || 0 : 0;
     var ws2 = weather ? weather.wind_speed || weather.race_wind || 0 : 0;
-    var wd2 = weather ? weather.wind_direction || weather.race_wind_direction_number || 0 : 0;
-    var tailWind = !!wd2 && typeof isTailWind === "function" && isTailWind(wd2);
-    var windAna = ws2 >= TUNING.RACE_TYPE.ANA_WIND_SPEED_MS && !tailWind;
+    var windAna = ws2 >= TUNING.RACE_TYPE.ANA_WIND_SPEED_MS;
     var RT = TUNING.RACE_TYPE;
     if (topProb > RT.HONMEI_TOP1_MIN && top2Prob > RT.HONMEI_TOP2_MIN) {
       raceType = "honmei";
@@ -7827,36 +7902,10 @@ async function _yieldToMain(){
           return a.place - b.place;
         });
         var winnerBoat = sorted[0].racer_boat_number;
-        var stRanks = {};
-        if (prev && prev.boats) {
-          var sts = [];
-          for (var si = 1; si <= 6; si++) {
-            var spv = prev.boats[String(si)];
-            var stVal = spv && spv.racer_start_timing != null ? pf(spv.racer_start_timing) : 99;
-            sts.push({ boat: si, st: stVal });
-          }
-          sts.sort(function(a, b) {
-            return a.st - b.st;
-          });
-          sts.forEach(function(s, idx) {
-            stRanks[s.boat] = idx;
-          });
-        }
-        var etRanks = {};
-        if (prev && prev.boats) {
-          var ets = [];
-          for (var ei = 1; ei <= 6; ei++) {
-            var epv = prev.boats[String(ei)];
-            var etVal = epv && epv.racer_exhibition_time != null ? pf(epv.racer_exhibition_time) : 99;
-            ets.push({ boat: ei, et: etVal });
-          }
-          ets.sort(function(a, b) {
-            return a.et - b.et;
-          });
-          ets.forEach(function(e, idx) {
-            etRanks[e.boat] = idx;
-          });
-        }
+        var _stRk = prev && prev.boats ? previewRanks(prev.boats, exhibitionStOf) : null;
+        var _etRk = prev && prev.boats ? previewRanks(prev.boats, exhibitionTimeOf) : null;
+        var stRanks = _stRk ? _stRk.rank : {};
+        var etRanks = _etRk ? _etRk.rank : {};
         var weather = prev && prev.weather ? prev.weather : null;
         var features6 = prog.boats.map(function(b) {
           var pv = prev && prev.boats ? prev.boats[String(b.racer_boat_number)] : null;
@@ -11589,10 +11638,10 @@ async function _loadNextOpen(){
       });
       var etRankMap = {}, stRankMap = {};
       etTimes.forEach(function(e, i2) {
-        etRankMap[e.boat] = i2;
+        if (e.val < 999) etRankMap[e.boat] = i2;
       });
       stTimes.forEach(function(e, i2) {
-        stRankMap[e.boat] = i2;
+        if (e.val < 999) stRankMap[e.boat] = i2;
       });
       var favSet = typeof _favIdSet === "function" ? _favIdSet() : {};
       boatsHtml = '<div class="section-title">\u51FA\u8D70\u8868<span class="sec-hint">\u9078\u624B\u540D\u3092\u62BC\u3059\u3068\u9078\u624B\u306E\u6210\u7E3E</span></div>';

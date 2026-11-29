@@ -371,7 +371,7 @@ t('レース詳細は _weatherBarHtml を使う', () => {
 });
 
 // ------------------------------------------------------------------------------------------
-section('[採点: 向かい風は 1 コース不利、追い風は有利、横風は変えない]');
+section('[採点: 風向の番号どおりに風の表を引く（向かい風 11〜15・追い風 3〜7・右横風 16,1,2・左横風 8〜10）]');
 const konsen = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests', 'fixtures', 'golden', 'race_konsen.json'), 'utf8'));
 function predictWithWind(ws, wd) {
   const c = makeCtx();
@@ -387,22 +387,32 @@ function predictWithWind(ws, wd) {
   const r = c.predictRace(konsen.sid, konsen.rno);
   return r.marks.find((m) => m.boat === 1);
 }
-t('風速 5m: 向かい風 (13) < 無風 = 横風 (1・9) < 追い風 (5)。理由・リスクの文言も風向どおり', () => {
-  const none = predictWithWind(0, 0), head = predictWithWind(5, 13), tail = predictWithWind(5, 5);
-  const crossR = predictWithWind(5, 1), crossL = predictWithWind(5, 9);
-  assert.strictEqual(none.course, 1, 'フィクスチャの 1 号艇が 1 コースでない');
-  assert.ok(head.prob < none.prob - 0.02, 'head ' + head.prob + ' / none ' + none.prob);
-  assert.ok(tail.prob > none.prob + 0.02, 'tail ' + tail.prob + ' / none ' + none.prob);
-  assert.strictEqual(crossR.prob, none.prob);
-  assert.strictEqual(crossL.prob, none.prob);
-  assert.ok(head.risks.some((x) => /向かい風5m/.test(x)), JSON.stringify(head.risks));
-  assert.ok(tail.reasons.some((x) => /追い風5m/.test(x)), JSON.stringify(tail.reasons));
-  assert.ok(!tail.risks.some((x) => /向かい風/.test(x)) && !head.reasons.some((x) => /追い風/.test(x)));
-  assert.ok(!crossR.risks.concat(crossR.reasons, crossL.risks, crossL.reasons).some((x) => /向かい風|追い風/.test(x)));
-});
-t('従来の表で「向かい風」だった番号 (7〜10) は、もう向かい風として採点しない', () => {
+// 2026-11-29: 風の加減点は、過去 3 年の集計の表になった（test_wind_score.js）。追い風も 1 コースを弱くする。
+//   ここでは、風向の番号の読み方（公式ページの矢印）が採点まで通っていることを確かめる。
+const windNotes = (m) => Array.from(m.reasons).concat(Array.from(m.risks)).filter((x) => /風/.test(x));
+t('風速 5m: 文言は風向の番号どおり（13 = 向かい風・5 = 追い風・1 = 右横風・9 = 左横風）。番号 0 は気象なし', () => {
   const none = predictWithWind(0, 0);
-  for (const n of [8, 9, 10]) assert.strictEqual(predictWithWind(5, n).prob, none.prob, '番号 ' + n);
+  assert.strictEqual(none.course, 1, 'フィクスチャの 1 号艇が 1 コースでない');
+  assert.deepStrictEqual(windNotes(none), []);
+  const label = { 13: '向かい風', 5: '追い風', 1: '右横風', 9: '左横風' };
+  for (const wd of [13, 5, 1, 9]) {
+    const m = predictWithWind(5, wd);
+    const d = ctx.windScoreDelta(konsen.sid, 5, wd, 1);
+    assert.ok(Math.abs((m.score - none.score) - d) < 1e-9, '風向 ' + wd + ': score の差 ' + (m.score - none.score) + ' ≠ 表 ' + d);
+    assert.deepStrictEqual(windNotes(m), d <= -2 ? [label[wd] + '5m(イン不利)'] : [], '風向 ' + wd);
+  }
+  // 向かい風・追い風のどちらでも、1 号艇（1 コース）は気象なしより下がる
+  assert.ok(predictWithWind(5, 13).prob < none.prob, '向かい風');
+  assert.ok(predictWithWind(5, 5).prob < none.prob, '追い風');
+});
+t('従来の表（方位と仮定）で「向かい風」だった番号 8〜10 は、左横風として採点する（11〜15 とは別の値）', () => {
+  const head = predictWithWind(5, 13);
+  for (const n of [8, 9, 10]) {
+    const m = predictWithWind(5, n);
+    assert.strictEqual(m.score, predictWithWind(5, 9).score, '番号 ' + n);
+    assert.notStrictEqual(m.score, head.score, '番号 ' + n + ' が向かい風と同じ採点');
+    assert.ok(!windNotes(m).some((x) => /向かい風|追い風/.test(x)), JSON.stringify(windNotes(m)));
+  }
 });
 
 // ------------------------------------------------------------------------------------------

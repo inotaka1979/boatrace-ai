@@ -69,11 +69,13 @@ function _renderRaceDetailBoats(ctx) {
     });
     var etRankMap = {},
       stRankMap = {};
+    // 2026-11-29: 値の無い艇 (999) には順位を付けない。展示が届く前は 6 艇とも 999 で、並びが艇番の順のまま残り、
+    //   1〜3 号艇の空欄（---）に上位 3 艇の色が付いていた。値のある艇は先に並ぶので、その順位は変わらない。
     etTimes.forEach(function (e, i) {
-      etRankMap[e.boat] = i;
+      if (e.val < 999) etRankMap[e.boat] = i;
     });
     stTimes.forEach(function (e, i) {
-      stRankMap[e.boat] = i;
+      if (e.val < 999) stRankMap[e.boat] = i;
     });
 
     // 2026-11-25: 選手のセルを押すと選手ページ（racer_fav.js の openRacer）。お気に入り選手には ★。
