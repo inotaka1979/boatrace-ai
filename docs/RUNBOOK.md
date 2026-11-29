@@ -767,3 +767,109 @@ scrape-all は Actions の run の開始時刻、ほかは commit の時刻（�
 - 毎朝、上流が切り替わる前は前の晩に取った分なので、距離（`race_distance`）は前の晩の時点の値。
 - 公式ページの見出しの隣の欄（安定板・進入固定などの表示と思われる）は読んでいない。
 - TOP の「お気に入り選手の出走」・選手ページ・通知の文面には、レース名を入れていない。
+
+## 17. アプリが開けない（配信元の障害）/ GitHub のアカウントが制限された（2026-11-29）
+
+アプリの配信元は GitHub Pages、データを配るのは Cloudflare Worker（別系統）。配信元が止まっても Worker は動き続ける。
+2026-11-29 の朝、GitHub がアカウントに制限（フラグ）を付け、6:02〜8:2x の約 2 時間半、アプリのサイト・リポジトリ・
+公開ファイルが外から 404 になった（GitHub Actions も止まった）。経過は CLAUDE.md の同日の修正履歴。
+
+### 17.1 何が止まっているかを見分ける
+
+| 確かめるもの | コマンド / 場所 | 止まっている時 |
+|---|---|---|
+| 配信元 (Pages) | アプリを開く / `curl -sI https://inotaka1979.github.io/boatrace-ai/manifest.json` | 404（「There isn't a GitHub Pages site here.」） |
+| リポジトリの公開ファイル | `curl -s -o /dev/null -w '%{http_code}\n' https://raw.githubusercontent.com/inotaka1979/boatrace-ai/main/data/_status.json` | 404 |
+| プロフィール | ログアウトした状態で `https://github.com/inotaka1979` | 404 |
+| GitHub 全体の障害 | `https://www.githubstatus.com/` | 障害の表示 |
+| Worker | `curl -s https://boatrace-scrape-trigger.inotaka1979.workers.dev/health` | 別系統。ふつうは動いている |
+
+- 上の 3 つが 404 で、本人はログインできてリポジトリも見える → **アカウントの制限**（17.2）。
+- Pages だけ 404 で公開ファイルは 200 → Pages のデプロイの問題（Actions の「pages build and deployment」、Settings → Pages）。
+- Claude の GitHub 連携だけが拒否される (403) → `https://claude.ai/connect-github` でつなぎ直す。
+  アカウントの制限中は、つなぎ直しても拒否される（制限が解けてから、もう一度つなぎ直す）。
+
+### 17.2 アカウントの制限だった時（2026-11-29 に通った手順）
+
+1. `https://support.github.com/contact` を開く。「2 要素認証が必要です」と出たら、案内のリンクから 2 要素認証を有効にする
+   （この表示が出ること自体が、アカウントにフラグが付いている印）。リカバリーコードは必ず保存する。
+2. もう一度 `https://support.github.com/contact` → アカウントを選んで続行 → 「**Reinstatement request**」→
+   「GitHub account or content」。選べる項目が「請求と支払い」とこれだけになっている。
+3. フォーム: 件名 / 追加情報（いつから・何が見えないか・ログインはできること・2 要素認証を入れたこと・
+   このリポジトリの使い方 = 定時の workflow が公開データを集めて commit している、AI の開発支援が PR を出している）/
+   「GitHub」/ ユーザー名とリポジトリ / 理由は「ログインできるが、プロフィールやコントリビューションが他の人に表示されない」/
+   以前の問い合わせ「いいえ」/ 規約の確認 → 続行 → Type of Issue →  Submit。
+4. すぐに自動の返信が届く（ユーザー名・アカウントを作ったおおよその場所・登録したメールアドレスを知らせてほしい）。
+   そのメールに返信する。**同じ依頼を重ねて送らない**（フォームに「処理が遅れる」とある）。
+5. 2026-11-29 は、返信（7:51）の約 30 分後に解けた（8:20 はまだ 404、8:28 に定時の workflow が動いた）。
+   解けたことを知らせるメールも、理由の説明も届いていない。ほかの人の例では、数時間〜数週間。
+
+### 17.3 その間、アプリを使う
+
+- **この修正が入った版を一度でも開いた端末**: そのまま開ける。service worker が、配信元がエラーを返す時も端末の控えで
+  画面を出す（`sw.js` の `netFirst`）。上に「アプリの配信元につながりません — 端末内の控えで表示中」と出る
+  （`src/discovery/origin_health.js` が 5 分おきに確かめる）。番組表・展示・結果・オッズは Worker から届く。
+  今節成績など、配信元から取るデータは控えのまま古くなる。
+- 「更新」（ヘッダ）・「再試行」（黄色い帯）は、配信元の応答を確かめてから控えを消す（`_originOk` = manifest.json への HEAD）。
+  応答が無い間は、控えを残してデータだけ取り直す。下メニューの「更新」は控えを消さない。
+- **予備の置き場**: `https://boatrace-oracle.inotaka1979.workers.dev`（Cloudflare。2026-11-29 に手でアップロードした版）。
+  お気に入り・成績の履歴・設定・通知の登録は、置き場ごとに別（引き継がれない）。中身は自動では更新されない。
+
+### 17.4 予備の置き場を入れ直す・作る
+
+```bash
+git fetch origin main && git checkout origin/main        # 公開中の版で作る
+python3 scripts/make_standby_site.py --out /tmp/standby   # site/ フォルダと boatrace-oracle.zip
+```
+
+入るもの: アプリ本体（`sw.js` の `STATIC_ASSETS`）、同じサイトから読むデータ（`DATA_FILES` と `racer_log`）、
+今日・明日の番組表に出ている選手の写真、`404.html`。約 850 ファイル・16MB。
+
+Cloudflare の画面（2026-11-29 時点）: Workers & Pages → 作成 → 「**Upload your static files**」→ フォルダを選ぶ → ワーカー名 →
+デプロイ。入れ直す時は、同じワーカー名（`boatrace-oracle`）で行う（名前 = 住所。変えると、端末の保存データが別になる）。
+
+- iPhone では**フォルダしか選べない**（zip は灰色になる）。「ファイル」アプリで zip を 1 回押して展開し、できたフォルダの
+  **中に入ってから**「開く」を押す（上の階層で押すと、iCloud の中身が全部選ばれる）。
+- 住所を新しくした時は、本体 Worker (`boatrace-scrape-trigger`) の「変数とシークレット」に `ALLOWED_ORIGINS` を登録する。
+  種類は**シークレット**（テキストの変数は、次の `wrangler deploy` で消える）。値は `https://<名前>.inotaka1979.workers.dev`
+  （複数はカンマ区切り。末尾の「/」は付けない。付いていても Worker が読み飛ばす）。登録しないと、番組表が出ない
+  （Worker の応答をブラウザが読めない）。
+- 許可が効いたかの確認:
+
+```bash
+curl -s -o /dev/null -D - -H 'Origin: https://boatrace-oracle.inotaka1979.workers.dev' \
+  https://boatrace-scrape-trigger.inotaka1979.workers.dev/health | grep -i access-control-allow-origin
+```
+
+### 17.5 復旧した後に確かめること
+
+1. Claude の GitHub 連携: `https://claude.ai/connect-github` でつなぎ直す。
+2. **制限中に main へ入った変更は、公開も CI も走っていない**（2026-11-29: 6:24 にマージした PR #365 は、Pages の公開・
+   Gate / Test / E2E・scrape-all のどれも起動しなかった）。次に main へ commit が入った時（次の scrape-all など）に公開される。
+   急ぐ時は、Actions の画面から「Scrape All」を手動で実行する（この環境の GitHub 連携からは起動できなかった:
+   `403 Resource not accessible by integration`）。
+3. 定時の workflow が動き始めたか（Actions の一覧。2026-11-29 は 8:28 から）。`data/_status.json` の各タスクの時刻。
+4. 元のアプリの「閉じている間も通知」: 制限中に「更新」を押していると、通知の登録が消えている。設定から入れ直す。
+
+### 17.6 手元で確かめる
+
+```bash
+node scripts/tests/test_sw_fallback.js     # sw.js を vm で動かす（配信元 404 / 5xx / 圏外・静的ファイルの入れ直し）
+node scripts/tests/test_origin_guard.js    # 「更新」「再試行」・帯・番組表の取り方
+python3 -m unittest scripts.tests.test_make_standby_site
+```
+
+実ブラウザでの再現は、すべての応答を 404 にできるローカルのサーバで行う（`python3 -m http.server` は切り替えられない）:
+ふつうに開いて service worker を入れる → サーバを 404 に切り替えて読み込み直す → 修正前は 404 の画面、修正後はアプリが開く。
+2026-11-29 の確認では、Playwright (Chromium) とローカルの Node サーバを使った（リポジトリには入れていない）。
+
+### 17.7 限界
+
+- 一度も開いたことのない端末・控えが消えている端末（修正前の版で、制限中に「更新」を押した端末）は、配信元が戻るまで
+  開けない。予備の置き場を使う。
+- 控えで開いている間、配信元から取るデータ（今節成績・何日目・選手の長期成績・写真）は、控えの時点のまま。
+- 配信元が 404 を返すデータは、控えがあれば控えを返す。配信元から消したファイルも、控えが残っている端末では
+  service worker の版が替わるまで読める（日付の違うデータは、アプリが使わない）。
+- iPhone (WebKit) での確認はしていない（Chromium での模擬だけ）。
+- 予備の置き場は手でアップロードした版のまま。GitHub Actions から自動で配る仕組みは無い。
+- アカウントが制限された理由は分かっていない。再発しうる。

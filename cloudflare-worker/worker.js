@@ -76,10 +76,13 @@ const DEFAULT_ALLOWED_ORIGINS = [
   'http://127.0.0.1:8080',
 ];
 
+// 2026-11-29: ALLOWED_ORIGINS の値の末尾の「/」は読み飛ばす。
+//   ブラウザの Origin ヘッダには末尾の「/」が付かないので、「https://example.dev/」と登録すると一致しない。
+//   アドレスをリンクとしてコピーすると「/」が付く（2026-11-29 に、アプリの一時置き場を許可する時に実際に起きた）。
 function _allowedOrigins(env) {
   const extra =
     env && typeof env.ALLOWED_ORIGINS === 'string' && env.ALLOWED_ORIGINS
-      ? env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
+      ? env.ALLOWED_ORIGINS.split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean)
       : [];
   return DEFAULT_ALLOWED_ORIGINS.concat(extra);
 }

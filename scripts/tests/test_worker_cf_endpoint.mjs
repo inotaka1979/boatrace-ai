@@ -200,6 +200,27 @@ await t('CORS: ALLOWED_ORIGINS env で許可を追加できる', async () => {
   );
 });
 
+// 2026-11-29: アプリの一時置き場 (https://boatrace-oracle.inotaka1979.workers.dev) を許可する時、
+//   リンクとしてコピーした値（末尾に「/」）を登録して、許可が効かなかった。
+await t('CORS: ALLOWED_ORIGINS の値の末尾に「/」が付いていても許可される', async () => {
+  const env = { BOATRACE_KV: makeKV(), ALLOWED_ORIGINS: 'https://custom.example.jp/' };
+  const res = await worker.fetch(req('/health', { origin: 'https://custom.example.jp' }), env, CTX);
+  assert.strictEqual(res.headers.get('access-control-allow-origin'), 'https://custom.example.jp');
+});
+
+await t('CORS: ALLOWED_ORIGINS は複数・空白・末尾の「/」が混ざっていても 1 つずつ読む', async () => {
+  const env = { BOATRACE_KV: makeKV(), ALLOWED_ORIGINS: ' https://a.example.jp/ , https://b.example.jp ,, ' };
+  for (const o of ['https://a.example.jp', 'https://b.example.jp']) {
+    const res = await worker.fetch(req('/health', { origin: o }), env, CTX);
+    assert.strictEqual(res.headers.get('access-control-allow-origin'), o);
+  }
+  // 許可していない origin・パス付きの値は許可しない（末尾の「/」だけを読み飛ばす）
+  for (const o of ['https://c.example.jp', 'https://a.example.jp.evil.example', 'https://a.example']) {
+    const res = await worker.fetch(req('/health', { origin: o }), env, CTX);
+    assert.strictEqual(res.headers.get('access-control-allow-origin'), null, o);
+  }
+});
+
 await t('OPTIONS preflight も ACAO が正規化される', async () => {
   const env = { BOATRACE_KV: makeKV() };
   const r = new Request('https://worker.example.dev/api/previews', {

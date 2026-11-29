@@ -33,11 +33,16 @@ function _renderApiHealthBanner() {
   }
   // rt-fix3 P0-6: Worker 死活（/health?strict=1）の結果も併せて表示する。
   const workerDown = _g._workerHealthy === false;
-  if (fails.length === 0 && cached.length === 0 && !workerDown) {
+  // 2026-11-29: アプリの配信元（このサイト）が応答していない時（_originOk / _probeOriginHealth が立てる）。
+  //   service worker が端末の控えで画面を出しているので、言わないと障害に気付けない
+  //   （今節成績など、同じサイトから取るデータは控えのまま古くなる）。
+  const originDown = _g._originDown === true;
+  if (fails.length === 0 && cached.length === 0 && !workerDown && !originDown) {
     banner.style.display = 'none';
     return;
   }
   const parts = [];
+  if (originDown) parts.push('アプリの配信元につながりません — 端末内の控えで表示中');
   if (workerDown) parts.push('リアルタイム配信が停止中 — 直接取得に切替済み');
   if (fails.length) parts.push('API取得失敗: ' + fails.join('/'));
   if (cached.length) parts.push('キャッシュ使用中: ' + cached.join('/'));
