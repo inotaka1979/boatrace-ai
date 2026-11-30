@@ -33,11 +33,13 @@ function _renderRaceDetailBets(ctx) {
       'ベース</span></div>';
 
     // 2026-11-20: 推奨買い目の過去成績を常に併記する（既定の「三連単 確率順 10 点」は控除率 ~25% を
-    //   超えて負けており、勝てる買い方として受け取られないように）。値は docs/BACKTEST.md の実データ
-    //   backtest（10/05〜11/10, 5,354 レース, L1 当てはめ後）。再計測したら更新する。
+    //   超えて負けており、勝てる買い方として受け取られないように）。
+    // 2026-11-30: 2 着・3 着の計算を直した後の値にした。docs/BACKTEST.md「2 着・3 着の計算」の結果 3・結果 5
+    //   （アプリの実物。2026-10-01〜11-28 の 59 日・8,734 レース。重みと表は 07-16〜09-30 だけで当てはめたもの）。
+    //   的中 51.45%・回収率 0.773、1 号艇の単勝は 0.916。再計測したら更新する（test_odds_staleness_wind.js が見る）。
     predHtml +=
-      '<div style="font-size:12px;color:var(--text-dim);margin-bottom:6px">過去 37 日の検証: 三連単 確率順 10 点の回収率 ' +
-      '<b style="color:var(--danger)">75%</b>（単勝 1 号艇ベタ買い 90%）。長期的には損失になる前提で、参考情報としてお使いください。</div>';
+      '<div style="font-size:12px;color:var(--text-dim);margin-bottom:6px">過去 59 日の検証: 三連単 確率順 10 点の的中率 51%・回収率 ' +
+      '<b style="color:var(--danger)">77%</b>（単勝 1 号艇ベタ買い 92%）。長期的には損失になる前提で、参考情報としてお使いください。</div>';
     // 2026-11-20: 買い目の EV に使うオッズの時刻を出す。古い（10 分超）なら EV が過大に出る旨を明示。
     if (raceOdds && typeof _raceOddsAgeMin === 'function') {
       var _oa = _raceOddsAgeMin(raceOdds);
@@ -126,12 +128,8 @@ function _renderRaceDetailBets(ctx) {
       // 番組予想ベースの買い目
       var betCount3 = _parseBetCount(settings.betCount3, 10);
       var betCount2 = _parseBetCount(settings.betCount2, 5);
-      var method = settings.betMethod || 'auto';
-      if (method === 'auto') {
-        if (progPred.raceType === 'honmei') method = 'prob';
-        else if (progPred.raceType === 'ana') method = 'box';
-        else method = 'formation';
-      }
+      // 2026-11-30: 「自動」は確率順（predict_race.js と同じ決め方。番組表だけの予想は EV を使わない）
+      var method = resolveBetMethod(settings.betMethod || 'auto', false);
       var progBets = generateBetsV2(progPred.marks, method, betCount3, betCount2);
       predHtml += '<div class="bet-label">3連単推奨</div><div class="bet-combos">';
       progBets.trifecta.forEach(function (t) {

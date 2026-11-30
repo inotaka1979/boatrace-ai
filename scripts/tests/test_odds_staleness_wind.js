@@ -74,7 +74,11 @@ t('詳細画面: 取得からの経過と、古い時の警告・妙味消失の
   assert.ok(src.includes('古いオッズの EV は過大に出ます'));
   assert.ok(src.includes('妙味消失'));
   assert.ok(src.includes('確率順で選んでいます'));
-  assert.ok(/回収率 '\s*\+\s*'<b style="color:var\(--danger\)">75%<\/b>/.test(src), '推奨買い目に過去の回収率が無い');
+  // 2026-11-30: 2 着・3 着の計算を直した後の検証の値（docs/BACKTEST.md「2 着・3 着の計算」結果 3）
+  assert.ok(/回収率 '\s*\+\s*'<b style="color:var\(--danger\)">77%<\/b>/.test(src), '推奨買い目に過去の回収率が無い');
+  assert.ok(src.includes('過去 59 日の検証: 三連単 確率順 10 点の的中率 51%・回収率 '), '検証の期間と的中率が無い');
+  assert.ok(src.includes('（単勝 1 号艇ベタ買い 92%）'), '比べる相手（1 号艇の単勝）が無い');
+  assert.ok(src.includes('長期的には損失になる前提で、参考情報としてお使いください。'), '損失の前提の注記が無い');
 });
 
 console.log('[風と穴判定]');

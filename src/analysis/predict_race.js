@@ -218,14 +218,20 @@ function predictRace(sid, raceNum) {
   //   それまでは α = 300 / (300 + l2trainStep)（下限 0.05）で、端末の学習回数が少ないうちは L1 が主だった
   //   （入れたばかり = L1 だけ）。L2 の最初の重みを当てはめた値にしたので、学習回数に依らず同じ割合にする。
   var mixed = blendL1L2(l1probs, l2probs);
+  // 2026-11-30: 艇ごとの「2 着の強さ」「3 着の強さ」（bet_generation.js の placeScores。同じ特徴量に、2 着用・3 着用の
+  //   重みを掛けたもの）。印に付けて、3 連単・2 連単の確率の計算 (buildTrifectaProbDist) が使う。1 着の確率には使わない。
+  var placeSc = placeScores(features6);
 
   var finalProbs = boats.map(function (b) {
     var l1s = l1scores.find(function (s) {
       return s.boat === b.racer_boat_number;
     });
+    var bIdx = boats.indexOf(b);
     return {
       boat: b.racer_boat_number,
-      prob: mixed[boats.indexOf(b)],
+      prob: mixed[bIdx],
+      s2: placeSc ? placeSc.s2[bIdx] : null,
+      s3: placeSc ? placeSc.s3[bIdx] : null,
       score: l1s.score,
       course: l1s.course,
       etRank: l1s.etRank,
@@ -361,12 +367,8 @@ function predictRace(sid, raceNum) {
   //   古いオッズの EV は過大に出る。ODDS_STALE_EV_MIN 分より古ければ EV 選定に使わない。
   var oddsAge = _raceOddsAgeMin(raceOddsForEV);
   var oddsFreshForEV = oddsAge != null && oddsAge <= ODDS_STALE_EV_MIN;
-  if (method === 'auto') {
-    if (evMode && raceOddsForEV && raceOddsForEV.trifecta && oddsFreshForEV) method = 'ev';
-    else if (raceType === 'honmei') method = 'prob';
-    else if (raceType === 'ana') method = 'box';
-    else method = 'formation';
-  }
+  // 2026-11-30: 「自動」は、どの判定のレースも確率順（EV を使える時は EV）。bet_generation.js の resolveBetMethod。
+  method = resolveBetMethod(method, !!(evMode && raceOddsForEV && raceOddsForEV.trifecta && oddsFreshForEV));
 
   // X5: シナリオ展開予測（局面別 1-2-3 着分布）
   var grade = race.race_grade_number || 0;
