@@ -21,9 +21,16 @@ function extract(name, src){
   throw new Error('cannot extract ' + name);
 }
 
+// 2026-11-30: buildTrifectaProbDist / buildExactaProbDist は、印に 2 着・3 着の強さ (s2・s3) とコースがそろっていれば
+//   「2 着・3 着の計算」(ORDER_MODEL) を使う。このテストの印は boat と prob だけなので、Plackett–Luce のまま
+//   （そろっていない時の動き。新しい計算は test_order_model.js）。
 const code = [
   extract('_plackettLuceTrifectaProb', html),
   extract('_plackettLuceExactaProb', html),
+  extract('_orderModelFor', html),
+  extract('_softmaxOpen', html),
+  extract('_secondProbs', html),
+  extract('_thirdProbs', html),
   extract('buildTrifectaProbDist', html),
   extract('buildExactaProbDist', html),
 ].join('\n');

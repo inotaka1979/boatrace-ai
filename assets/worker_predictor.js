@@ -1703,18 +1703,162 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
     }
     return result;
   }
+  var ORDER_MODEL = {
+    t2: [
+      [0, 0.38, 0.37, 0.09, -0.16, -0.68],
+      [0.44, 0, 0.2, 0.1, -0.14, -0.6],
+      [0.21, -0.03, 0, 0.23, -0.01, -0.39],
+      [-0.17, -0.28, -0.14, 0, 0.54, 0.04],
+      [0.01, -0.14, -0.24, 0.26, 0, 0.12],
+      [0.16, -0.03, -0.28, 0.17, -0.01, 0]
+    ],
+    t3a: [
+      [0, 0.24, 0.18, 0.1, -0.17, -0.34],
+      [0.1, 0, 0.18, 0.03, -0.06, -0.26],
+      [0.02, -0.09, 0, 0.17, 0.07, -0.17],
+      [0.04, -0.19, -0.31, 0, 0.24, 0.22],
+      [0.08, -0.03, -0.07, -0.14, 0, 0.17],
+      [0, -0.05, 0.07, -0.01, -0.01, 0]
+    ],
+    t3b: [
+      [0, 0.05, 0.11, 0.1, -0.04, -0.23],
+      [0.01, 0, 0.2, -0.01, -0.05, -0.16],
+      [0.04, -0.02, 0, 0.03, 0.06, -0.11],
+      [0.06, -0.08, -0.13, 0, 0.06, 0.09],
+      [0.08, -0.11, 0.01, -0.01, 0, 0.03],
+      [0.04, 0.03, -0.13, 0.02, 0.04, 0]
+    ],
+    w2: [
+      2.71,
+      0.41,
+      -0.4,
+      -0.74,
+      -0.37,
+      0.14,
+      0.28,
+      -0.15,
+      0.01,
+      0.22,
+      -0.01,
+      0.5,
+      0.25,
+      0.09,
+      0.01,
+      -0.04,
+      -0.12,
+      0.02,
+      -0.05,
+      0,
+      0,
+      0,
+      -0.13,
+      0.28,
+      0.15,
+      0.19
+    ],
+    w3: [
+      2.67,
+      0.26,
+      -0.34,
+      -0.2,
+      -0.42,
+      0.15,
+      -0.27,
+      -0.06,
+      -0.01,
+      0.28,
+      0.01,
+      0.25,
+      0.5,
+      -0.12,
+      0.02,
+      0.06,
+      -0.06,
+      0,
+      -0.08,
+      0,
+      0,
+      0,
+      -0.13,
+      -0.04,
+      0.16,
+      -0.05
+    ]
+  };
+  function placeScores(features6) {
+    var m = globalThis.ORDER_MODEL;
+    if (!m || !Array.isArray(features6) || !features6.length) return null;
+    var n = m.w2.length;
+    if (m.w3.length !== n) return null;
+    var s2 = [], s3 = [];
+    for (var b = 0; b < features6.length; b++) {
+      var f = features6[b];
+      if (!f || f.length !== n) return null;
+      var a2 = 0, a3 = 0;
+      for (var i = 0; i < n; i++) {
+        a2 += f[i] * m.w2[i];
+        a3 += f[i] * m.w3[i];
+      }
+      s2.push(a2);
+      s3.push(a3);
+    }
+    return { s2, s3 };
+  }
+  function _orderModelFor(marks) {
+    var m = globalThis.ORDER_MODEL;
+    if (!m || !Array.isArray(marks)) return null;
+    for (var i = 0; i < marks.length; i++) {
+      var k = marks[i];
+      if (!k || !Number.isFinite(k.s2) || !Number.isFinite(k.s3)) return null;
+      if (!(k.course === 1 || k.course === 2 || k.course === 3 || k.course === 4 || k.course === 5 || k.course === 6))
+        return null;
+    }
+    return m;
+  }
+  function _softmaxOpen(z) {
+    var mx = -Infinity;
+    for (var a = 0; a < z.length; a++) if (z[a] != null && z[a] > mx) mx = z[a];
+    var out = new Array(z.length), sum = 0;
+    for (var b = 0; b < z.length; b++) {
+      out[b] = z[b] == null ? 0 : Math.exp(z[b] - mx);
+      sum += out[b];
+    }
+    if (!(sum > 0)) sum = 1;
+    for (var c = 0; c < z.length; c++) out[c] /= sum;
+    return out;
+  }
+  function _secondProbs(marks, p, m, i) {
+    var row = m.t2[marks[i].course - 1];
+    var z = new Array(marks.length);
+    for (var j = 0; j < marks.length; j++) {
+      z[j] = j === i || !(p[j] > 0) ? null : row[marks[j].course - 1] + marks[j].s2;
+    }
+    return _softmaxOpen(z);
+  }
+  function _thirdProbs(marks, p, m, i, j) {
+    var ra = m.t3a[marks[i].course - 1], rb = m.t3b[marks[j].course - 1];
+    var z = new Array(marks.length);
+    for (var k = 0; k < marks.length; k++) {
+      var ck = marks[k].course - 1;
+      z[k] = k === i || k === j || !(p[k] > 0) ? null : ra[ck] + rb[ck] + marks[k].s3;
+    }
+    return _softmaxOpen(z);
+  }
   function buildTrifectaProbDist(marks) {
     var p = marks.map(function(m) {
       return m.prob || 0;
     });
+    var om = _orderModelFor(marks);
     var dist = {};
     for (var i = 0; i < marks.length; i++) {
+      var p2 = om && p[i] > 0 ? _secondProbs(marks, p, om, i) : null;
       for (var j = 0; j < marks.length; j++) {
         if (j === i) continue;
+        var p3 = p2 && p2[j] > 0 ? _thirdProbs(marks, p, om, i, j) : null;
         for (var k = 0; k < marks.length; k++) {
           if (k === i || k === j) continue;
           var key = marks[i].boat + "-" + marks[j].boat + "-" + marks[k].boat;
-          dist[key] = _plackettLuceTrifectaProb(p, i, j, k);
+          dist[key] = om ? p3 ? p[i] * p2[j] * p3[k] : 0 : _plackettLuceTrifectaProb(p, i, j, k);
         }
       }
     }
@@ -1724,12 +1868,14 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
     var p = marks.map(function(m) {
       return m.prob || 0;
     });
+    var om = _orderModelFor(marks);
     var dist = {};
     for (var i = 0; i < marks.length; i++) {
+      var p2 = om && p[i] > 0 ? _secondProbs(marks, p, om, i) : null;
       for (var j = 0; j < marks.length; j++) {
         if (j === i) continue;
         var key = marks[i].boat + "-" + marks[j].boat;
-        dist[key] = _plackettLuceExactaProb(p, i, j);
+        dist[key] = om ? p2 ? p[i] * p2[j] : 0 : _plackettLuceExactaProb(p, i, j);
       }
     }
     return dist;
@@ -1773,6 +1919,10 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
       primary: primary.slice(0, topN),
       fallback: loose.slice(0, topN)
     };
+  }
+  function resolveBetMethod(method, evUsable) {
+    if (method && method !== "auto") return method;
+    return evUsable ? "ev" : "prob";
   }
   function generateBetsV2(marks, method, count3, count2) {
     var triDist = buildTrifectaProbDist(marks);
@@ -1889,9 +2039,12 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
   }
   globalThis.selectBetsByEV = selectBetsByEV;
   globalThis.calcOddsDivergence = calcOddsDivergence;
+  globalThis.ORDER_MODEL = ORDER_MODEL;
+  globalThis.placeScores = placeScores;
   globalThis.buildTrifectaProbDist = buildTrifectaProbDist;
   globalThis.buildExactaProbDist = buildExactaProbDist;
   globalThis._pickAnaCandidates = _pickAnaCandidates;
+  globalThis.resolveBetMethod = resolveBetMethod;
   globalThis.generateBetsV2 = generateBetsV2;
   var WORKER_PREDICT_MAX_FAILS = 3;
   var _workerPredictFails = 0;
@@ -2026,13 +2179,17 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
       }
     }
     var mixed = blendL1L2(l1probs, l2probs);
+    var placeSc = placeScores(features6);
     var finalProbs = boats.map(function(b) {
       var l1s = l1scores.find(function(s) {
         return s.boat === b.racer_boat_number;
       });
+      var bIdx = boats.indexOf(b);
       return {
         boat: b.racer_boat_number,
-        prob: mixed[boats.indexOf(b)],
+        prob: mixed[bIdx],
+        s2: placeSc ? placeSc.s2[bIdx] : null,
+        s3: placeSc ? placeSc.s3[bIdx] : null,
         score: l1s.score,
         course: l1s.course,
         etRank: l1s.etRank,
@@ -2128,12 +2285,7 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
     }
     var oddsAge = _raceOddsAgeMin(raceOddsForEV);
     var oddsFreshForEV = oddsAge != null && oddsAge <= ODDS_STALE_EV_MIN;
-    if (method === "auto") {
-      if (evMode && raceOddsForEV && raceOddsForEV.trifecta && oddsFreshForEV) method = "ev";
-      else if (raceType === "honmei") method = "prob";
-      else if (raceType === "ana") method = "box";
-      else method = "formation";
-    }
+    method = resolveBetMethod(method, !!(evMode && raceOddsForEV && raceOddsForEV.trifecta && oddsFreshForEV));
     var grade = race.race_grade_number || 0;
     var scenarioRes = predictWithScenarios(boats, preview, weather, sid, grade);
     var bets = generateBetsV2(marks, method, betCount3, betCount2, raceOddsForEV, evOpt);

@@ -433,7 +433,7 @@
     if (activePred || progPred) {
       predHtml += '<div style="background:var(--card-bg);border:2px solid var(--accent);border-radius:10px;padding:12px;margin:8px 0">';
       predHtml += '<div style="font-weight:700;font-size:14px;color:var(--accent);margin-bottom:8px">\u63A8\u5968\u8CB7\u3044\u76EE <span style="font-size:11px;color:var(--text-dim);font-weight:400">\u2605' + activePredLabel + "\u30D9\u30FC\u30B9</span></div>";
-      predHtml += '<div style="font-size:12px;color:var(--text-dim);margin-bottom:6px">\u904E\u53BB 37 \u65E5\u306E\u691C\u8A3C: \u4E09\u9023\u5358 \u78BA\u7387\u9806 10 \u70B9\u306E\u56DE\u53CE\u7387 <b style="color:var(--danger)">75%</b>\uFF08\u5358\u52DD 1 \u53F7\u8247\u30D9\u30BF\u8CB7\u3044 90%\uFF09\u3002\u9577\u671F\u7684\u306B\u306F\u640D\u5931\u306B\u306A\u308B\u524D\u63D0\u3067\u3001\u53C2\u8003\u60C5\u5831\u3068\u3057\u3066\u304A\u4F7F\u3044\u304F\u3060\u3055\u3044\u3002</div>';
+      predHtml += '<div style="font-size:12px;color:var(--text-dim);margin-bottom:6px">\u904E\u53BB 59 \u65E5\u306E\u691C\u8A3C: \u4E09\u9023\u5358 \u78BA\u7387\u9806 10 \u70B9\u306E\u7684\u4E2D\u7387 51%\u30FB\u56DE\u53CE\u7387 <b style="color:var(--danger)">77%</b>\uFF08\u5358\u52DD 1 \u53F7\u8247\u30D9\u30BF\u8CB7\u3044 92%\uFF09\u3002\u9577\u671F\u7684\u306B\u306F\u640D\u5931\u306B\u306A\u308B\u524D\u63D0\u3067\u3001\u53C2\u8003\u60C5\u5831\u3068\u3057\u3066\u304A\u4F7F\u3044\u304F\u3060\u3055\u3044\u3002</div>';
       if (raceOdds && typeof _raceOddsAgeMin === "function") {
         var _oa = _raceOddsAgeMin(raceOdds);
         if (_oa != null) {
@@ -480,12 +480,7 @@
       } else if (progPred) {
         var betCount3 = _parseBetCount(settings.betCount3, 10);
         var betCount2 = _parseBetCount(settings.betCount2, 5);
-        var method = settings.betMethod || "auto";
-        if (method === "auto") {
-          if (progPred.raceType === "honmei") method = "prob";
-          else if (progPred.raceType === "ana") method = "box";
-          else method = "formation";
-        }
+        var method = resolveBetMethod(settings.betMethod || "auto", false);
         var progBets = generateBetsV2(progPred.marks, method, betCount3, betCount2);
         predHtml += '<div class="bet-label">3\u9023\u5358\u63A8\u5968</div><div class="bet-combos">';
         progBets.trifecta.forEach(function(t) {

@@ -10,8 +10,8 @@
 //
 // 依存 (globalThis 経由): TUNING / _plackettLuceTrifectaProb / _plackettLuceExactaProb
 //
-// Public: selectBetsByEV / calcOddsDivergence / buildTrifectaProbDist /
-//         buildExactaProbDist / _pickAnaCandidates / generateBetsV2
+// Public: selectBetsByEV / calcOddsDivergence / ORDER_MODEL / placeScores / buildTrifectaProbDist /
+//         buildExactaProbDist / _pickAnaCandidates / resolveBetMethod / generateBetsV2
 
 'use strict';
 
@@ -147,36 +147,171 @@ function calcOddsDivergence(aiProbsByBoat, oddsWin, absentList) {
 // _plackettLuceTrifectaProb / _plackettLuceExactaProb は src/analysis/backtest.js に移動 (Phase 2c)
 // → BUILD:ANALYSIS_BACKTEST bundle 経由で globalThis に export 済
 
+// ===============================================
+// 2 着・3 着の計算（2026-11-30）
+// ===============================================
+// それまでは Plackett–Luce だけ: 1 着が決まったら、残りの艇の「1 着の確率」の比で 2 着・3 着を決めていた。
+// 競艇では、1 着の確率はコースで大きく違う（1 コース 55%・6 コース 2%）が、2 着・3 着はそれほど違わない
+// （実際の 2 着: 1 コース 17%・2 コース 25%・6 コース 6% / 3 着: 9%・18%・14%）。Plackett–Luce は 1 コースの艇の
+// 2 着を 26%、6 コースの艇の 3 着を 7% と見ていて、3 連単の買い目が内の艇に寄りすぎていた。
+//
+// 式（1 着の確率 p は変えない。c = その艇の進入コース、x = L2 の特徴量 = src/utils/features.js の 26 個）:
+//   P(2 着 = j | 1 着 = i)           ∝ exp( t2[ci][cj] + w2・x_j )
+//   P(3 着 = k | 1 着 = i・2 着 = j) ∝ exp( t3a[ci][ck] + t3b[cj][ck] + w3・x_k )
+//
+// ORDER_MODEL = コースの表 (t2・t3a・t3b。[前の着のコース − 1][自分のコース − 1]) と、2 着用・3 着用の重み (w2・w3)。
+//   過去のレースで当てはめた値（scripts/fit_l2_weights.mjs fit-order の出力。手で直さない）。
+//   2026-07-16〜11-28 の 6 艇そろった 20,664 レース。条件付きロジット・正則化 1e-3。
+//   検証（2026-10-01〜11-28 の 8,734 レース。値は 07-16〜09-30 だけで当てはめたもの）は docs/BACKTEST.md「2 着・3 着の計算」。
+//   L2 の特徴量の数や並びを変えたら、w2・w3 も当てはめ直す（数が合わない間は Plackett–Luce に戻る）。
+var ORDER_MODEL = {
+  t2: [
+    [0, 0.38, 0.37, 0.09, -0.16, -0.68],
+    [0.44, 0, 0.2, 0.1, -0.14, -0.6],
+    [0.21, -0.03, 0, 0.23, -0.01, -0.39],
+    [-0.17, -0.28, -0.14, 0, 0.54, 0.04],
+    [0.01, -0.14, -0.24, 0.26, 0, 0.12],
+    [0.16, -0.03, -0.28, 0.17, -0.01, 0],
+  ],
+  t3a: [
+    [0, 0.24, 0.18, 0.1, -0.17, -0.34],
+    [0.1, 0, 0.18, 0.03, -0.06, -0.26],
+    [0.02, -0.09, 0, 0.17, 0.07, -0.17],
+    [0.04, -0.19, -0.31, 0, 0.24, 0.22],
+    [0.08, -0.03, -0.07, -0.14, 0, 0.17],
+    [0, -0.05, 0.07, -0.01, -0.01, 0],
+  ],
+  t3b: [
+    [0, 0.05, 0.11, 0.1, -0.04, -0.23],
+    [0.01, 0, 0.2, -0.01, -0.05, -0.16],
+    [0.04, -0.02, 0, 0.03, 0.06, -0.11],
+    [0.06, -0.08, -0.13, 0, 0.06, 0.09],
+    [0.08, -0.11, 0.01, -0.01, 0, 0.03],
+    [0.04, 0.03, -0.13, 0.02, 0.04, 0],
+  ],
+  w2: [
+    2.71, 0.41, -0.4, -0.74, -0.37, 0.14, 0.28, -0.15, 0.01, 0.22, -0.01, 0.5, 0.25, 0.09, 0.01, -0.04, -0.12, 0.02,
+    -0.05, 0, 0, 0, -0.13, 0.28, 0.15, 0.19,
+  ],
+  w3: [
+    2.67, 0.26, -0.34, -0.2, -0.42, 0.15, -0.27, -0.06, -0.01, 0.28, 0.01, 0.25, 0.5, -0.12, 0.02, 0.06, -0.06, 0,
+    -0.08, 0, 0, 0, -0.13, -0.04, 0.16, -0.05,
+  ],
+};
+
+// 艇ごとの「2 着の強さ」「3 着の強さ」（w2・x と w3・x）。features6 = 艇 × 特徴量（l2Predict に渡すのと同じもの）。
+//   特徴量の数が重みと合わない時は null（呼ぶ側は印に付けない → Plackett–Luce のまま）。
+//   表は呼ぶたびに globalThis から読む（検証の道具 scripts/fit_l2_weights.mjs が、当てはめた値に差し替えて流すため）。
+function placeScores(features6) {
+  var m = globalThis.ORDER_MODEL;
+  if (!m || !Array.isArray(features6) || !features6.length) return null;
+  var n = m.w2.length;
+  if (m.w3.length !== n) return null;
+  var s2 = [],
+    s3 = [];
+  for (var b = 0; b < features6.length; b++) {
+    var f = features6[b];
+    if (!f || f.length !== n) return null;
+    var a2 = 0,
+      a3 = 0;
+    for (var i = 0; i < n; i++) {
+      a2 += f[i] * m.w2[i];
+      a3 += f[i] * m.w3[i];
+    }
+    s2.push(a2);
+    s3.push(a3);
+  }
+  return { s2: s2, s3: s3 };
+}
+
+// 印の全部に、2 着・3 着の強さ (s2・s3) と進入コース (1〜6) がそろっていれば、計算に使う表を返す。
+//   1 艇でも欠けていれば null（履歴から復元した印など）→ 呼ぶ側は Plackett–Luce。
+function _orderModelFor(marks) {
+  var m = globalThis.ORDER_MODEL;
+  if (!m || !Array.isArray(marks)) return null;
+  for (var i = 0; i < marks.length; i++) {
+    var k = marks[i];
+    if (!k || !Number.isFinite(k.s2) || !Number.isFinite(k.s3)) return null;
+    if (!(k.course === 1 || k.course === 2 || k.course === 3 || k.course === 4 || k.course === 5 || k.course === 6))
+      return null;
+  }
+  return m;
+}
+
+// logit の並び（null = 選べない艇）→ 確率。選べる艇が無ければ全部 0。
+function _softmaxOpen(z) {
+  var mx = -Infinity;
+  for (var a = 0; a < z.length; a++) if (z[a] != null && z[a] > mx) mx = z[a];
+  var out = new Array(z.length),
+    sum = 0;
+  for (var b = 0; b < z.length; b++) {
+    out[b] = z[b] == null ? 0 : Math.exp(z[b] - mx);
+    sum += out[b];
+  }
+  if (!(sum > 0)) sum = 1;
+  for (var c = 0; c < z.length; c++) out[c] /= sum;
+  return out;
+}
+
+// 1 着が i の時の、各艇の 2 着の確率。i 自身と、1 着の確率が 0 の艇（出ない艇）は 0。
+function _secondProbs(marks, p, m, i) {
+  var row = m.t2[marks[i].course - 1];
+  var z = new Array(marks.length);
+  for (var j = 0; j < marks.length; j++) {
+    z[j] = j === i || !(p[j] > 0) ? null : row[marks[j].course - 1] + marks[j].s2;
+  }
+  return _softmaxOpen(z);
+}
+
+// 1 着が i・2 着が j の時の、各艇の 3 着の確率。
+function _thirdProbs(marks, p, m, i, j) {
+  var ra = m.t3a[marks[i].course - 1],
+    rb = m.t3b[marks[j].course - 1];
+  var z = new Array(marks.length);
+  for (var k = 0; k < marks.length; k++) {
+    var ck = marks[k].course - 1;
+    z[k] = k === i || k === j || !(p[k] > 0) ? null : ra[ck] + rb[ck] + marks[k].s3;
+  }
+  return _softmaxOpen(z);
+}
+
 /**
- * 確率順マーク列から { "1-2-3": prob, ... } 形式の3連単確率分布を生成（PL モデル）
+ * 印の並びから { "1-2-3": prob, ... } 形式の 3 連単の確率を作る（合計 1）。
+ *   印に s2・s3・course がそろっていれば上の式、無ければ Plackett–Luce。
  */
 function buildTrifectaProbDist(marks) {
   var p = marks.map(function (m) {
     return m.prob || 0;
   });
+  var om = _orderModelFor(marks);
   var dist = {};
   for (var i = 0; i < marks.length; i++) {
+    var p2 = om && p[i] > 0 ? _secondProbs(marks, p, om, i) : null;
     for (var j = 0; j < marks.length; j++) {
       if (j === i) continue;
+      var p3 = p2 && p2[j] > 0 ? _thirdProbs(marks, p, om, i, j) : null;
       for (var k = 0; k < marks.length; k++) {
         if (k === i || k === j) continue;
         var key = marks[i].boat + '-' + marks[j].boat + '-' + marks[k].boat;
-        dist[key] = _plackettLuceTrifectaProb(p, i, j, k);
+        dist[key] = om ? (p3 ? p[i] * p2[j] * p3[k] : 0) : _plackettLuceTrifectaProb(p, i, j, k);
       }
     }
   }
   return dist;
 }
+// 2 連単の確率（合計 1）。3 連単と同じ「1 着 × 2 着」。
 function buildExactaProbDist(marks) {
   var p = marks.map(function (m) {
     return m.prob || 0;
   });
+  var om = _orderModelFor(marks);
   var dist = {};
   for (var i = 0; i < marks.length; i++) {
+    var p2 = om && p[i] > 0 ? _secondProbs(marks, p, om, i) : null;
     for (var j = 0; j < marks.length; j++) {
       if (j === i) continue;
       var key = marks[i].boat + '-' + marks[j].boat;
-      dist[key] = _plackettLuceExactaProb(p, i, j);
+      dist[key] = om ? (p2 ? p[i] * p2[j] : 0) : _plackettLuceExactaProb(p, i, j);
     }
   }
   return dist;
@@ -236,6 +371,17 @@ function _pickAnaCandidates(marks, oddsMap, opts) {
     primary: primary.slice(0, topN),
     fallback: loose.slice(0, topN),
   };
+}
+
+// 設定の「買い目方式」→ 実際に使う方式。「自動」(auto) は確率順（EV を使える時は EV）。
+//   2026-11-30: それまでの自動は 本命 = 確率順 / 混戦 = フォーメーション（1 着は上位 2 艇・2 着は上位 4 艇・3 着は
+//   上位 5 艇から）/ 穴 = BOX（上位 4 艇）で、1 着の確率が低い艇を 2 着・3 着にも入れなかった。2 着・3 着の計算を
+//   直すと、その分の的中を取りこぼす（検証期間の 3 連単 10 点: 混戦 41.3% → 42.9%・穴 33.6% → 36.7%。回収率は
+//   0.776 → 0.773 で変わらない。docs/BACKTEST.md「2 着・3 着の計算」結果 5）。
+//   フォーメーション・BOX は、設定で選べば今までどおり。
+function resolveBetMethod(method, evUsable) {
+  if (method && method !== 'auto') return method;
+  return evUsable ? 'ev' : 'prob';
 }
 
 // ===============================================
@@ -376,7 +522,10 @@ function generateBetsV2(marks, method, count3, count2) {
 // globalThis export (REST_ONLY)
 globalThis.selectBetsByEV = selectBetsByEV;
 globalThis.calcOddsDivergence = calcOddsDivergence;
+globalThis.ORDER_MODEL = ORDER_MODEL;
+globalThis.placeScores = placeScores;
 globalThis.buildTrifectaProbDist = buildTrifectaProbDist;
 globalThis.buildExactaProbDist = buildExactaProbDist;
 globalThis._pickAnaCandidates = _pickAnaCandidates;
+globalThis.resolveBetMethod = resolveBetMethod;
 globalThis.generateBetsV2 = generateBetsV2;

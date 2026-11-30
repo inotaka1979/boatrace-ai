@@ -76,14 +76,19 @@ function predictRaceProgram(sid, raceNum) {
   // 2026-11-30: L1 と L2 の混ぜ方は predict_race.js と同じ（score_helpers.js の blendL1L2）。
   //   それまでは α = 600 / (600 + l2trainStep)（下限 0.05）。
   var mixed = blendL1L2(l1probs, l2probs);
+  // 2026-11-30: 2 着・3 着の強さ（predict_race.js と同じ。bet_generation.js の placeScores）
+  var placeSc = placeScores(features6);
 
   var finalProbs = boats.map(function (b) {
     var l1s = l1scores.find(function (s) {
       return s.boat === b.racer_boat_number;
     });
+    var bIdx = boats.indexOf(b);
     return {
       boat: b.racer_boat_number,
-      prob: mixed[boats.indexOf(b)],
+      prob: mixed[bIdx],
+      s2: placeSc ? placeSc.s2[bIdx] : null,
+      s3: placeSc ? placeSc.s3[bIdx] : null,
       score: l1s.score,
       course: l1s.course,
       reasons: l1s.reasons,
