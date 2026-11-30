@@ -679,7 +679,7 @@ t('_computeRaceScenario: 攻め手は内から 2 番目以降の艇（いない�
 t('l2Predict / l2Update: 艇の数は渡した分だけ（5 艇・4 艇でも例外にならず、確率の合計は 1）', () => {
   const c = makeCtx();
   const feats = (n) => Array.from({ length: n }, (_, i) => {
-    const f = new Array(24).fill(0);
+    const f = new Array(c.FEATURE_DIM).fill(0);
     f[3] = (i + 1) / 6;
     return f;
   });

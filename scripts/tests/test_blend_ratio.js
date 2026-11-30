@@ -1,13 +1,17 @@
 /**
- * S-01 / PR-4: L1/L2 融合比 α のテスト。
+ * S-01 / PR-4: L1/L2 融合比のテスト。
  *
- * 旧実装は α = N0 / (N0 + racerDB のキー数) で、L2 の学習量と無関係な定数
- * (≈0.156) に固定されていた。修正後は α = N0 / (N0 + l2trainStep)。
+ * 経過:
+ *   - 最初の実装は α = N0 / (N0 + racerDB のキー数) で、L2 の学習量と無関係な定数 (≈0.156) に固定されていた。
+ *   - 2026-07-26: α = N0 / (N0 + l2trainStep)（下限 0.05）。入れたばかりの端末は L1 だけ、学習が進むと L2 が主。
+ *   - 2026-11-30: L2 の最初の重みを過去のレースで当てはめた値にしたので、α は定数 L1_BLEND_WEIGHT = 0.05
+ *     （score_helpers.js の blendL1L2）。端末の学習回数にも、選手 DB の大きさにも依らない。
  *
  * ここでは predictRace を実際に走らせ、観測可能な性質で検証する:
  *   1. racerDB のサイズを変えても予測が変わらない (= 分母から racerDB が消えた)
- *   2. l2trainStep を変えると予測が変わる (= l2trainStep が融合比を駆動する)
- *   3. _syncWorkerState の payload に trainStep が含まれる (worker drift 防止)
+ *   2. l2trainStep を変えても予測が変わらない (= 割合は定数)
+ *   3. 割合の定数を変えると予測が変わる (= 定数が実際に使われている)
+ *   4. _syncWorkerState の payload に trainStep が含まれる (学習率に使う。worker と main で同じ値)
  *
  *   node scripts/tests/test_blend_ratio.js
  */
@@ -78,17 +82,40 @@ t('racerDB size does NOT change predictions (denominator no longer racerDB)', ()
   }
 });
 
-console.log('[blend ratio — l2trainStep drives the blend]');
-t('changing l2trainStep changes predictions (n now drives alpha)', () => {
+console.log('[blend ratio — a constant, not driven by l2trainStep]');
+t('changing l2trainStep does NOT change predictions (the blend weight is a constant)', () => {
   const ctx = makeCtx();
   seedRace(ctx);
   ctx.racerDB = {};
-  ctx.l2trainStep = 0;          // alpha = 1 → L1 のみ
+  ctx.l2trainStep = 0;
   const p0 = probsOf(ctx);
-  ctx.l2trainStep = 1000000;    // alpha → ALPHA_MIN → ほぼ L2
-  const p1 = probsOf(ctx);
-  const moved = p0.some((v, i) => Math.abs(v - p1[i]) > 1e-4);
-  assert.ok(moved, 'l2trainStep を極端に変えても予測が動かない → 融合比が n 依存でない');
+  for (const n of [1, 300, 5700, 1000000]) {
+    ctx.l2trainStep = n;
+    const p1 = probsOf(ctx);
+    for (let i = 0; i < 6; i++) assert.ok(Math.abs(p0[i] - p1[i]) < 1e-12, `n=${n} boat ${i + 1}: ${p0[i]} vs ${p1[i]}`);
+  }
+});
+
+t('the blend weight constant is what drives the blend (0 = L2 only, 1 = L1 only)', () => {
+  const ctx = makeCtx();
+  seedRace(ctx);
+  ctx.racerDB = {};
+  assert.strictEqual(ctx.L1_BLEND_WEIGHT, 0.05);
+  const base = probsOf(ctx);
+  // blendL1L2 は、モジュールの中の定数を読む。別の割合の時の確率は、blendL1L2 を差し替えて作る
+  const withAlpha = (a) => {
+    const orig = ctx.blendL1L2;
+    ctx.blendL1L2 = (l1, l2) => l1.map((p, i) => a * p + (1 - a) * l2[i]);
+    const p = probsOf(ctx);
+    ctx.blendL1L2 = orig;
+    return p;
+  };
+  const l2only = withAlpha(0), l1only = withAlpha(1), same = withAlpha(0.05);
+  for (let i = 0; i < 6; i++) assert.ok(Math.abs(base[i] - same[i]) < 1e-12, `boat ${i + 1}: 0.05 で作り直した確率と違う`);
+  assert.ok(l1only.some((v, i) => Math.abs(v - l2only[i]) > 1e-3), 'L1 だけと L2 だけが同じ確率（比べる意味が無い）');
+  // 0.05 の予想は、L2 だけの予想に近く、L1 だけの予想から遠い
+  const dist = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0);
+  assert.ok(dist(base, l2only) < dist(base, l1only) / 5, `L2 までの距離 ${dist(base, l2only)} / L1 までの距離 ${dist(base, l1only)}`);
 });
 
 t('probabilities stay a valid distribution across l2trainStep', () => {

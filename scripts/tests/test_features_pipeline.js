@@ -75,10 +75,16 @@ function arraysEqual(a, b){
 }
 
 console.log('[FEATURE_PIPELINE 構造]');
-// v2 (2026-05-24): 12 → 24 拡張
-t('FEATURE_DIM_FEATURES === 24', ctx.FEATURE_DIM_FEATURES === 24);
-t('FEATURE_PIPELINE.length === 24', ctx.FEATURE_PIPELINE.length === 24);
-t('FEATURE_VERSION === 2', ctx.FEATURE_VERSION === 2);
+// v2 (2026-05-24): 12 → 24 拡張 / v3 (2026-11-30): 平均 ST と風の表を足して 26
+t('FEATURE_DIM_FEATURES === 26', ctx.FEATURE_DIM_FEATURES === 26);
+t('FEATURE_PIPELINE.length === 26', ctx.FEATURE_PIPELINE.length === 26);
+t('FEATURE_VERSION === 3', ctx.FEATURE_VERSION === 3);
+// v3: 末尾の 2 つ。それより前（index 0..23）の名前と並びは v2 のまま（重みの並びと対応する）
+t("spec[24].name === 'avgStAdv' / spec[25].name === 'windTable'",
+  ctx.FEATURE_PIPELINE[24].name === 'avgStAdv' && ctx.FEATURE_PIPELINE[25].name === 'windTable');
+t('v2 の名前（index 12..23）が保たれている',
+  ['localWinPct', 'localTop2Pct', 'weightZ', 'ageNorm', 'weightAdjust', 'tiltRaw', 'waveCourse', 'tidePhaseCourse',
+    'pairwiseH2H', 'classFieldSpread', 'motorFieldRank', 'recentWinRate'].every((n, i) => ctx.FEATURE_PIPELINE[12 + i].name === n));
 // v1 互換: index 0..11 の spec 名が保たれているか (重み互換に必須)
 const v1Names = ['natWinPct','motorRate','etRankNorm','courseNorm','classNorm','windCourse',
                  'racerCWR','stRankNorm','etComp','formScore','tiltAlign','stadCWR'];
@@ -121,13 +127,13 @@ const samples = [
   ],
 ];
 
-// v2: 新パイプラインは 24 要素を返す。旧 12 要素実装 (l2_features.js inline) との
-// 比較は先頭 12 要素のみ (v1 互換性検証)。後半 12 要素 (v2 追加) は別途検証。
+// v3: 新パイプラインは 26 要素を返す。旧 12 要素実装 (l2_features.js inline) との
+// 比較は先頭 12 要素のみ (v1 互換性検証)。後半 (v2・v3 追加) は別途検証。
 samples.forEach((args, i) => {
   const newOut = ctx.getL2Features.apply(null, args);
   const oldOut = ctx.getL2Features_OLD.apply(null, args);
-  // 新は 24 要素、旧は 12 要素を期待
-  t(`sample ${i+1}: 新出力 length === 24`, newOut.length === 24);
+  // 新は 26 要素、旧は 12 要素を期待
+  t(`sample ${i+1}: 新出力 length === 26`, newOut.length === 26);
   t(`sample ${i+1}: 旧出力 length === 12`, oldOut.length === 12);
   // v1 互換: 先頭 12 要素は旧と完全一致
   const newV1 = newOut.slice(0, 12);

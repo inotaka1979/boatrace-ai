@@ -847,9 +847,39 @@
 "use strict";
 (() => {
   // ../src/analysis/learning.js
+  function _learnDateKey() {
+    try {
+      for (var s in programData) {
+        var stadiums = programData[s];
+        for (var r in stadiums) {
+          var pgm = stadiums[r];
+          if (pgm && pgm.race_date) return String(pgm.race_date).replace(/-/g, "");
+        }
+      }
+    } catch (_) {
+    }
+    return jstYmd(0);
+  }
+  function _hasUnlearnedResult(dateKey) {
+    for (var sid in resultData) {
+      var races = resultData[sid];
+      for (var rn in races) {
+        var race = races[rn];
+        if (!race || !race.isFinished || !race.results || !race.results.length) continue;
+        var prog = programData[sid] && programData[sid][rn];
+        if (!prog || !prog.boats || !Array.isArray(prog.boats)) continue;
+        var key = dateKey + "_" + sid + "_" + rn;
+        if (l2learnedKeys[key]) continue;
+        if (globalThis._dbAppliedKeys && globalThis._dbAppliedKeys[key]) continue;
+        return true;
+      }
+    }
+    return false;
+  }
   async function learnFromResultsViaWorker() {
     var w = _getAppWorker();
     if (!w || !resultData || !programData || !previewData) return null;
+    _syncWorkerState();
     return new Promise(function(resolve) {
       var reqId = ++_appWorkerReqId;
       _appWorkerCallbacks.set(reqId, function(msg) {
@@ -901,23 +931,12 @@
   }
   async function learnFromResults() {
     if (!resultData || !programData || !previewData) return;
+    var dateKey = _learnDateKey();
+    if (!_hasUnlearnedResult(dateKey)) return;
     if (_getAppWorker()) {
       var workerResult = await learnFromResultsViaWorker();
       if (workerResult) return;
     }
-    var dateKey = function() {
-      try {
-        for (var s in programData) {
-          var stadiums = programData[s];
-          for (var r in stadiums) {
-            var pgm = stadiums[r];
-            if (pgm && pgm.race_date) return String(pgm.race_date).replace(/-/g, "");
-          }
-        }
-      } catch (_) {
-      }
-      return jstYmd(0);
-    }();
     var learnedThisCall = 0;
     var iterCount = 0;
     for (var sid in resultData) {
@@ -1030,38 +1049,23 @@
       var s = scoreBoatV2(b, null, null, boats, null, sid, predictedEntries, raceNum);
       l1scores.push(s);
     });
-    var l1total = l1scores.reduce(function(a, s) {
-      return a + Math.exp(s.score / 15);
-    }, 0);
-    var l1probs = l1scores.map(function(s) {
-      return Math.exp(s.score / 15) / l1total;
-    });
+    var l1probs = l1ProbsFromScores(l1scores);
     var features6 = boats.map(function(b) {
       var l1s = l1scores.find(function(s) {
         return s.boat === b.racer_boat_number;
       });
       var pvL2 = frames ? previewBoatWithFrame(null, b.racer_boat_number, frames[b.racer_boat_number]) : null;
-      return getL2Features(b, pvL2, null, l1s ? l1s.etRank : 5, 5, sid);
+      return getL2Features(b, pvL2, null, l1s ? l1s.etRank : 5, 5, sid, { allBoats: boats });
     });
     var l2probs = l2Predict(features6);
-    var _BLEND = typeof TUNING !== "undefined" && TUNING.BLEND ? TUNING.BLEND : { N0_PROGRAM: 600, ALPHA_MIN: 0.05, ALPHA_MAX: 1 };
-    var _n0 = _BLEND.N0_PROGRAM != null ? _BLEND.N0_PROGRAM : 600;
-    var _n = typeof l2trainStep === "number" && Number.isFinite(l2trainStep) && l2trainStep > 0 ? l2trainStep : 0;
-    var alpha = _n0 / (_n0 + _n);
-    var _amin = _BLEND.ALPHA_MIN != null ? _BLEND.ALPHA_MIN : 0.05;
-    var _amax = _BLEND.ALPHA_MAX != null ? _BLEND.ALPHA_MAX : 1;
-    if (alpha < _amin) alpha = _amin;
-    if (alpha > _amax) alpha = _amax;
-    var beta = 1 - alpha;
+    var mixed = blendL1L2(l1probs, l2probs);
     var finalProbs = boats.map(function(b) {
       var l1s = l1scores.find(function(s) {
         return s.boat === b.racer_boat_number;
       });
-      var idx = boats.indexOf(b);
-      var fp = alpha * l1probs[idx] + beta * l2probs[idx];
       return {
         boat: b.racer_boat_number,
-        prob: fp,
+        prob: mixed[boats.indexOf(b)],
         score: l1s.score,
         course: l1s.course,
         reasons: l1s.reasons,
@@ -1218,19 +1222,7 @@
       var s = scoreBoatV2(b, pv, weather, boats, preview, sid, predictedEntries, raceNum);
       l1scores.push(s);
     });
-    var _l1T = typeof L1_TEMPERATURE === "number" && L1_TEMPERATURE > 0 ? L1_TEMPERATURE : 15;
-    var _l1B = typeof L1_COURSE_PRIOR_WEIGHT === "number" ? L1_COURSE_PRIOR_WEIGHT : 0;
-    var l1logits = l1scores.map(function(s) {
-      var c = s.course >= 1 && s.course <= 6 ? s.course : s.boat;
-      return s.score / _l1T + (_l1B ? _l1B * (COURSE_LOG_PRIOR[c - 1] || 0) : 0);
-    });
-    var _l1max = Math.max.apply(null, l1logits);
-    var l1total = l1logits.reduce(function(a, z) {
-      return a + Math.exp(z - _l1max);
-    }, 0);
-    var l1probs = l1logits.map(function(z) {
-      return Math.exp(z - _l1max) / l1total;
-    });
+    var l1probs = l1ProbsFromScores(l1scores);
     var _stRk = preview && preview.boats ? previewRanks(preview.boats, exhibitionStOf) : null;
     var stRanks = _stRk ? _stRk.rank : {};
     var features6 = boats.map(function(b) {
@@ -1267,21 +1259,14 @@
       } catch (_e) {
       }
     }
-    var _BLEND = typeof TUNING !== "undefined" && TUNING.BLEND ? TUNING.BLEND : { N0_PRERACE: 300, ALPHA_MIN: 0.05, ALPHA_MAX: 1 };
-    var _n = typeof l2trainStep === "number" && Number.isFinite(l2trainStep) && l2trainStep > 0 ? l2trainStep : 0;
-    var alpha = _BLEND.N0_PRERACE / (_BLEND.N0_PRERACE + _n);
-    if (alpha < _BLEND.ALPHA_MIN) alpha = _BLEND.ALPHA_MIN;
-    if (alpha > _BLEND.ALPHA_MAX) alpha = _BLEND.ALPHA_MAX;
-    var beta = 1 - alpha;
+    var mixed = blendL1L2(l1probs, l2probs);
     var finalProbs = boats.map(function(b) {
       var l1s = l1scores.find(function(s) {
         return s.boat === b.racer_boat_number;
       });
-      var idx = boats.indexOf(b);
-      var fp2 = alpha * l1probs[idx] + beta * l2probs[idx];
       return {
         boat: b.racer_boat_number,
-        prob: fp2,
+        prob: mixed[boats.indexOf(b)],
         score: l1s.score,
         course: l1s.course,
         etRank: l1s.etRank,
@@ -1985,14 +1970,41 @@
     var dir = isTailWind(d) ? "tail" : isHeadWind(d) ? "head" : d === 16 || d <= 2 ? "right" : d >= 8 && d <= 10 ? "left" : "";
     return dir ? dir + (s <= 4 ? "34" : "5") : null;
   }
-  function windScoreDelta(sid, ws, wd, course) {
+  function _windTableValue(sid, ws, wd, course) {
     var bi = WIND_SCORE_BUCKETS.indexOf(windBucketKey(ws, wd));
     var id = parseInt(sid, 10);
     var rows = WIND_SCORE_TABLE[id >= 1 && id <= 24 ? id : 0];
     var v = rows && rows[bi] ? rows[bi][course - 1] : 0;
-    if (typeof v !== "number" || !Number.isFinite(v)) return 0;
+    return typeof v === "number" && Number.isFinite(v) ? v : 0;
+  }
+  function windScoreDelta(sid, ws, wd, course) {
+    var v = _windTableValue(sid, ws, wd, course);
     var temp = typeof L1_TEMPERATURE === "number" && L1_TEMPERATURE > 0 ? L1_TEMPERATURE : 15;
     return temp * v / WIND_SCORE_UNIT;
+  }
+  function windLogRatio(sid, ws, wd, course) {
+    return _windTableValue(sid, ws, wd, course) / WIND_SCORE_UNIT;
+  }
+  function l1ProbsFromScores(l1scores) {
+    var temp = typeof L1_TEMPERATURE === "number" && L1_TEMPERATURE > 0 ? L1_TEMPERATURE : 15;
+    var w = typeof L1_COURSE_PRIOR_WEIGHT === "number" ? L1_COURSE_PRIOR_WEIGHT : 0;
+    var logits = l1scores.map(function(s) {
+      var c = s.course >= 1 && s.course <= 6 ? s.course : s.boat;
+      return s.score / temp + (w ? w * (COURSE_LOG_PRIOR[c - 1] || 0) : 0);
+    });
+    var mx = Math.max.apply(null, logits);
+    var total = logits.reduce(function(a, z) {
+      return a + Math.exp(z - mx);
+    }, 0);
+    return logits.map(function(z) {
+      return Math.exp(z - mx) / total;
+    });
+  }
+  var L1_BLEND_WEIGHT = 0.05;
+  function blendL1L2(l1probs, l2probs) {
+    return l1probs.map(function(p, i) {
+      return L1_BLEND_WEIGHT * p + (1 - L1_BLEND_WEIGHT) * l2probs[i];
+    });
   }
   function windBucketLabel(key) {
     var m = /^(tail|head|right|left)/.exec(String(key || ""));
@@ -2193,6 +2205,7 @@
   globalThis.tideScore = tideScore;
   globalThis.windBucketKey = windBucketKey;
   globalThis.windScoreDelta = windScoreDelta;
+  globalThis.windLogRatio = windLogRatio;
   globalThis.windBucketLabel = windBucketLabel;
   globalThis.previewRanks = previewRanks;
   globalThis.exhibitionTimeOf = exhibitionTimeOf;
@@ -2206,6 +2219,9 @@
   globalThis.raceFrames = raceFrames;
   globalThis.frameOfBoat = frameOfBoat;
   globalThis.previewWithoutBoats = previewWithoutBoats;
+  globalThis.l1ProbsFromScores = l1ProbsFromScores;
+  globalThis.blendL1L2 = blendL1L2;
+  globalThis.L1_BLEND_WEIGHT = L1_BLEND_WEIGHT;
 })();
 
 /* BUILD:ANALYSIS_SCORE_HELPERS:END */
@@ -2651,6 +2667,257 @@
 })();
 
 /* BUILD:DP_GRADIENT:END */
+
+
+/* BUILD:FEATURES:START */
+"use strict";
+(() => {
+  // ../src/utils/features.js
+  var FEATURE_VERSION = 3;
+  var FEATURE_DIM_FEATURES = 26;
+  function _windCourse(ctx) {
+    if (!ctx.weather) return 0;
+    const ws = ctx.weather.wind_speed || ctx.weather.race_wind || 0;
+    const wd = ctx.weather.wind_direction || ctx.weather.race_wind_direction_number || 0;
+    const isHead = wd >= 11 && wd <= 15;
+    if (isHead && ctx.course === 1) return -ws / 10;
+    if (isHead && ctx.course >= 4) return ws / 20;
+    return 0;
+  }
+  function _etComp(ctx) {
+    if (ctx.etRank <= 1 && ctx.st > 0 && ctx.st <= 0.1) return 1;
+    if (ctx.etRank >= 4 && ctx.st >= 0.15) return -1;
+    return 0;
+  }
+  function _formScore(ctx) {
+    return ctx.form ? ctx.form.score / 10 : 0;
+  }
+  function _tiltAlign(ctx) {
+    const c = ctx.course, t = ctx.tilt;
+    if (c <= 2 && t <= -0.5) return 1;
+    if (c >= 4 && t >= 0.5) return 1;
+    if (c <= 2 && t >= 0.5 || c >= 4 && t <= -0.5) return -1;
+    return 0;
+  }
+  function _waveCourse(ctx) {
+    if (!ctx.weather) return 0;
+    const wh = ctx.weather.wave_height || ctx.weather.race_wave || 0;
+    if (ctx.course === 1) return -wh / 10;
+    if (ctx.course >= 4) return wh / 20;
+    return 0;
+  }
+  var TIDE_PHASE_COURSE_BIAS = Object.freeze({
+    high: [0, 0.1, 0.05, 0, -0.05, -0.1, -0.1],
+    low: [0, -0.1, -0.05, 0, 0.05, 0.1, 0.1],
+    rising: [0, 0.05, 0, 0, 0, -0.05, -0.05],
+    falling: [0, -0.05, 0, 0, 0, 0.05, 0.05]
+  });
+  function _tidePhaseCourse(ctx) {
+    const extras = ctx.extras;
+    if (!extras) return 0;
+    const helpers = ctx.helpers || {};
+    const classify = helpers.classifyTidePhase || globalThis.classifyTidePhase;
+    const tideData = helpers.tideData || globalThis.tideData;
+    if (typeof classify !== "function" || !tideData || !tideData.stadiums) return 0;
+    const entry = tideData.stadiums[String(ctx.sid)];
+    if (!entry || entry.type !== "saltwater") return 0;
+    const hour = extras.raceHour;
+    if (hour == null) return 0;
+    const phase = classify(entry, hour);
+    if (!phase) return 0;
+    const row = TIDE_PHASE_COURSE_BIAS[phase];
+    return row && row[ctx.course] || 0;
+  }
+  function _pairwiseH2H(ctx) {
+    const extras = ctx.extras;
+    if (!extras || !Array.isArray(extras.allBoats)) return 0;
+    const helpers = ctx.helpers || {};
+    const pwScore = helpers.pairwiseScore || globalThis.pairwiseScore;
+    if (typeof pwScore !== "function") return 0;
+    const oppRids = [];
+    for (let i = 0; i < extras.allBoats.length; i++) {
+      const ob = extras.allBoats[i];
+      const orid = ob && ob.racer_number;
+      if (orid && orid !== ctx.rid) oppRids.push(orid);
+    }
+    if (oppRids.length === 0) return 0;
+    const r = pwScore(ctx.rid, ctx.sid, oppRids);
+    return r && Number.isFinite(r.score) ? r.score / 2 : 0;
+  }
+  function _classFieldSpread(ctx) {
+    const extras = ctx.extras;
+    if (!extras || !Array.isArray(extras.allBoats) || extras.allBoats.length < 2) return 0;
+    const classes = [];
+    for (let i = 0; i < extras.allBoats.length; i++) {
+      const cn = extras.allBoats[i] && extras.allBoats[i].racer_class_number;
+      if (cn != null) classes.push(cn);
+    }
+    if (classes.length < 2) return 0;
+    let sum = 0;
+    for (let i = 0; i < classes.length; i++) sum += classes[i];
+    const mean = sum / classes.length;
+    let varSum = 0;
+    for (let i = 0; i < classes.length; i++) varSum += (classes[i] - mean) ** 2;
+    return Math.sqrt(varSum / classes.length) / 2;
+  }
+  function _motorFieldRank(ctx) {
+    const extras = ctx.extras;
+    if (!extras || !Array.isArray(extras.allBoats) || extras.allBoats.length < 2) return 0.5;
+    const myMotor = ctx.pf(ctx.boat.racer_assigned_motor_top_2_percent);
+    if (!Number.isFinite(myMotor) || myMotor === 0) return 0.5;
+    let rank = 1;
+    for (let i = 0; i < extras.allBoats.length; i++) {
+      const om = ctx.pf(extras.allBoats[i].racer_assigned_motor_top_2_percent);
+      if (Number.isFinite(om) && om > myMotor) rank++;
+    }
+    return rank / 6;
+  }
+  function _recentWinRate(ctx) {
+    const helpers = ctx.helpers || {};
+    const racerDB = helpers.racerDB || globalThis.racerDB;
+    if (!racerDB || !racerDB[ctx.rid]) return 0;
+    const recent = racerDB[ctx.rid].recentResults;
+    if (!Array.isArray(recent) || recent.length < 5) return 0;
+    const slice = recent.slice(-10);
+    let wins = 0;
+    for (let i = 0; i < slice.length; i++) {
+      if (slice[i] === 1) wins++;
+    }
+    return wins / slice.length;
+  }
+  var AVG_ST_CENTER = 0.17;
+  function _avgStAdv(ctx) {
+    const st = ctx.pf(ctx.boat.racer_average_start_timing);
+    if (!(st > 0)) return 0;
+    return Math.max(-1, Math.min(1, (AVG_ST_CENTER - st) * 10));
+  }
+  function _windTable(ctx) {
+    if (!ctx.weather) return 0;
+    const helpers = ctx.helpers || {};
+    const ratio = helpers.windLogRatio || globalThis.windLogRatio;
+    if (typeof ratio !== "function") return 0;
+    const ws = ctx.weather.wind_speed || ctx.weather.race_wind || 0;
+    const wd = ctx.weather.wind_direction || ctx.weather.race_wind_direction_number || 0;
+    return ratio(ctx.sid, ws, wd, ctx.course);
+  }
+  var FEATURE_PIPELINE = Object.freeze([
+    // v1 (index 0..11) — 既存重み互換のため順序維持
+    { name: "natWinPct", fn: (ctx) => ctx.pf(ctx.boat.racer_national_top_1_percent) / 10 },
+    { name: "motorRate", fn: (ctx) => ctx.pf(ctx.boat.racer_assigned_motor_top_2_percent) / 100 },
+    { name: "etRankNorm", fn: (ctx) => (ctx.etRank + 1) / 6 },
+    { name: "courseNorm", fn: (ctx) => ctx.course / 6 },
+    { name: "classNorm", fn: (ctx) => (ctx.boat.racer_class_number || 3) / 4 },
+    { name: "windCourse", fn: _windCourse },
+    { name: "racerCWR", fn: (ctx) => ctx.racerCWR || ctx.pf(ctx.boat.racer_national_top_1_percent) / 100 },
+    { name: "stRankNorm", fn: (ctx) => (ctx.stRank + 1) / 6 },
+    { name: "etComp", fn: _etComp },
+    { name: "formScore", fn: _formScore },
+    { name: "tiltAlign", fn: _tiltAlign },
+    { name: "stadCWR", fn: (ctx) => ctx.stadCWR },
+    // v2 (index 12..23) — 当初 weights=0 から学習開始
+    { name: "localWinPct", fn: (ctx) => ctx.pf(ctx.boat.racer_local_top_1_percent) / 10 },
+    { name: "localTop2Pct", fn: (ctx) => ctx.pf(ctx.boat.racer_local_top_2_percent) / 100 },
+    {
+      name: "weightZ",
+      fn: (ctx) => {
+        const w = ctx.pf(ctx.boat.racer_weight);
+        if (!w) return 0;
+        return Math.max(-3, Math.min(3, (w - 52) / 2));
+      }
+    },
+    {
+      name: "ageNorm",
+      fn: (ctx) => {
+        const a = ctx.pf(ctx.boat.racer_age);
+        if (!a) return 0.5;
+        return Math.max(0, Math.min(1, a / 60));
+      }
+    },
+    {
+      name: "weightAdjust",
+      fn: (ctx) => {
+        const myPv = ctx.myPv || {};
+        return ctx.pf(myPv.racer_adjust_weight != null ? myPv.racer_adjust_weight : myPv.racer_weight_adjustment) / 5;
+      }
+    },
+    { name: "tiltRaw", fn: (ctx) => ctx.tilt },
+    // ctx.tilt は既に pf 済
+    { name: "waveCourse", fn: _waveCourse },
+    { name: "tidePhaseCourse", fn: _tidePhaseCourse },
+    { name: "pairwiseH2H", fn: _pairwiseH2H },
+    { name: "classFieldSpread", fn: _classFieldSpread },
+    { name: "motorFieldRank", fn: _motorFieldRank },
+    { name: "recentWinRate", fn: _recentWinRate },
+    // v3 (index 24, 25)
+    { name: "avgStAdv", fn: _avgStAdv },
+    { name: "windTable", fn: _windTable }
+  ]);
+  function buildL2Features(boat, preview, weather, etRank, stRank, sid, helpers, extras) {
+    const h = helpers || {};
+    const pf = h.pf || ((v) => parseFloat(v) || 0);
+    const course = preview && preview.racer_course_number != null ? preview.racer_course_number : preview ? preview.racer_boat_number : boat.racer_boat_number;
+    const rid = boat.racer_number || 0;
+    const racerCWR = h.getRacerCourseWinRate ? h.getRacerCourseWinRate(rid, course) : null;
+    const stadCWR = h.getStadiumCourseWinRate ? h.getStadiumCourseWinRate(String(sid), course) : 0;
+    const myPv = preview || {};
+    const st = myPv.racer_start_timing != null ? pf(myPv.racer_start_timing) : 99;
+    const tilt = myPv.racer_tilt_adjustment != null ? pf(myPv.racer_tilt_adjustment) : pf(myPv.racer_tilt);
+    const form = h.getRacerForm ? h.getRacerForm(rid) : null;
+    const ctx = {
+      boat,
+      preview,
+      weather,
+      etRank,
+      stRank,
+      sid,
+      course,
+      rid,
+      racerCWR,
+      stadCWR,
+      myPv,
+      st,
+      tilt,
+      form,
+      pf,
+      helpers: h,
+      extras: extras || null
+    };
+    const out = new Array(FEATURE_PIPELINE.length);
+    for (let i = 0; i < FEATURE_PIPELINE.length; i++) {
+      const v = FEATURE_PIPELINE[i].fn(ctx);
+      out[i] = Number.isFinite(v) ? v : 0;
+    }
+    return out;
+  }
+  globalThis.FEATURE_VERSION = FEATURE_VERSION;
+  globalThis.FEATURE_DIM_FEATURES = FEATURE_DIM_FEATURES;
+  globalThis.FEATURE_PIPELINE = FEATURE_PIPELINE;
+  globalThis.buildL2Features = buildL2Features;
+  globalThis.getL2Features = function(boat, preview, weather, etRank, stRank, sid, extras) {
+    return buildL2Features(
+      boat,
+      preview,
+      weather,
+      etRank,
+      stRank,
+      sid,
+      {
+        pf: typeof globalThis.pf === "function" ? globalThis.pf : null,
+        getRacerCourseWinRate: globalThis.getRacerCourseWinRate,
+        getStadiumCourseWinRate: globalThis.getStadiumCourseWinRate,
+        getRacerForm: globalThis.getRacerForm,
+        pairwiseScore: globalThis.pairwiseScore,
+        classifyTidePhase: globalThis.classifyTidePhase,
+        tideData: globalThis.tideData,
+        racerDB: globalThis.racerDB,
+        windLogRatio: globalThis.windLogRatio
+      },
+      extras
+    );
+  };
+})();
+
+/* BUILD:FEATURES:END */
 
 
 /* BUILD:REPORTING_DEGRADED_BANNER:START */
@@ -4977,6 +5244,9 @@ async function loadGBDTModel(){
     if(!resp.ok) return null;
     var json = await resp.json();
     if(!json || json.schema !== 'br_gbdt_v1') return null;
+    // 2026-11-30: 木が 1 本も無いモデル（学習 0 件の置き場。今の data/db/gbdt_model.json）は、何も言わずに使わない。
+    //   特徴量が 26 個になり、置き場の feature_dim (24) と合わないので、そのままだと起動のたびに警告が出る。
+    if(!Array.isArray(json.trees) || json.trees.length === 0) return null;
     if(json.feature_dim !== FEATURE_DIM){
       console.warn('[gbdt] feature_dim mismatch — ignoring model', json.feature_dim, '!=', FEATURE_DIM);
       return null;
@@ -6240,8 +6510,10 @@ async function loadDeferredData(rawPrograms, rawPreviews){
     if(rawPreviews) learnExhibitionStatsFromPreviews(rawPreviews);
     if(rawPreviews && rawPrograms) learnRacerStFromPreviews(rawPreviews, rawPrograms);
     if(resultData) learnEntryPatternFromResults(resultData);
-    if(resultData) learnSeriesAndPairwiseFromResults(resultData);
     await learnFromResults();              // PE-9: async + yield
+    // 2026-11-30: 対戦成績の学習は L2 の学習の後。先に行うと、L2 が学習する時の特徴量 (pairwiseH2H) に、
+    //   そのレース自身の着順が入る（リーク。再生では、この項目の重みが 0 → +0.7〜1.0 に育った）。
+    if(resultData) learnSeriesAndPairwiseFromResults(resultData);
     // 2026-11-20: DB への結果反映は学習の後（_applyResultsRaw と同じ理由）
     if(resultData) updateDBFromResults(resultData, programData);
     updateHistoryWithResults();

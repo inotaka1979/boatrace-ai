@@ -254,6 +254,10 @@ REST_ONLY_BUILD_MARKERS = {
     'ANALYSIS_PREDICT_PROGRAM',
     # L2 / scoring helpers — レース詳細 / 学習 / 設定でしか呼ばれない
     'ANALYSIS_L2_FEATURES',
+    # 2026-11-30: L2 の特徴量の一覧 (src/utils/features.js)。呼ぶのは予想・学習（どれも rest）だけで、起動時には要らない。
+    #   critical に入っていたのは、l2_features.js の旧 getL2Features より先に定義するためだった（旧版は 2026-08-11 に
+    #   getL2FeaturesV1 へ改名済みで、もう上書きされない）。critical を約 5KB 空ける（99,731 → 94,560B）。
+    'FEATURES',
     # 学習バッチ (results 受信時のみ) — critical 起動には不要
     'ANALYSIS_LEARNING',
     # マクール風 結果一覧ビュー — 場一覧の「結果」トグル選択時のみ。critical 起動には不要。

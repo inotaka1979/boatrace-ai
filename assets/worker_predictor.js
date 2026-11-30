@@ -85,10 +85,10 @@ var DEFAULT_COURSE_TECHNIQUE={
   5:{nige:0,sashi:0.10,makuri:0.45,makuriSashi:0.30,nuki:0.10,megumare:0.05},
   6:{nige:0,sashi:0.15,makuri:0.35,makuriSashi:0.30,nuki:0.10,megumare:0.10}
 };
-var L2_INIT_WEIGHTS=[3.0,1.5,-1.0,0,-1.5,0.5,4.0,-0.8,1.0,1.5,0.3,3.5,0,0,0,0,0,0,0,0,0,0,0,0];
+var L2_INIT_WEIGHTS=[2.69,0.55,-0.59,0.35,-0.46,0.03,0.64,-0.09,0.01,0.25,0.04,-0.22,-0.08,0.54,0.01,-0.51,0.04,0.24,0.32,0,0,0,-0.17,0.38,0.59,0.48];
 var L2_BIAS=0;
-var L2_LR0       = 0.05;
-var L2_LR_TAU    = 5000;
+var L2_LR0       = 0.0024;
+var L2_LR_TAU    = 100000;
 var L2_LAMBDA    = 1e-4;
 var L2_KEY_LIMIT = 10000;
 var COURSE_LOG_PRIOR = [
@@ -100,9 +100,9 @@ var COURSE_LOG_PRIOR = [
   Math.log(COURSE_WIN_RATE[6]||0.02)
 ];
 var L1_TEMPERATURE = 25;
-var L1_COURSE_PRIOR_WEIGHT = 0.6;
-var MODEL_VERSION = 3;
-var FEATURE_DIM = 24;
+var L1_COURSE_PRIOR_WEIGHT = 0.3;
+var MODEL_VERSION = 4;
+var FEATURE_DIM = 26;
 var TUNING = Object.freeze({
   // レースタイプ判定（top1 確率 / top2 累積 / 環境ペナルティ）
   // FIX: 旧しきい値 (top1>0.40, top2>0.55, top1<0.25) ではボートレース 1コース
@@ -919,14 +919,41 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
     var dir = isTailWind(d) ? "tail" : isHeadWind(d) ? "head" : d === 16 || d <= 2 ? "right" : d >= 8 && d <= 10 ? "left" : "";
     return dir ? dir + (s <= 4 ? "34" : "5") : null;
   }
-  function windScoreDelta(sid, ws, wd, course) {
+  function _windTableValue(sid, ws, wd, course) {
     var bi = WIND_SCORE_BUCKETS.indexOf(windBucketKey(ws, wd));
     var id = parseInt(sid, 10);
     var rows = WIND_SCORE_TABLE[id >= 1 && id <= 24 ? id : 0];
     var v = rows && rows[bi] ? rows[bi][course - 1] : 0;
-    if (typeof v !== "number" || !Number.isFinite(v)) return 0;
+    return typeof v === "number" && Number.isFinite(v) ? v : 0;
+  }
+  function windScoreDelta(sid, ws, wd, course) {
+    var v = _windTableValue(sid, ws, wd, course);
     var temp = typeof L1_TEMPERATURE === "number" && L1_TEMPERATURE > 0 ? L1_TEMPERATURE : 15;
     return temp * v / WIND_SCORE_UNIT;
+  }
+  function windLogRatio(sid, ws, wd, course) {
+    return _windTableValue(sid, ws, wd, course) / WIND_SCORE_UNIT;
+  }
+  function l1ProbsFromScores(l1scores) {
+    var temp = typeof L1_TEMPERATURE === "number" && L1_TEMPERATURE > 0 ? L1_TEMPERATURE : 15;
+    var w = typeof L1_COURSE_PRIOR_WEIGHT === "number" ? L1_COURSE_PRIOR_WEIGHT : 0;
+    var logits = l1scores.map(function(s) {
+      var c = s.course >= 1 && s.course <= 6 ? s.course : s.boat;
+      return s.score / temp + (w ? w * (COURSE_LOG_PRIOR[c - 1] || 0) : 0);
+    });
+    var mx = Math.max.apply(null, logits);
+    var total = logits.reduce(function(a, z) {
+      return a + Math.exp(z - mx);
+    }, 0);
+    return logits.map(function(z) {
+      return Math.exp(z - mx) / total;
+    });
+  }
+  var L1_BLEND_WEIGHT = 0.05;
+  function blendL1L2(l1probs, l2probs) {
+    return l1probs.map(function(p, i) {
+      return L1_BLEND_WEIGHT * p + (1 - L1_BLEND_WEIGHT) * l2probs[i];
+    });
   }
   function windBucketLabel(key) {
     var m = /^(tail|head|right|left)/.exec(String(key || ""));
@@ -1127,6 +1154,7 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
   globalThis.tideScore = tideScore;
   globalThis.windBucketKey = windBucketKey;
   globalThis.windScoreDelta = windScoreDelta;
+  globalThis.windLogRatio = windLogRatio;
   globalThis.windBucketLabel = windBucketLabel;
   globalThis.previewRanks = previewRanks;
   globalThis.exhibitionTimeOf = exhibitionTimeOf;
@@ -1140,6 +1168,9 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
   globalThis.raceFrames = raceFrames;
   globalThis.frameOfBoat = frameOfBoat;
   globalThis.previewWithoutBoats = previewWithoutBoats;
+  globalThis.l1ProbsFromScores = l1ProbsFromScores;
+  globalThis.blendL1L2 = blendL1L2;
+  globalThis.L1_BLEND_WEIGHT = L1_BLEND_WEIGHT;
   var WIND_NOTE_RISK = -2;
   var WIND_NOTE_REASON = 3;
   function scoreBoatV2(boat, preview, weather, allBoats, allPreviews, sid, predictedEntries, rno) {
@@ -1957,19 +1988,7 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
       var s = scoreBoatV2(b, pv, weather, boats, preview, sid, predictedEntries, raceNum);
       l1scores.push(s);
     });
-    var _l1T = typeof L1_TEMPERATURE === "number" && L1_TEMPERATURE > 0 ? L1_TEMPERATURE : 15;
-    var _l1B = typeof L1_COURSE_PRIOR_WEIGHT === "number" ? L1_COURSE_PRIOR_WEIGHT : 0;
-    var l1logits = l1scores.map(function(s) {
-      var c = s.course >= 1 && s.course <= 6 ? s.course : s.boat;
-      return s.score / _l1T + (_l1B ? _l1B * (COURSE_LOG_PRIOR[c - 1] || 0) : 0);
-    });
-    var _l1max = Math.max.apply(null, l1logits);
-    var l1total = l1logits.reduce(function(a, z) {
-      return a + Math.exp(z - _l1max);
-    }, 0);
-    var l1probs = l1logits.map(function(z) {
-      return Math.exp(z - _l1max) / l1total;
-    });
+    var l1probs = l1ProbsFromScores(l1scores);
     var _stRk = preview && preview.boats ? previewRanks(preview.boats, exhibitionStOf) : null;
     var stRanks = _stRk ? _stRk.rank : {};
     var features6 = boats.map(function(b) {
@@ -2006,21 +2025,14 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
       } catch (_e) {
       }
     }
-    var _BLEND = typeof TUNING !== "undefined" && TUNING.BLEND ? TUNING.BLEND : { N0_PRERACE: 300, ALPHA_MIN: 0.05, ALPHA_MAX: 1 };
-    var _n = typeof l2trainStep === "number" && Number.isFinite(l2trainStep) && l2trainStep > 0 ? l2trainStep : 0;
-    var alpha = _BLEND.N0_PRERACE / (_BLEND.N0_PRERACE + _n);
-    if (alpha < _BLEND.ALPHA_MIN) alpha = _BLEND.ALPHA_MIN;
-    if (alpha > _BLEND.ALPHA_MAX) alpha = _BLEND.ALPHA_MAX;
-    var beta = 1 - alpha;
+    var mixed = blendL1L2(l1probs, l2probs);
     var finalProbs = boats.map(function(b) {
       var l1s = l1scores.find(function(s) {
         return s.boat === b.racer_boat_number;
       });
-      var idx = boats.indexOf(b);
-      var fp2 = alpha * l1probs[idx] + beta * l2probs[idx];
       return {
         boat: b.racer_boat_number,
-        prob: fp2,
+        prob: mixed[boats.indexOf(b)],
         score: l1s.score,
         course: l1s.course,
         etRank: l1s.etRank,
@@ -2213,8 +2225,8 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
   globalThis.ODDS_STALE_EV_MIN = ODDS_STALE_EV_MIN;
   globalThis.predictRace = predictRace;
 
-  const FEATURE_VERSION = 2;
-  const FEATURE_DIM_FEATURES = 24;
+  const FEATURE_VERSION = 3;
+  const FEATURE_DIM_FEATURES = 26;
   function _windCourse(ctx) {
     if (!ctx.weather) return 0;
     const ws = ctx.weather.wind_speed || ctx.weather.race_wind || 0;
@@ -2325,6 +2337,21 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
     }
     return wins / slice.length;
   }
+  const AVG_ST_CENTER = 0.17;
+  function _avgStAdv(ctx) {
+    const st = ctx.pf(ctx.boat.racer_average_start_timing);
+    if (!(st > 0)) return 0;
+    return Math.max(-1, Math.min(1, (AVG_ST_CENTER - st) * 10));
+  }
+  function _windTable(ctx) {
+    if (!ctx.weather) return 0;
+    const helpers = ctx.helpers || {};
+    const ratio = helpers.windLogRatio || globalThis.windLogRatio;
+    if (typeof ratio !== "function") return 0;
+    const ws = ctx.weather.wind_speed || ctx.weather.race_wind || 0;
+    const wd = ctx.weather.wind_direction || ctx.weather.race_wind_direction_number || 0;
+    return ratio(ctx.sid, ws, wd, ctx.course);
+  }
   const FEATURE_PIPELINE = Object.freeze([
     // v1 (index 0..11) — 既存重み互換のため順序維持
     { name: "natWinPct", fn: (ctx) => ctx.pf(ctx.boat.racer_national_top_1_percent) / 10 },
@@ -2372,7 +2399,10 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
     { name: "pairwiseH2H", fn: _pairwiseH2H },
     { name: "classFieldSpread", fn: _classFieldSpread },
     { name: "motorFieldRank", fn: _motorFieldRank },
-    { name: "recentWinRate", fn: _recentWinRate }
+    { name: "recentWinRate", fn: _recentWinRate },
+    // v3 (index 24, 25)
+    { name: "avgStAdv", fn: _avgStAdv },
+    { name: "windTable", fn: _windTable }
   ]);
   function buildL2Features(boat, preview, weather, etRank, stRank, sid, helpers, extras) {
     const h = helpers || {};
@@ -2431,7 +2461,8 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
         pairwiseScore: globalThis.pairwiseScore,
         classifyTidePhase: globalThis.classifyTidePhase,
         tideData: globalThis.tideData,
-        racerDB: globalThis.racerDB
+        racerDB: globalThis.racerDB,
+        windLogRatio: globalThis.windLogRatio
       },
       extras
     );

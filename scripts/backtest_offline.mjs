@@ -35,8 +35,14 @@
  * ★オッズ★ 「締切直前の最終オッズ」を使うため、実際にはこの価格で買えない。
  *   ROI は楽観側にバイアスする (oddsNote に明記)。
  *
- * ★L2★ 本 CLI は L2 オンライン学習を再現しない (l2trainStep=0 のまま = alpha≈1,
- *   L1 単独)。これも modelNote に明記する。
+ * ★L2★ 2026-11-30 から、予想は初めから「L1 5% + L2 95%」（L2 は配った重み L2_INIT_WEIGHTS）。本 CLI は、
+ *   --l2 を付けない限り端末の L2 学習を再現しない（重みは配った値のまま）。L1 だけを見る時は --l1-only。
+ *   それまでは l2trainStep=0 = alpha≈1 で、何も付けなければ L1 単独だった。
+ *
+ * ★本番との違い★ 本 CLI の racerDB は、アーカイブの結果から積んだ直近の着順だけで、選手のコース別成績
+ *   （期別成績 = data/db/racerDB.json。本番では起動時に入る）を持たない。本番の採点は「選手のコース別 1 着率」の枝を
+ *   通るので、ここで測った L1 は本番の L1 と同じではない（2026-11-20 の L1 の当てはめは、この状態で行っていた。
+ *   docs/BACKTEST.md「学習の層の最初の重み」）。
  */
 
 'use strict';
@@ -52,7 +58,7 @@ const { makeCtx } = require('./tests/_vm_harness.js');
 
 // ---------- args ----------
 function parseArgs(argv) {
-  const a = { archive: 'data/archive', out: null, leak: false, l2: false, l1Temp: null, l1Prior: null, fitL1: false, split: null };
+  const a = { archive: 'data/archive', out: null, leak: false, l2: false, l1Only: false, l1Temp: null, l1Prior: null, fitL1: false, split: null };
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i];
     if (t === '--from') a.from = argv[++i];
@@ -62,6 +68,8 @@ function parseArgs(argv) {
     else if (t === '--leak') a.leak = true;
     // 2026-11-20: L2 オンライン学習を日ごとに再現する（前日までの結果で学習 → 当日を予測）
     else if (t === '--l2') a.l2 = true;
+    // 2026-11-30: L1（ルールの採点）だけの確率で評価する（L2 と混ぜない）。--fit-l1 は常にこの状態で当てはめる
+    else if (t === '--l1-only') a.l1Only = true;
     // 2026-11-20: L1 確率変換のパラメータを上書き / 当てはめ
     else if (t === '--l1-temp') a.l1Temp = parseFloat(argv[++i]);
     else if (t === '--l1-prior') a.l1Prior = parseFloat(argv[++i]);
@@ -283,6 +291,8 @@ async function runOnce(args, dates, opts) {
   ctx._yieldToMain = async () => {};
   if (o.l1Temp != null && Number.isFinite(o.l1Temp)) ctx.L1_TEMPERATURE = o.l1Temp;
   if (o.l1Prior != null && Number.isFinite(o.l1Prior)) ctx.L1_COURSE_PRIOR_WEIGHT = o.l1Prior;
+  // L1 だけ: 混ぜる関数 (score_helpers.js の blendL1L2) を「L1 をそのまま返す」に差し替える
+  if (o.l1Only) ctx.blendL1L2 = (l1) => l1.slice();
   const courseWinRate = ctx.COURSE_WIN_RATE;
   const probRows = [];
 
@@ -386,6 +396,7 @@ async function runOnce(args, dates, opts) {
     daysUsed, racesScored,
     leak: args.leak,
     l2: !!o.l2,
+    l1Only: !!o.l1Only,
     l1: { temperature: ctx.L1_TEMPERATURE, coursePriorWeight: ctx.L1_COURSE_PRIOR_WEIGHT },
     l2trainStep: ctx.l2trainStep,
     strategies,
@@ -405,7 +416,10 @@ async function runOnce(args, dates, opts) {
       ? 'LEAK MODE: 当日結果を予測前に DB へ畳み込んでいる。ROI は無効 (未来情報リーク)。'
       : o.l2
         ? 'racerDB/stadiumDB と L2 は前日以前の結果のみで学習 (forward-chain)。'
-        : 'racerDB/stadiumDB は前日以前の結果のみで構築 (forward-chain)。L2 オンライン学習は未再現 (l2trainStep=0, alpha≈1 = L1 単独)。--l2 で再現。',
+        : 'racerDB/stadiumDB は前日以前の結果のみで構築 (forward-chain)。' + (o.l1Only
+          ? 'L1（ルールの採点）だけの確率 (--l1-only)。'
+          : 'L2 は配った重みのまま（端末の学習は未再現。--l2 で再現）。最終の確率 = L1 5% + L2 95%。')
+          + ' 選手のコース別成績（期別成績）は入れていない = 本番の入力とは違う。',
     oddsNote: '締切直前の最終オッズを使用。実際にはこの価格で買えないため ROI は楽観側にバイアスする。',
     verdict: verdict(strategies),
   };
@@ -424,14 +438,15 @@ async function fitL1(args, dates) {
   const grid = [];
   for (const T of FIT_TEMPS) {
     for (const B of FIT_PRIORS) {
-      const r = await runOnce(args, train, { l1Temp: T, l1Prior: B, calibOnly: true, l2: args.l2 });
+      const r = await runOnce(args, train, { l1Temp: T, l1Prior: B, calibOnly: true, l1Only: true });
       grid.push({ T, B, logLoss: r.probability.model.logLoss, n: r.probability.model.n });
     }
   }
   grid.sort((a, b) => a.logLoss - b.logLoss);
   const best = grid[0];
-  const testCur = await runOnce(args, test, { l2: args.l2 });
-  const testBest = await runOnce(args, test, { l1Temp: best.T, l1Prior: best.B, l2: args.l2 });
+  // 2026-11-30: L1 の定数の当てはめなので、L1 だけの確率で比べる（L2 と混ぜると、L1 の定数はほとんど効かない）
+  const testCur = await runOnce(args, test, { l1Only: true });
+  const testBest = await runOnce(args, test, { l1Temp: best.T, l1Prior: best.B, l1Only: true });
   return {
     split, trainDays: train.length, testDays: test.length,
     grid,
@@ -446,12 +461,12 @@ async function fitL1(args, dates) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args.from || !args.to) {
-    console.error('usage: node scripts/backtest_offline.mjs --from YYYYMMDD --to YYYYMMDD [--archive dir] [--out file] [--leak] [--l2] [--l1-temp T --l1-prior B] [--fit-l1 [--split YYYYMMDD]]');
+    console.error('usage: node scripts/backtest_offline.mjs --from YYYYMMDD --to YYYYMMDD [--archive dir] [--out file] [--leak] [--l2] [--l1-only] [--l1-temp T --l1-prior B] [--fit-l1 [--split YYYYMMDD]]');
     process.exit(2);
   }
   const dates = datesInRange(args.from, args.to).filter((d) => loadDay(args.archive, d));
   if (!dates.length) { console.error('\n[backtest] no archive days found in ' + args.archive + ' for range'); process.exit(3); }
-  const out = args.fitL1 ? await fitL1(args, dates) : await runOnce(args, dates, { l2: args.l2, l1Temp: args.l1Temp, l1Prior: args.l1Prior });
+  const out = args.fitL1 ? await fitL1(args, dates) : await runOnce(args, dates, { l2: args.l2, l1Only: args.l1Only, l1Temp: args.l1Temp, l1Prior: args.l1Prior });
   const json = JSON.stringify(out, null, 2);
   if (args.out) { fs.mkdirSync(path.dirname(args.out), { recursive: true }); fs.writeFileSync(args.out, json + '\n'); }
   if (args.fitL1) printFit(out); else printSummary(out);

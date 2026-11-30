@@ -9,6 +9,13 @@
 //         pairwise H2H / class 分散 / motor 順位 / 直近 form / 当地2連率
 //   既存 12 weights は MIGRATIONS[3] で 24 にゼロパディング、追加 12 weights=0 開始。
 //
+// 2026-11-30 (v3): 24 → 26 次元（docs/BACKTEST.md「学習の層の最初の重み」）。
+//   - avgStAdv: 選手の平均 ST（番組表の racer_average_start_timing）。それまで予想のどこにも入っていなかった。
+//   - windTable: 風の表（場 × 風の区分 × コース。score_helpers.js の windLogRatio）。L1 の採点には 2026-11-29 から
+//     入っているが、L1 と L2 の混ぜ方を「L1 は 5%」に固定したので、L2 にも入れないと最終の確率にほとんど効かない。
+//   重みは assets/app.js の L2_INIT_WEIGHTS（26 個とも過去のレースで当てはめた値）。保存済みの重みは MIGRATIONS[7] で消す。
+//   このファイルは 2026-11-30 から rest（scripts/split_app.py の REST_ONLY_BUILD_MARKERS）。起動時には読まれない。
+//
 // 特徴量を追加する場合:
 //   1) FEATURE_PIPELINE に {name, fn(ctx)} を append
 //   2) FEATURE_VERSION を bump（既存 L2 重みは migration が必要になる）
@@ -21,8 +28,8 @@
 
 'use strict';
 
-const FEATURE_VERSION = 2; // spec を変更したら bump
-const FEATURE_DIM_FEATURES = 24; // FEATURE_PIPELINE.length と一致
+const FEATURE_VERSION = 3; // spec を変更したら bump
+const FEATURE_DIM_FEATURES = 26; // FEATURE_PIPELINE.length と一致
 
 // ── 内部ヘルパ（spec から呼ばれる）──────────────────────────
 function _windCourse(ctx) {
@@ -159,6 +166,29 @@ function _recentWinRate(ctx) {
   return wins / slice.length;
 }
 
+// ── v3 追加: 選手の平均 ST（番組表の値。速い = 正）
+//   全選手の平均は 0.166・標準偏差 0.024（2026-06〜11 の番組表）。0.17 を 0 とし、0.1 秒の差を 1 にする（±1 で打ち切り）。
+//   値の無い選手（新人など。全体の 2%）は 0 = 平均と同じ扱い。
+const AVG_ST_CENTER = 0.17;
+function _avgStAdv(ctx) {
+  const st = ctx.pf(ctx.boat.racer_average_start_timing);
+  if (!(st > 0)) return 0;
+  return Math.max(-1, Math.min(1, (AVG_ST_CENTER - st) * 10));
+}
+
+// ── v3 追加: 風の表（その場・その風の区分での、そのコースの 1 着率の変わり方 = ln(その風の時 ÷ 場の平均)）
+//   L1 の採点 (score_boat.js) が足しているのと同じ表・同じ読み方（風速と風向の番号）。気象が届いていない時は 0。
+//   向かい風だけを見る windCourse（index 5）と違い、追い風・横風・弱い風の日も、場ごと・コースごとの値を持つ。
+function _windTable(ctx) {
+  if (!ctx.weather) return 0;
+  const helpers = ctx.helpers || {};
+  const ratio = helpers.windLogRatio || globalThis.windLogRatio;
+  if (typeof ratio !== 'function') return 0;
+  const ws = ctx.weather.wind_speed || ctx.weather.race_wind || 0;
+  const wd = ctx.weather.wind_direction || ctx.weather.race_wind_direction_number || 0;
+  return ratio(ctx.sid, ws, wd, ctx.course);
+}
+
 // ── 特徴量 spec（順序厳守）──────────────────────────────
 const FEATURE_PIPELINE = Object.freeze([
   // v1 (index 0..11) — 既存重み互換のため順序維持
@@ -210,6 +240,9 @@ const FEATURE_PIPELINE = Object.freeze([
   { name: 'classFieldSpread', fn: _classFieldSpread },
   { name: 'motorFieldRank', fn: _motorFieldRank },
   { name: 'recentWinRate', fn: _recentWinRate },
+  // v3 (index 24, 25)
+  { name: 'avgStAdv', fn: _avgStAdv },
+  { name: 'windTable', fn: _windTable },
 ]);
 
 // ── 主エントリ: 旧 getL2Features と同一出力 (+ v2 特徴量) ─────
@@ -288,6 +321,7 @@ globalThis.getL2Features = function (boat, preview, weather, etRank, stRank, sid
       classifyTidePhase: globalThis.classifyTidePhase,
       tideData: globalThis.tideData,
       racerDB: globalThis.racerDB,
+      windLogRatio: globalThis.windLogRatio,
     },
     extras
   );

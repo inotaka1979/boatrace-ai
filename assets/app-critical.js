@@ -335,13 +335,24 @@ var DEFAULT_COURSE_TECHNIQUE={
 //   約 28 倍）。荒天レースで L1 が 1 号艇を最下位と評価しても L2 が 0.96 を返す主因。
 //   コースの主効果は prior が担い、courseNorm は 0 から学習で偏差を拾う設計にする。
 //   既存ユーザーの学習済み重みは migration 4 で index 3 を 0 に戻す。
-var L2_INIT_WEIGHTS=[3.0,1.5,-1.0,0,-1.5,0.5,4.0,-0.8,1.0,1.5,0.3,3.5,0,0,0,0,0,0,0,0,0,0,0,0];
+// 2026-11-30: 26 個とも、過去のレースで当てはめた値に替えた（それまでは手で置いた値 + 0）。
+//   当てはめ: 2026-07-16〜11-28 の 6 艇そろった 20,678 レース。本番と同じ入力（その時点の期別成績・直近 45 日の場の成績・
+//   直近の着順・上流の展示と気象）をアプリの実物の getL2Features に通した特徴量に、条件付きロジット
+//   （オフセット = コースの事前分布 = l2Predict と同じ式、正則化 = 端末の学習と同じ強さ）を当てはめた。
+//   当てはめ直す時は scripts/fit_l2_weights.mjs（features → fit。最後の行が、この配列）。
+//   手で置いた値は、単独では検証期間の logloss 2.01（コース別 1 着率の表 1.36 より悪い）で、端末が数千レース学習するまで
+//   予想を悪くしていた。入れたばかりの端末と長く使った端末の差を無くすのが目的（docs/BACKTEST.md「学習の層の最初の重み」）。
+//   並びは src/utils/features.js の FEATURE_PIPELINE（末尾の 2 つ = 平均 ST・風の表）。0 の 3 つ = 潮 × コース
+//   （値が届いていない）・対戦成績（端末ごとの値）・級のばらつき（レース内で同じ値）。小数 2 桁（標準誤差は 0.02〜0.14）。
+var L2_INIT_WEIGHTS=[2.69,0.55,-0.59,0.35,-0.46,0.03,0.64,-0.09,0.01,0.25,0.04,-0.22,-0.08,0.54,0.01,-0.51,0.04,0.24,0.32,0,0,0,-0.17,0.38,0.59,0.48];
 var L2_BIAS=0;
-var L2_LR=0.01;
 
 // PB-2: 学習則ハイパーパラメータ（LR decay + L2 正則化）
-var L2_LR0       = 0.05;     // 初期 LR（旧固定値 0.01 より高めに、decay と組合せ）
-var L2_LR_TAU    = 5000;     // LR 半減のスケール: lr = LR0 / (1 + t/TAU)
+// 2026-11-30: 学習率を 0.05 / (1 + t/5000) → 0.0024 / (1 + t/100000) に下げた。配った重みは約 2 万レースで当てはめた値で、
+//   端末の学習（t = その端末が学習したレース数。0 から）はその続き。それまでの速さ（0.01 前後）で学習を続けると、
+//   検証期間の logloss は学習しない時より 0.0007 悪く、この速さなら 0.0002 良い（どちらも誤差の範囲。docs/BACKTEST.md）。
+var L2_LR0       = 0.0024;   // 学習率の初めの値
+var L2_LR_TAU    = 100000;   // lr = LR0 / (1 + t/TAU)
 var L2_LAMBDA    = 1e-4;     // L2 正則化係数（重み暴走防止）
 var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨て）
 
@@ -349,7 +360,7 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
 "use strict";
 (() => {
   // ../src/utils/safe_storage.js
-  var FEATURE_DIM = 24;
+  var FEATURE_DIM = 26;
   var ERROR_BUF_MAX = 100;
   var STORAGE_KEYS = Object.freeze({
     SCHEMA_VERSION: "boatrace_schema_version",
@@ -634,7 +645,15 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
     }
   }
   var SCHEMA_KEY = "boatrace_schema_version";
-  var CURRENT_SCHEMA = 6;
+  function _lsRemoveAll(keys) {
+    keys.forEach(function(k) {
+      try {
+        localStorage.removeItem(k);
+      } catch (_) {
+      }
+    });
+  }
+  var CURRENT_SCHEMA = 7;
   var MIGRATIONS = {
     // v1→v2: P0-3 で追加した kpiMode のデフォルト値を settings に流し込む
     2: function() {
@@ -711,17 +730,22 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
     //   保存済みの校正 (Platt / 場別 Platt / isotonic) は旧 L1 の確率に当てはめたもので、新しい確率に
     //   掛けるとかえって歪む。identity に戻し、新モデルの予想 (model_v=2) が溜まってから当てはめ直す。
     5: function() {
-      ["boatrace_platt", "boatrace_platt_perstadium", "boatrace_isotonic", "boatrace_calib_method"].forEach(function(k) {
-        try {
-          localStorage.removeItem(k);
-        } catch (_) {
-        }
-      });
+      _lsRemoveAll(["boatrace_platt", "boatrace_platt_perstadium", "boatrace_isotonic", "boatrace_calib_method"]);
     },
     // v5→v6 (2026-11-29): 風の採点を表に置き換え、展示が届く前の 1 号艇への加点を直した (MODEL_VERSION 3)。
     //   保存済みの校正は、直す前の確率に当てはめたものなので、v5 と同じく消す（model_v=3 の予想が溜まってから当てはめ直す）。
     6: function() {
       MIGRATIONS[5]();
+    },
+    // v6→v7 (2026-11-30): 学習の層 (L2) の最初の重みを、過去のレースで当てはめた値に替えた (MODEL_VERSION 4)。
+    //   端末に保存してある重みは消し、配った重みから学習をやり直す（学習回数・特徴量の統計も 0 から）。理由:
+    //     - 特徴量が 24 → 26 個になった（平均 ST・風の表）。
+    //     - それまでの端末の学習は、Web Worker に選手 DB が届く前に走ることがあり、その時は選手のコース別成績などが
+    //       空のまま重みを動かしていた（1 コースの艇を高く見すぎる重みになる。docs/history/2026-11-5.md）。
+    //   校正も、直す前の確率に当てはめたものなので消す（v5 と同じ）。学習済みのレースの控え (boatrace_learned) は残す。
+    7: function() {
+      MIGRATIONS[5]();
+      _lsRemoveAll(["boatrace_weights", "boatrace_trainstep", "boatrace_featurestats"]);
     }
   };
   function _runMigrations() {
@@ -1243,19 +1267,27 @@ var COURSE_LOG_PRIOR = [
 //     現行 T=15 / 重み 0   : 検証 logLoss 1.3613（コース勝率表 1.3563 に負け）、ROI(確率順 10 点) 0.695
 //     採用 T=25 / 重み 0.6 : 検証 logLoss 1.2732（勝率表との差 -0.083, 95%CI [-0.096, -0.069]）、ROI 0.752
 //   市場（単勝オッズ）1.134 にはまだ届かない。
+//   2026-11-30: 重みを 0.6 → 0.3 に当てはめ直した。上の当てはめは、選手のコース別成績 (racerDB.courseStats) が空の状態で
+//     行っていた。本番では data/db/racerDB.json（期別成績）が起動時に入り、採点が「選手のコース別 1 着率 × 25」の枝を通るので、
+//     コースの効果が二重に数えられ、1 コースの艇の確率が平均 0.69（実際の 1 着率 0.55）になっていた。
+//     本番と同じ DB で当てはめた結果（学習 07/16〜09/30・検証 10/01〜11/28 8,734 レース。L1 だけの logloss）:
+//       0.6 → 1.3096（1 コース 0.690）/ 0.3 → 1.2722（1 コース 0.582）。展示なしの点数でも 1.3050 → 1.2776。
+//     番組表だけの予想 (predict_program.js) も、同じ式にした（それまでは exp(score/15) で事前分布なし）。
 var L1_TEMPERATURE = 25;
-var L1_COURSE_PRIOR_WEIGHT = 0.6;
+var L1_COURSE_PRIOR_WEIGHT = 0.3;
 // 予想の生成モデルの版。履歴 (boatrace_history) の model_v に記録し、校正の当てはめは
 //   現行版の予想だけを使う（旧版の確率で fit した校正を新しい確率に掛けない）。
 //   1 = 2026-11-20 より前（記録なし）、2 = L1 確率変換の当てはめ後、
 //   3 = 2026-11-29: 風の採点を過去 3 年の集計の表に置き換え（wind_table.js）、展示が届く前のレースで 1 号艇に
 //       展示の加点が付いていたのを直した（score_helpers.js の previewRanks）。保存済みの校正は schema v6 で消す。
-var MODEL_VERSION = 3;
+//   4 = 2026-11-30: 学習の層 (L2) の最初の重みを当てはめた値に替え、平均 ST と風の表を足し（26 次元）、L1 との混ぜ方を固定し、
+//       コースの事前分布の重みを 0.3 にした。保存済みの重み・校正は schema v7 で消す。
+var MODEL_VERSION = 4;
 
 // PB-7: 特徴量 z-score 正規化用 rolling 統計（Welford's online algorithm）
 //   既定: mean=0, var=1 → z(x) ≈ x（identity）。学習が進むと真の z-score へ収束。
 //   ENABLE_ZSCORE が true で初めて適用される（既存重みとの整合性のため既定 OFF）
-var FEATURE_DIM = 24;
+var FEATURE_DIM = 26;
 // PJ Phase 致命バグ修正 (commit 55a3046) と同等の対処を再適用 (Epic 12 で再発したため)。
 //   _initFeatureStats() は split_app.py により rest bundle 側へ MOVE されるため、
 //   critical bundle の boot 時点 (rest 未 load) では ReferenceError → silent halt する。
@@ -1791,236 +1823,6 @@ window.addEventListener('unhandledrejection', function(e){
 
 /* BUILD:MATH:END */
 
-/* BUILD:FEATURES:START */
-"use strict";
-(() => {
-  // ../src/utils/features.js
-  var FEATURE_VERSION = 2;
-  var FEATURE_DIM_FEATURES = 24;
-  function _windCourse(ctx) {
-    if (!ctx.weather) return 0;
-    const ws = ctx.weather.wind_speed || ctx.weather.race_wind || 0;
-    const wd = ctx.weather.wind_direction || ctx.weather.race_wind_direction_number || 0;
-    const isHead = wd >= 11 && wd <= 15;
-    if (isHead && ctx.course === 1) return -ws / 10;
-    if (isHead && ctx.course >= 4) return ws / 20;
-    return 0;
-  }
-  function _etComp(ctx) {
-    if (ctx.etRank <= 1 && ctx.st > 0 && ctx.st <= 0.1) return 1;
-    if (ctx.etRank >= 4 && ctx.st >= 0.15) return -1;
-    return 0;
-  }
-  function _formScore(ctx) {
-    return ctx.form ? ctx.form.score / 10 : 0;
-  }
-  function _tiltAlign(ctx) {
-    const c = ctx.course, t = ctx.tilt;
-    if (c <= 2 && t <= -0.5) return 1;
-    if (c >= 4 && t >= 0.5) return 1;
-    if (c <= 2 && t >= 0.5 || c >= 4 && t <= -0.5) return -1;
-    return 0;
-  }
-  function _waveCourse(ctx) {
-    if (!ctx.weather) return 0;
-    const wh = ctx.weather.wave_height || ctx.weather.race_wave || 0;
-    if (ctx.course === 1) return -wh / 10;
-    if (ctx.course >= 4) return wh / 20;
-    return 0;
-  }
-  var TIDE_PHASE_COURSE_BIAS = Object.freeze({
-    high: [0, 0.1, 0.05, 0, -0.05, -0.1, -0.1],
-    low: [0, -0.1, -0.05, 0, 0.05, 0.1, 0.1],
-    rising: [0, 0.05, 0, 0, 0, -0.05, -0.05],
-    falling: [0, -0.05, 0, 0, 0, 0.05, 0.05]
-  });
-  function _tidePhaseCourse(ctx) {
-    const extras = ctx.extras;
-    if (!extras) return 0;
-    const helpers = ctx.helpers || {};
-    const classify = helpers.classifyTidePhase || globalThis.classifyTidePhase;
-    const tideData = helpers.tideData || globalThis.tideData;
-    if (typeof classify !== "function" || !tideData || !tideData.stadiums) return 0;
-    const entry = tideData.stadiums[String(ctx.sid)];
-    if (!entry || entry.type !== "saltwater") return 0;
-    const hour = extras.raceHour;
-    if (hour == null) return 0;
-    const phase = classify(entry, hour);
-    if (!phase) return 0;
-    const row = TIDE_PHASE_COURSE_BIAS[phase];
-    return row && row[ctx.course] || 0;
-  }
-  function _pairwiseH2H(ctx) {
-    const extras = ctx.extras;
-    if (!extras || !Array.isArray(extras.allBoats)) return 0;
-    const helpers = ctx.helpers || {};
-    const pwScore = helpers.pairwiseScore || globalThis.pairwiseScore;
-    if (typeof pwScore !== "function") return 0;
-    const oppRids = [];
-    for (let i = 0; i < extras.allBoats.length; i++) {
-      const ob = extras.allBoats[i];
-      const orid = ob && ob.racer_number;
-      if (orid && orid !== ctx.rid) oppRids.push(orid);
-    }
-    if (oppRids.length === 0) return 0;
-    const r = pwScore(ctx.rid, ctx.sid, oppRids);
-    return r && Number.isFinite(r.score) ? r.score / 2 : 0;
-  }
-  function _classFieldSpread(ctx) {
-    const extras = ctx.extras;
-    if (!extras || !Array.isArray(extras.allBoats) || extras.allBoats.length < 2) return 0;
-    const classes = [];
-    for (let i = 0; i < extras.allBoats.length; i++) {
-      const cn = extras.allBoats[i] && extras.allBoats[i].racer_class_number;
-      if (cn != null) classes.push(cn);
-    }
-    if (classes.length < 2) return 0;
-    let sum = 0;
-    for (let i = 0; i < classes.length; i++) sum += classes[i];
-    const mean = sum / classes.length;
-    let varSum = 0;
-    for (let i = 0; i < classes.length; i++) varSum += (classes[i] - mean) ** 2;
-    return Math.sqrt(varSum / classes.length) / 2;
-  }
-  function _motorFieldRank(ctx) {
-    const extras = ctx.extras;
-    if (!extras || !Array.isArray(extras.allBoats) || extras.allBoats.length < 2) return 0.5;
-    const myMotor = ctx.pf(ctx.boat.racer_assigned_motor_top_2_percent);
-    if (!Number.isFinite(myMotor) || myMotor === 0) return 0.5;
-    let rank = 1;
-    for (let i = 0; i < extras.allBoats.length; i++) {
-      const om = ctx.pf(extras.allBoats[i].racer_assigned_motor_top_2_percent);
-      if (Number.isFinite(om) && om > myMotor) rank++;
-    }
-    return rank / 6;
-  }
-  function _recentWinRate(ctx) {
-    const helpers = ctx.helpers || {};
-    const racerDB = helpers.racerDB || globalThis.racerDB;
-    if (!racerDB || !racerDB[ctx.rid]) return 0;
-    const recent = racerDB[ctx.rid].recentResults;
-    if (!Array.isArray(recent) || recent.length < 5) return 0;
-    const slice = recent.slice(-10);
-    let wins = 0;
-    for (let i = 0; i < slice.length; i++) {
-      if (slice[i] === 1) wins++;
-    }
-    return wins / slice.length;
-  }
-  var FEATURE_PIPELINE = Object.freeze([
-    // v1 (index 0..11) — 既存重み互換のため順序維持
-    { name: "natWinPct", fn: (ctx) => ctx.pf(ctx.boat.racer_national_top_1_percent) / 10 },
-    { name: "motorRate", fn: (ctx) => ctx.pf(ctx.boat.racer_assigned_motor_top_2_percent) / 100 },
-    { name: "etRankNorm", fn: (ctx) => (ctx.etRank + 1) / 6 },
-    { name: "courseNorm", fn: (ctx) => ctx.course / 6 },
-    { name: "classNorm", fn: (ctx) => (ctx.boat.racer_class_number || 3) / 4 },
-    { name: "windCourse", fn: _windCourse },
-    { name: "racerCWR", fn: (ctx) => ctx.racerCWR || ctx.pf(ctx.boat.racer_national_top_1_percent) / 100 },
-    { name: "stRankNorm", fn: (ctx) => (ctx.stRank + 1) / 6 },
-    { name: "etComp", fn: _etComp },
-    { name: "formScore", fn: _formScore },
-    { name: "tiltAlign", fn: _tiltAlign },
-    { name: "stadCWR", fn: (ctx) => ctx.stadCWR },
-    // v2 (index 12..23) — 当初 weights=0 から学習開始
-    { name: "localWinPct", fn: (ctx) => ctx.pf(ctx.boat.racer_local_top_1_percent) / 10 },
-    { name: "localTop2Pct", fn: (ctx) => ctx.pf(ctx.boat.racer_local_top_2_percent) / 100 },
-    {
-      name: "weightZ",
-      fn: (ctx) => {
-        const w = ctx.pf(ctx.boat.racer_weight);
-        if (!w) return 0;
-        return Math.max(-3, Math.min(3, (w - 52) / 2));
-      }
-    },
-    {
-      name: "ageNorm",
-      fn: (ctx) => {
-        const a = ctx.pf(ctx.boat.racer_age);
-        if (!a) return 0.5;
-        return Math.max(0, Math.min(1, a / 60));
-      }
-    },
-    {
-      name: "weightAdjust",
-      fn: (ctx) => {
-        const myPv = ctx.myPv || {};
-        return ctx.pf(myPv.racer_adjust_weight != null ? myPv.racer_adjust_weight : myPv.racer_weight_adjustment) / 5;
-      }
-    },
-    { name: "tiltRaw", fn: (ctx) => ctx.tilt },
-    // ctx.tilt は既に pf 済
-    { name: "waveCourse", fn: _waveCourse },
-    { name: "tidePhaseCourse", fn: _tidePhaseCourse },
-    { name: "pairwiseH2H", fn: _pairwiseH2H },
-    { name: "classFieldSpread", fn: _classFieldSpread },
-    { name: "motorFieldRank", fn: _motorFieldRank },
-    { name: "recentWinRate", fn: _recentWinRate }
-  ]);
-  function buildL2Features(boat, preview, weather, etRank, stRank, sid, helpers, extras) {
-    const h = helpers || {};
-    const pf = h.pf || ((v) => parseFloat(v) || 0);
-    const course = preview && preview.racer_course_number != null ? preview.racer_course_number : preview ? preview.racer_boat_number : boat.racer_boat_number;
-    const rid = boat.racer_number || 0;
-    const racerCWR = h.getRacerCourseWinRate ? h.getRacerCourseWinRate(rid, course) : null;
-    const stadCWR = h.getStadiumCourseWinRate ? h.getStadiumCourseWinRate(String(sid), course) : 0;
-    const myPv = preview || {};
-    const st = myPv.racer_start_timing != null ? pf(myPv.racer_start_timing) : 99;
-    const tilt = myPv.racer_tilt_adjustment != null ? pf(myPv.racer_tilt_adjustment) : pf(myPv.racer_tilt);
-    const form = h.getRacerForm ? h.getRacerForm(rid) : null;
-    const ctx = {
-      boat,
-      preview,
-      weather,
-      etRank,
-      stRank,
-      sid,
-      course,
-      rid,
-      racerCWR,
-      stadCWR,
-      myPv,
-      st,
-      tilt,
-      form,
-      pf,
-      helpers: h,
-      extras: extras || null
-    };
-    const out = new Array(FEATURE_PIPELINE.length);
-    for (let i = 0; i < FEATURE_PIPELINE.length; i++) {
-      const v = FEATURE_PIPELINE[i].fn(ctx);
-      out[i] = Number.isFinite(v) ? v : 0;
-    }
-    return out;
-  }
-  globalThis.FEATURE_VERSION = FEATURE_VERSION;
-  globalThis.FEATURE_DIM_FEATURES = FEATURE_DIM_FEATURES;
-  globalThis.FEATURE_PIPELINE = FEATURE_PIPELINE;
-  globalThis.buildL2Features = buildL2Features;
-  globalThis.getL2Features = function(boat, preview, weather, etRank, stRank, sid, extras) {
-    return buildL2Features(
-      boat,
-      preview,
-      weather,
-      etRank,
-      stRank,
-      sid,
-      {
-        pf: typeof globalThis.pf === "function" ? globalThis.pf : null,
-        getRacerCourseWinRate: globalThis.getRacerCourseWinRate,
-        getStadiumCourseWinRate: globalThis.getStadiumCourseWinRate,
-        getRacerForm: globalThis.getRacerForm,
-        pairwiseScore: globalThis.pairwiseScore,
-        classifyTidePhase: globalThis.classifyTidePhase,
-        tideData: globalThis.tideData,
-        racerDB: globalThis.racerDB
-      },
-      extras
-    );
-  };
-})();
-
-/* BUILD:FEATURES:END */
 
 /* BUILD:IDB:START */
 "use strict";
