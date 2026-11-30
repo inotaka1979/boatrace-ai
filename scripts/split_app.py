@@ -238,6 +238,8 @@ REST_ONLY_BUILD_MARKERS = {
     'ANALYSIS_SCORE_HELPERS',
     # 2026-11-29: 風による 1 着率の変化の表（自動生成。score_helpers の windScoreDelta が引く）
     'ANALYSIS_WIND_TABLE',
+    # 2026-12-01: 選手・モーター・場の成績の集計を読む関数（予想・学習だけが呼ぶ）
+    'ANALYSIS_FORM_STATE',
     # Platt scaling / featureStats は学習 (results 受信時) と設定画面のみで呼ばれる。
     'ANALYSIS_CALIBRATION',
     # Tier 3 (2026-05-24): GBDT runtime はレース予測時のみ呼ばれる
@@ -248,6 +250,8 @@ REST_ONLY_BUILD_MARKERS = {
     'REPORTING_DAILY_STATS',
     # 買い目生成 (PR-2) — レース詳細を開いた時のみ。critical 起動には不要。
     'ANALYSIS_BET_GENERATION',
+    # 2026-12-01: L2 の重みと 2 着・3 着の表（自動生成。予想だけが使う）
+    'ANALYSIS_L2_WEIGHTS',
     # predict 系はレース詳細を開いた時のみ。critical 起動には不要。
     'ANALYSIS_PREDICT_SCENARIOS',
     'ANALYSIS_PREDICT_RACE',

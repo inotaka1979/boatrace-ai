@@ -1,10 +1,14 @@
 /**
- * scripts/fit_l2_weights.mjs（学習の層 L2 の最初の重みを当てはめる道具。2026-11-30）
+ * scripts/fit_l2_weights.mjs（予想の重み src/analysis/l2_weights.js を、過去のレースで当てはめる道具。
+ * 2026-11-30。2026-12-01 に「コースごと・展示あり / 朝 ごとの重み」へ作り直した）
  *
- *   - 当てはめ（条件付きロジット）: 手で解ける例と一致する / 作ったデータから元の重みが戻る / 正則化 / レース内で差が付かない項目
  *   - 特徴量を作る時の入力が、本番と同じ作り方になっている（期別成績の写し方・場のコース別 1 着率・直近の着順）
- *   - その日の結果を、その日の特徴量に混ぜない / 期別成績は「使い始める日」から
- *   - 記録からの集計 (eval)
+ *   - アプリの実物を過去日に流す (features): 記録の形 / その日の結果を、その日の特徴量に混ぜない / 集計 (form) の渡し方・遅らせ方 /
+ *     朝（展示なし）/ 重みと表の差し替え / 特徴量のファイル (.f32)
+ *   - 当てはめ (fit-model): 記録の読み方 / 1 着・2 着・3 着のデータの作り方 / 作ったデータから元の重みが戻る / アプリの並び
+ *   - アプリのソースにする (emit) / 記録からの集計 (eval) / 引数
+ *
+ * 解き方（L-BFGS・コースごとの重み・まれな印）は test_clogit_bc.mjs。
  *
  *   node scripts/tests/test_fit_l2_weights.mjs
  */
@@ -13,13 +17,15 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..', '..');
 const require = createRequire(import.meta.url);
-const { makeCtx } = require('./_vm_harness.js');
+const { makeCtx, emptyForm } = require('./_vm_harness.js');
+const FU = require('../form_update.js');
 const tool = await import('../fit_l2_weights.mjs');
 
 let pass = 0, fail = 0;
@@ -29,6 +35,11 @@ function t(name, fn) {
 }
 const near = (a, b, msg, eps) => assert.ok(Math.abs(a - b) < (eps || 1e-9), (msg || '') + ' got ' + a + ' / want ' + b);
 const QUIET = { log() {}, warn() {}, error() {}, info() {}, debug() {} };
+const realConsole = globalThis.console;
+function quietly(fn) {
+  globalThis.console = QUIET;
+  try { return fn(); } finally { globalThis.console = realConsole; }
+}
 
 // 乱数（種を決める。テストのたびに同じ列）
 function rng(seed) {
@@ -40,136 +51,20 @@ function rng(seed) {
     return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
   };
 }
+const softmax = (u) => { const m = Math.max(...u); const e = u.map((v) => Math.exp(v - m)); const s = e.reduce((a, b) => a + b, 0); return e.map((v) => v / s); };
 
 console.log('[定数はアプリと同じ]');
 const app = makeCtx();
-t('コースの事前分布と、正則化の強さ（L2_LAMBDA × 6 艇）', () => {
+const NB = app.L2_NB, HEAD = app.L2_HEAD, DIM = app.L2_DIM;
+t('コースの事前分布・重みの数・正則化の強さ', () => {
   [1, 2, 3, 4, 5, 6].forEach((c, i) => assert.strictEqual(tool.COURSE_WIN_RATE[i], app.COURSE_WIN_RATE[c], 'コース ' + c));
   tool.COURSE_WIN_RATE.forEach((v, i) => near(Math.log(v), app.COURSE_LOG_PRIOR[i], 'log prior ' + i, 1e-12));
-  near(tool.L2_REG, app.L2_LAMBDA * 6, 'L2_REG', 1e-15);
-});
-
-console.log('[連立方程式]');
-t('solve: 3 元の例 / 行の入れ替えが要る例 / 特異なら例外', () => {
-  const x = tool.solve([[2, 1, -1], [-3, -1, 2], [-2, 1, 2]], [8, -11, -3]);
-  near(x[0], 2); near(x[1], 3); near(x[2], -1);
-  const y = tool.solve([[0, 1], [1, 0]], [3, 5]);   // 対角が 0（ピボットの入れ替えが要る）
-  near(y[0], 5); near(y[1], 3);
-  assert.throws(() => tool.solve([[1, 2], [2, 4]], [1, 2]), /特異/);
-  // 引数を書き換えない
-  const A = [[4, 1], [1, 3]], b = [1, 2];
-  tool.solve(A, b);
-  assert.deepStrictEqual(A, [[4, 1], [1, 3]]); assert.deepStrictEqual(b, [1, 2]);
-});
-
-console.log('[当てはめ: 手で解ける例]');
-// 2 艇・特徴量 1 つ（x = +1 / −1）・オフセット 0。A が n 回中 k 回勝つ → p = e^b / (e^b + e^-b) = k/n → b = ½ ln(k / (n − k))
-function twoBoat(k, n, offA) {
-  return Array.from({ length: n }, (_, i) => ({ x: [[1], [-1]], off: [offA || 0, 0], win: i < k ? 0 : 1 }));
-}
-t('正則化なし: b = ½ ln(k / (n − k))、標準誤差 = 1 / √(n × 4p(1 − p))', () => {
-  for (const [k, n] of [[70, 100], [20, 80], [50, 100]]) {
-    const r = tool.fitConditionalLogit(twoBoat(k, n), { l2: 0 });
-    const want = 0.5 * Math.log(k / (n - k));
-    near(r.beta[0], want, 'k=' + k, 1e-8);
-    const p = k / n;
-    near(r.se[0], 1 / Math.sqrt(n * 4 * p * (1 - p)), 'se k=' + k, 1e-6);
-    near(r.logLoss, -(p * Math.log(p) + (1 - p) * Math.log(1 - p)), 'logLoss k=' + k, 1e-9);
-  }
-});
-t('オフセットで説明が付く分は、重みに乗らない', () => {
-  // A の対数オッズが ln(0.7/0.3) のオフセット。A が 70% 勝つ → 重みは 0
-  const r = tool.fitConditionalLogit(twoBoat(70, 100, Math.log(0.7 / 0.3)), { l2: 0 });
-  near(r.beta[0], 0, 'beta', 1e-8);
-  // オフセットが無ければ、その分が重みに出る
-  assert.ok(tool.fitConditionalLogit(twoBoat(70, 100), { l2: 0 }).beta[0] > 0.4);
-});
-t('正則化を強くすると、重みは 0 に寄る（既定の強さは 6e-4）', () => {
-  const b0 = tool.fitConditionalLogit(twoBoat(90, 100), { l2: 0 }).beta[0];
-  const bd = tool.fitConditionalLogit(twoBoat(90, 100)).beta[0];
-  const b1 = tool.fitConditionalLogit(twoBoat(90, 100), { l2: 0.5 }).beta[0];
-  assert.ok(b0 > bd && bd > b1 && b1 > 0, [b0, bd, b1].join(' '));
-  assert.ok(b0 - bd < 0.01, '既定の正則化で動く量 ' + (b0 - bd));
-  // 既定値は l2 = 6e-4 を渡した時と同じ
-  near(bd, tool.fitConditionalLogit(twoBoat(90, 100), { l2: 6e-4 }).beta[0], '既定', 1e-12);
-  // 正則化つきの最小の条件（勾配 = 0）: 2 × (σ(2b) − k/n) + λ b = 0
-  for (const l2 of [6e-4, 0.05, 0.5]) {
-    const b = tool.fitConditionalLogit(twoBoat(90, 100), { l2 }).beta[0];
-    near(2 * (1 / (1 + Math.exp(-2 * b)) - 0.9) + l2 * b, 0, '勾配 λ=' + l2, 1e-9);
-  }
-});
-t('logLoss: オフセットを足した確率で測る', () => {
-  const races = twoBoat(70, 100, Math.log(0.7 / 0.3));
-  near(tool.logLoss(races, [0]), -(0.7 * Math.log(0.7) + 0.3 * Math.log(0.3)), 'オフセットだけ', 1e-12);
-  near(tool.logLoss(twoBoat(70, 100), [0]), Math.log(2), 'オフセットなし・重み 0 = 五分', 1e-12);
-});
-t('レースが無ければ例外', () => {
-  assert.throws(() => tool.fitConditionalLogit([]), /レースが無い/);
-});
-
-console.log('[当てはめ: 作ったデータから元の重みが戻る]');
-const TRUE = [1.2, -0.7, 0.4];
-function synth(nRaces, seed) {
-  const r = rng(seed);
-  const out = [];
-  for (let i = 0; i < nRaces; i++) {
-    const x = [], off = [];
-    for (let b = 0; b < 6; b++) {
-      x.push([r() * 2 - 1, r() * 2 - 1, r() < 0.5 ? 1 : 0, 0.7]);   // 4 つ目は、レース内で全艇同じ値
-      off.push(Math.log(tool.COURSE_WIN_RATE[b]));
-    }
-    const p = tool.softmax(x.map((xi, b) => off[b] + TRUE[0] * xi[0] + TRUE[1] * xi[1] + TRUE[2] * xi[2]));
-    let u = r(), win = 5;
-    for (let b = 0; b < 6; b++) { u -= p[b]; if (u <= 0) { win = b; break; } }
-    out.push({ x, off, win });
-  }
-  return out;
-}
-const SYN = synth(4000, 20261130);
-const FIT = tool.fitConditionalLogit(SYN);
-t('元の重み [1.2, −0.7, 0.4] が、標準誤差の 4 倍以内に戻る', () => {
-  TRUE.forEach((b, k) => {
-    assert.ok(Math.abs(FIT.beta[k] - b) < 4 * FIT.se[k], k + ': ' + FIT.beta[k] + ' ± ' + FIT.se[k]);
-    assert.ok(FIT.se[k] > 0.01 && FIT.se[k] < 0.1, 'se ' + FIT.se[k]);
-  });
-  assert.ok(FIT.iterations >= 2 && FIT.iterations < 30, '反復 ' + FIT.iterations);
-});
-t('当てはめた重みの logloss は、重みなし（オフセットだけ）より良く、元の重みと同じくらい', () => {
-  const none = tool.logLoss(SYN, [0, 0, 0, 0]), truth = tool.logLoss(SYN, TRUE.concat([0]));
-  assert.ok(FIT.logLoss < none - 0.05, FIT.logLoss + ' / ' + none);
-  assert.ok(FIT.logLoss <= truth + 1e-9, '当てはめ ' + FIT.logLoss + ' / 元の重み ' + truth);
-  near(tool.logLoss(SYN, FIT.beta), FIT.logLoss, 'logLoss', 1e-12);
-});
-t('レース内で差が付かない項目: 見つけて、重みは 0', () => {
-  assert.deepStrictEqual(tool.constantWithinRace(SYN), [3]);
-  near(FIT.beta[3], 0, '4 つ目の重み', 1e-9);
-  assert.deepStrictEqual(tool.roundWeights([1.2345, -0.005, 0.449, 9.9], [3]), [1.23, 0, 0.45, 0]);
-  // 1 レースでも差が付けば「差が付く項目」
-  const one = JSON.parse(JSON.stringify(SYN.slice(0, 50)));
-  one[7].x[2][3] = 0.9;
-  assert.deepStrictEqual(tool.constantWithinRace(one), []);
-});
-t('検証用に別の種で作ったデータでも、当てはめた重みは重みなしより良い', () => {
-  const other = synth(1500, 7);
-  assert.ok(tool.logLoss(other, FIT.beta) < tool.logLoss(other, [0, 0, 0, 0]) - 0.05);
-});
-
-console.log('[記録 1 行 → 当てはめの入力]');
-t('toRace: オフセットは特徴量 index 3（コース / 6）から。範囲の外は並び順。勝った艇が居なければ null', () => {
-  // 記録の特徴量は小数 4 桁に丸めてある（5/6 = 0.8333 → × 6 = 4.9998。切り捨てでなく四捨五入で戻す）
-  const f = (c) => { const v = new Array(26).fill(0); v[3] = Math.round((c / 6) * 1e4) / 1e4; return v; };
-  const row = { d: '20261001', b: [1, 2, 3, 4, 5, 6], win: 3, f: [f(2), f(1), f(3), f(0), f(5), f(9)] };
-  const r = tool.toRace(row);
-  assert.strictEqual(r.win, 2);
-  [2, 1, 3, 4, 5, 6].forEach((c, i) => near(r.off[i], Math.log(tool.COURSE_WIN_RATE[c - 1]), '艇 ' + (i + 1), 1e-12));
-  const all6 = tool.toRace({ d: '20261001', b: [1, 2, 3, 4, 5, 6], win: 1, f: [1, 2, 3, 4, 5, 6].map(f) });
-  [1, 2, 3, 4, 5, 6].forEach((c, i) => near(all6.off[i], Math.log(tool.COURSE_WIN_RATE[c - 1]), 'コース ' + c, 1e-12));
-  assert.strictEqual(tool.toRace(Object.assign({}, row, { win: 7 })), null);
-  // アプリの l2Predict と同じ確率になる（同じオフセットの決め方）
-  const w = new Array(26).fill(0);
-  app.l2weights = w;
-  const want = Array.from(app.l2Predict(row.f));
-  tool.softmax(r.off).forEach((p, i) => near(p, want[i], 'l2Predict と同じ ' + i, 1e-12));
+  assert.strictEqual(tool.FIT_L2, 3e-5);
+  assert.strictEqual(DIM, HEAD + 12 * NB, 'アプリの重みの並び = 先頭 + 12 組 × 項目');
+  assert.strictEqual(app.L2_INIT_WEIGHTS.length, DIM);
+  assert.strictEqual(Array.from(app.FEATURE_PIPELINE).length, NB);
+  assert.deepStrictEqual(tool.BET_METHODS, ['prob', 'formation', 'box', 'auto']);
+  assert.strictEqual(tool.STADIUM_WINDOW_DAYS, 45);
 });
 
 console.log('[特徴量を作る時の入力: 本番と同じ作り方]');
@@ -238,7 +133,7 @@ function boat(n) {
   return {
     racer_boat_number: n, racer_number: 4000 + n, racer_class_number: [1, 2, 2, 3, 3, 4][n - 1],
     racer_national_top_1_percent: [7.1, 6.2, 5.8, 5.1, 4.6, 3.9][n - 1], racer_local_top_1_percent: 5.5, racer_local_top_2_percent: 35,
-    racer_assigned_motor_top_2_percent: [41, 33, 36, 30, 38, 28][n - 1], racer_assigned_boat_top_2_percent: 33,
+    racer_assigned_motor_number: 20 + n, racer_assigned_motor_top_2_percent: [41, 33, 36, 30, 38, 28][n - 1], racer_assigned_boat_top_2_percent: 33,
     racer_average_start_timing: [0.14, 0.16, 0.15, 0.17, 0.18, 0.19][n - 1], racer_flying_count: 0, racer_late_count: 0, racer_weight: 52, racer_age: 35,
   };
 }
@@ -254,9 +149,9 @@ function buildUp() {
         boats: [1, 2, 3, 4, 5, 6].map((n) => ({ racer_boat_number: n, racer_course_number: n, racer_start_timing: 0.1 + n / 100, racer_exhibition_time: 6.7 + n / 100, racer_tilt_adjustment: 0 })) });
       const winner = di === 2 ? 2 : 1;
       const order = [winner].concat([1, 2, 3, 4, 5, 6].filter((b) => b !== winner));
-      // 4R は、1 着が居ないレース（記録に入れない）
+      // 4R は、1 着が居ないレース（記録に入れない。集計には、ほかの着順が入る）
       results.push({ race_stadium_number: 12, race_number: rno, race_technique_number: 1,
-        boats: order.map((b, i) => ({ racer_boat_number: b, racer_number: 4000 + b, racer_course_number: b, racer_place_number: rno === 4 ? i + 2 : i + 1 })),
+        boats: order.map((b, i) => ({ racer_boat_number: b, racer_number: 4000 + b, racer_course_number: b, racer_start_timing: 0.1 + b / 100, racer_place_number: rno === 4 ? i + 2 : i + 1 })),
         payouts: { trifecta: [{ combination: order.slice(0, 3).join('-'), payout: 1230 }] } });
     }
     fs.writeFileSync(path.join(up, 'programs', ymd + '.json'), JSON.stringify({ programs }));
@@ -268,31 +163,31 @@ function buildUp() {
 const UP = buildUp();
 const HB_A = { 4001: { name: 'A', classNum: 1, courseStats: { 1: { entries: 40, wins: 20, top2Rate: 70 } } } };   // 1 コース 50%
 const HB_B = { 4001: { name: 'A', classNum: 1, courseStats: { 1: { entries: 40, wins: 32, top2Rate: 90 } } } };   // 1 コース 80%
-const realConsole = globalThis.console;
+// 既定: 中身が空の集計から始める（1 日目から「集計あり」= L2 と 2 着・3 着の計算が働く）
 function features(over) {
-  globalThis.console = QUIET;
-  try {
-    return tool.runFeatures(Object.assign({ up: UP, handbooks: [['20260101', HB_A], ['20260803', HB_B]], from: '20260801', to: '20260804' }, over || {}));
-  } finally {
-    globalThis.console = realConsole;
-  }
+  return quietly(() => tool.runFeatures(Object.assign({ up: UP, handbooks: [['20260101', HB_A], ['20260803', HB_B]], from: '20260801', to: '20260804', form: emptyForm() }, over || {})));
 }
 const RUN = features();
 const IDX = Object.fromEntries(RUN.features.map((n, i) => [n, i]));
-t('記録の形: 1 着が 1 艇のレースだけ・特徴量はアプリの次元・確率の合計は 1', () => {
+t('記録の形: 1 着が 1 艇のレースだけ・項目はアプリの 1 組ぶん・確率の合計は 1', () => {
   assert.strictEqual(RUN.days, 4);
   assert.strictEqual(RUN.races, 12, '4 日 × 3 レース（4R は 1 着なし）');
   assert.strictEqual(RUN.rows.length, 12);
-  assert.strictEqual(RUN.features.length, app.FEATURE_DIM);
+  assert.strictEqual(RUN.features.length, NB);
   assert.deepStrictEqual(RUN.features, Array.from(app.FEATURE_PIPELINE).map((f) => f.name));
+  assert.deepStrictEqual(RUN.courseWinRate, tool.COURSE_WIN_RATE);
   for (const r of RUN.rows) {
     assert.deepStrictEqual(r.b, [1, 2, 3, 4, 5, 6]);
-    assert.strictEqual(r.f.length, 6); r.f.forEach((f) => assert.strictEqual(f.length, app.FEATURE_DIM));
+    assert.strictEqual(r.f.length, 6); r.f.forEach((f) => assert.strictEqual(f.length, NB));
     near(r.p.reduce((a, v) => a + v, 0), 1, '確率の合計', 1e-4);
     assert.deepStrictEqual(r.c, [1, 2, 3, 4, 5, 6]);
+    assert.strictEqual(r.m, 0, '展示あり');
+    assert.deepStrictEqual(r.fc, [1, 2, 3, 4, 5, 6], '予想に使ったコース');
+    assert.strictEqual(r.fo, 1, '集計あり');
     assert.ok(r.b.includes(r.win));
     assert.strictEqual(r.ntri, 10); assert.strictEqual(r.tp, 1230);
     assert.strictEqual(r.top, r.b[r.p.indexOf(Math.max(...r.p))]);
+    r.f.forEach((f) => assert.strictEqual(f[IDX.one], 1, "いつも 1 の項目 'one'"));
   }
   assert.deepStrictEqual(RUN.rows.map((r) => r.win), [1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1]);
   assert.deepStrictEqual(RUN.rows.map((r) => r.d + '-' + r.r).slice(0, 4), ['20260801-1', '20260801-2', '20260801-3', '20260802-1']);
@@ -308,7 +203,94 @@ t('その日の結果を、その日の特徴量に混ぜない（直近の着�
   //   4002 は 3 日目に 3 勝 → 3/10。4 日目の着順（4001 が 3 勝）は入らない
   RUN.rows.slice(9).forEach((r) => { assert.strictEqual(rw(r, 0), 0.4, r.d + '-' + r.r); assert.strictEqual(rw(r, 1), 0.3, r.d + '-' + r.r + ' 2 号艇'); });
 });
-t('場のコース別 1 着率も、前の日までの結果から（1 日目は表の値のまま）', () => {
+t('集計 (form) の項目も、前の日までの結果から（その日の中では変わらない・次の日に増える）', () => {
+  const day = (i) => RUN.rows.slice(i * 3, i * 3 + 3);
+  const v = (row, boatIdx, name) => row.f[boatIdx][IDX[name]];
+  // 1 日目: どの選手も集計に居ない
+  day(0).forEach((r) => r.f.forEach((f) => { assert.strictEqual(f[IDX.racerNone], 1); assert.strictEqual(f[IDX.rcN], 0); assert.strictEqual(f[IDX.serNone], 1); }));
+  // 2 日目から: 居る。その日の 3 レースは同じ値（その日の 1R・2R の結果が、2R・3R に入らない）
+  for (let i = 1; i < 4; i++) {
+    const rows = day(i);
+    rows.forEach((r) => {
+      r.f.forEach((f) => { assert.strictEqual(f[IDX.racerNone], 0); assert.strictEqual(f[IDX.serNone], 0); });
+      assert.deepStrictEqual(r.f, rows[0].f, DAYS[i] + ' ' + r.r + 'R');
+    });
+  }
+  // 走った数（そのコース・今節）は、日ごとに増える
+  for (const name of ['rcN', 'serN', 'rlN', 'mtN']) {
+    const xs = [0, 1, 2, 3].map((i) => v(day(i)[0], 0, name));
+    assert.ok(xs[0] === 0 && xs[1] > 0 && xs[2] > xs[1] && xs[3] > xs[2], name + ' ' + xs.join(' '));
+  }
+  // 1 号艇の 1 コース 1 着率: 2 日目（3/4 勝）で上がり、3 日目（6/8 勝）も上がる。3 日目に負けた分は、4 日目に下がって出る
+  const w = [0, 1, 2, 3].map((i) => v(day(i)[0], 0, 'rcWin'));
+  assert.ok(w[1] > w[0] && w[2] > w[1] && w[3] < w[2], '1 号艇 ' + w.join(' '));
+  // 2 号艇（2 コース）: 3 日目に 3 勝 → 4 日目に上がる（3 日目の特徴量には入らない）
+  const w2 = [0, 1, 2, 3].map((i) => v(day(i)[0], 1, 'rcWin'));
+  assert.ok(w2[2] <= w2[1] + 1e-9 && w2[3] > w2[2] + 0.02, '2 号艇 ' + w2.join(' '));
+  // 場の 1 コース 1 着率（集計）も同じ向き
+  const vc = [0, 1, 2, 3].map((i) => v(day(i)[0], 0, 'vcWin'));
+  assert.ok(vc[1] > vc[0] && vc[2] > vc[1] && vc[3] < vc[2], '場 ' + vc.join(' '));
+});
+t('集計なしで始めると、1 日目は「集計なし」(fo = 0)。前の日の結果を足した 2 日目からは同じ記録', () => {
+  const r0 = features({ form: null });
+  assert.deepStrictEqual(r0.rows.map((r) => r.fo), [0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+  assert.deepStrictEqual(r0.rows.slice(3).map((r) => [r.f, r.p, r.tri, r.ex]), RUN.rows.slice(3).map((r) => [r.f, r.p, r.tri, r.ex]));
+  // 集計なしの日は、L1 だけの予想（集計ありの日とは確率が違う）
+  assert.ok(r0.rows[0].p.some((p, k) => Math.abs(p - RUN.rows[0].p[k]) > 1e-3), '1 日目の確率が同じ');
+  // 渡した集計は書き換えない（写しを使う）
+  const st = emptyForm();
+  features({ form: st });
+  assert.deepStrictEqual(st, emptyForm());
+});
+t('集計を渡すと、1 日目からその値を使う（--form）', () => {
+  // 前の日（7/31）までに 4001 が 1 コースで 20 戦 20 勝した集計
+  const st = FU.formNew();
+  const iso = '2026-07-3';
+  for (const [k, ymd] of [['0', '20260730'], ['1', '20260731']]) {
+    const programs = [], results = [];
+    for (let rno = 1; rno <= 10; rno++) {
+      programs.push({ race_date: iso + k, race_stadium_number: 12, race_number: rno, race_closed_at: iso + k + ' 1' + (rno % 10) + ':00:00', boats: [1, 2, 3, 4, 5, 6].map(boat) });
+      results.push({ race_stadium_number: 12, race_number: rno, boats: [1, 2, 3, 4, 5, 6].map((b) => ({ racer_boat_number: b, racer_course_number: b, racer_start_timing: 0.12, racer_place_number: b })) });
+    }
+    FU.formApplyDay(st, ymd, programs, [], results);
+  }
+  const r = features({ form: st });
+  const f0 = r.rows[0].f[0];
+  assert.strictEqual(f0[IDX.racerNone], 0);
+  assert.ok(f0[IDX.rcWin] > RUN.rows[0].f[0][IDX.rcWin] + 0.2, '1 コース 1 着率 ' + f0[IDX.rcWin]);
+  assert.ok(f0[IDX.rcN] > 0.4, 'そのコースで走った数 ' + f0[IDX.rcN]);
+  assert.ok(r.rows[0].p[0] > RUN.rows[0].p[0] + 0.05, '1 号艇の確率 ' + r.rows[0].p[0] + ' / ' + RUN.rows[0].p[0]);
+});
+t('--form-lag: 集計を 1 日遅らせる（2 日目はまだ空・3 日目は 1 日目までの分）', () => {
+  const lag = features({ formLag: 1 });
+  const day = (R, i) => R.rows[i * 3];
+  // 2 日目: 1 日目の結果が、まだ入っていない
+  assert.strictEqual(day(lag, 1).f[0][IDX.racerNone], 1);
+  assert.strictEqual(day(RUN, 1).f[0][IDX.racerNone], 0);
+  // 3 日目: 1 日目までの分 = 遅らせない時の 2 日目とほぼ同じ（1 日ぶん薄まるだけ）。遅らせない 3 日目とは違う
+  for (const name of ['rcN', 'rcWin', 'serN']) {
+    near(day(lag, 2).f[0][IDX[name]], day(RUN, 1).f[0][IDX[name]], name, 2e-3);
+    assert.ok(Math.abs(day(lag, 2).f[0][IDX[name]] - day(RUN, 2).f[0][IDX[name]]) > 0.02, name + ' が遅れていない');
+  }
+  // 集計に依らない項目（直近の着順・期別成績）は、遅らせても同じ
+  for (const name of ['recentWinRate', 'racerCWR', 'stadCWR', 'natWinPct']) lag.rows.forEach((r, i) => assert.deepStrictEqual(r.f.map((f) => f[IDX[name]]), RUN.rows[i].f.map((f) => f[IDX[name]]), name));
+  // --form-out: 終わりの集計を書く（遅らせた分は、最後の日が入らない）
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fit-l2-form-'));
+  features({ formOut: path.join(dir, 'a.json') });
+  features({ formOut: path.join(dir, 'b.json'), formLag: 1 });
+  const a = JSON.parse(fs.readFileSync(path.join(dir, 'a.json'), 'utf8')), b = JSON.parse(fs.readFileSync(path.join(dir, 'b.json'), 'utf8'));
+  assert.strictEqual(a.asof, '20260804'); assert.strictEqual(b.asof, '20260803');
+  assert.deepStrictEqual(Object.keys(a.r).sort(), ['4001', '4002', '4003', '4004', '4005', '4006']);
+  // 書いた集計は、同じ日々を順に足した集計と同じ
+  const want = FU.formNew();
+  Object.assign(want, emptyForm());
+  for (const ymd of DAYS) {
+    const rd = (k) => JSON.parse(fs.readFileSync(path.join(UP, k, ymd + '.json'), 'utf8'))[k];
+    FU.formApplyDay(want, ymd, rd('programs'), rd('previews'), rd('results'));
+  }
+  assert.deepStrictEqual(a, JSON.parse(JSON.stringify(FU.formSerialize(want))));
+});
+t('場のコース別 1 着率（番組表の側の項目）も、前の日までの結果から（1 日目は表の値のまま）', () => {
   const sc = (row) => row.f[0][IDX.stadCWR];
   near(sc(RUN.rows[0]), 0.55, '1 日目（結果なし = 全国の表）', 1e-4);
   // 2・3 日目: 前の日までが 4・8 レース。アプリは 10 レース以上で使うので、まだ表の値
@@ -332,350 +314,146 @@ t('期別成績は「使い始める日」から（3 日目に切り替わる）
   near(late.rows[0].f[0][IDX.racerCWR], 7.1 / 100, '1 日目は期別成績なし', 1e-4);
   near(late.rows[3].f[0][IDX.racerCWR], 0.5, '2 日目から', 1e-4);
 });
-t('展示・気象は上流の過去日の previews から（風の表・展示タイムの順位・平均 ST）', () => {
+t('展示・気象は上流の過去日の previews から（風の表・展示タイムの順位と差・平均 ST）', () => {
   const f = RUN.rows[0].f;
   near(f[0][IDX.etRankNorm], 1 / 6, '展示タイム 1 位', 1e-4); near(f[5][IDX.etRankNorm], 1, '6 位', 1e-4);
   near(f[0][IDX.windTable], Math.round(app.windLogRatio(12, 5, 13, 1) * 1e4) / 1e4, '風の表', 1e-9);
   assert.ok(f[0][IDX.windTable] < 0);
   near(f[0][IDX.avgStAdv], 0.3, '平均 ST 0.14', 1e-4);
   near(f[0][IDX.waveCourse], -0.3, '波 3cm × 1 コース', 1e-4);
+  assert.ok(f[0][IDX.exDiff] < 0 && f[5][IDX.exDiff] > 0, '展示タイムの差（速い艇は負）' + f[0][IDX.exDiff] + ' ' + f[5][IDX.exDiff]);
+  f.forEach((x) => { assert.strictEqual(x[IDX.exNone], 0); assert.strictEqual(x[IDX.wxNone], 0); });
+});
+t('--no-previews: 朝の予想（展示・気象を渡さない。組は 1・コースは枠・展示と気象の項目は入らない）', () => {
+  const m = features({ noPreviews: true });
+  assert.strictEqual(m.rows.length, RUN.rows.length);
+  for (const r of m.rows) {
+    assert.strictEqual(r.m, 1, '朝');
+    assert.deepStrictEqual(r.fc, [1, 2, 3, 4, 5, 6]);
+    assert.ok(r.f.every((f) => f[IDX.etRankNorm] === r.f[0][IDX.etRankNorm]), '展示タイムの順位');
+    for (const name of ['windTable', 'exDiff', 'exSt', 'wind', 'wave', 'windCourse', 'waveCourse']) assert.ok(r.f.every((f) => f[IDX[name]] === 0), name);
+  }
+  assert.ok(RUN.rows.some((r) => r.f.some((f) => f[IDX.windTable] !== 0)), '展示ありの記録には風の表が入っている');
+  assert.ok(m.rows.some((r, i) => r.p.some((v, k) => Math.abs(v - RUN.rows[i].p[k]) > 1e-3)), '確率が変わらない');
+  // 集計の項目は、朝でも同じ
+  for (const name of ['rcN', 'rcWin', 'serN', 'racerNone', 'vcWin']) m.rows.forEach((r, i) => assert.deepStrictEqual(r.f.map((f) => f[IDX[name]]), RUN.rows[i].f.map((f) => f[IDX[name]]), name));
+});
+t('記録のコース fc は、特徴量を作った時のコース（朝は枠）。印のコース c（展示の進入）とは別に残す', () => {
+  // 展示の進入は 1 号艇と 2 号艇が入れ替わり、展示タイムは 3 艇だけ → 朝の組。特徴量のコースは枠、印のコースは展示の進入
+  const up = fs.mkdtempSync(path.join(os.tmpdir(), 'fit-l2-c-'));
+  for (const k of ['programs', 'previews', 'results']) fs.mkdirSync(path.join(up, k));
+  const ymd = '20260820', iso = '2026-08-20';
+  const course = { 1: 2, 2: 1, 3: 3, 4: 4, 5: 5, 6: 6 };
+  const programs = [{ race_date: iso, race_stadium_number: 12, race_number: 1, race_closed_at: iso + ' 11:00:00', race_grade_number: 0, boats: [1, 2, 3, 4, 5, 6].map(boat) }];
+  const previews = [{ race_date: iso, race_stadium_number: 12, race_number: 1,
+    boats: [1, 2, 3, 4, 5, 6].map((n) => ({ racer_boat_number: n, racer_course_number: course[n], racer_start_timing: 0.1 + n / 100, racer_exhibition_time: n <= 3 ? 6.7 + n / 100 : 0 })) }];
+  const results = [{ race_stadium_number: 12, race_number: 1, boats: [1, 2, 3, 4, 5, 6].map((n) => ({ racer_boat_number: n, racer_number: 4000 + n, racer_course_number: course[n], racer_place_number: n })) }];
+  fs.writeFileSync(path.join(up, 'programs', ymd + '.json'), JSON.stringify({ programs }));
+  fs.writeFileSync(path.join(up, 'previews', ymd + '.json'), JSON.stringify({ previews }));
+  fs.writeFileSync(path.join(up, 'results', ymd + '.json'), JSON.stringify({ results }));
+  const r = quietly(() => tool.runFeatures({ up, handbooks: [['20260101', HB_A]], from: ymd, to: ymd, form: emptyForm() }));
+  assert.strictEqual(r.rows.length, 1);
+  const row = r.rows[0];
+  assert.strictEqual(row.m, 1, '展示タイムが 3 艇 = 朝');
+  assert.deepStrictEqual(row.fc, [1, 2, 3, 4, 5, 6], '特徴量のコース = 枠');
+  assert.deepStrictEqual(row.c, [2, 1, 3, 4, 5, 6], '印のコース = 展示の進入');
+  // 当てはめは fc を読む（重みの組を選ぶコース）
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fit-l2-c2-'));
+  const file = path.join(dir, 'm.jsonl');
+  quietly(() => tool.runFeatures({ up, handbooks: [['20260101', HB_A]], from: ymd, to: ymd, form: emptyForm(), out: file, bin: file.replace(/\.jsonl$/, '.f32') }));
+  fs.writeFileSync(file + '.names.json', JSON.stringify(r.features));
+  const rows = tool.readModelRows([file], 1, ymd, ymd);
+  assert.strictEqual(rows.n, 1);
+  assert.deepStrictEqual(Array.from(rows.c), [0, 1, 2, 3, 4, 5]);
+});
+t('--bin: 特徴量を Float32 のファイルに書く（記録と同じ順・1 レース 6 艇 × 項目）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fit-l2-bin-'));
+  const bin = path.join(dir, 'x.f32');
+  const r = features({ bin });
+  assert.strictEqual(r.rows.length, 12);
+  r.rows.forEach((row) => assert.strictEqual(row.f, undefined, 'ファイルに書く時は、記録に特徴量を入れない'));
+  const buf = fs.readFileSync(bin);
+  assert.strictEqual(buf.length, 12 * 6 * NB * 4);
+  const x = new Float32Array(buf.buffer, buf.byteOffset, 12 * 6 * NB);
+  let worst = 0;
+  RUN.rows.forEach((row, i) => row.f.forEach((f, b) => f.forEach((v, k) => { worst = Math.max(worst, Math.abs(x[(i * 6 + b) * NB + k] - v)); })));
+  assert.ok(worst < 1e-4, '記録の特徴量との差 ' + worst);
+  assert.deepStrictEqual(r.rows.map((row) => [row.d, row.r, row.p]), RUN.rows.map((row) => [row.d, row.r, row.p]));
 });
 t('重みを差し替えると、確率は変わるが特徴量は変わらない', () => {
-  const w = new Array(app.FEATURE_DIM).fill(0);
-  const alt = features({ weights: w });
+  const alt = features({ weights: new Array(DIM).fill(0) });
   assert.deepStrictEqual(alt.rows.map((r) => r.f), RUN.rows.map((r) => r.f));
   assert.ok(alt.rows.some((r, i) => r.p.some((v, k) => Math.abs(v - RUN.rows[i].p[k]) > 1e-3)), '確率が変わらない');
-  assert.throws(() => features({ weights: [1, 2, 3] }), /重みは \d+ 個/);
+  assert.throws(() => features({ weights: [1, 2, 3] }), new RegExp('重みは ' + DIM + ' 個'));
 });
 t('3 連単: アプリの買い目に実際の結果があれば、その位置', () => {
   for (const r of RUN.rows) {
-    const o3 = r.win === 1 ? '1-2-3' : '2-1-3';
     assert.ok(r.tri >= -1 && r.tri < 10);
-    if (r.win === 1) assert.ok(r.tri >= 0, o3 + ' が買い目に無い（1 号艇が本命のレース）');
-  }
-});
-
-console.log('[fit / eval（ファイル経由）]');
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'fit-l2-io-'));
-function writeRows(file, rows) { fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join('\n') + '\n'); }
-t('fit: 前半で当てはめて後半で確かめる / 全期間の重み / 6 艇でないレースは使わない / --save', () => {
-  const f = (c, v) => { const a = new Array(5).fill(0); a[0] = v; a[3] = c / 6; return a; };
-  const r = rng(3);
-  const rows = [];
-  for (let i = 0; i < 600; i++) {
-    const x = [1, 2, 3, 4, 5, 6].map((c) => f(c, r() * 2 - 1));
-    const p = tool.softmax(x.map((xi, b) => Math.log(tool.COURSE_WIN_RATE[b]) + 1.5 * xi[0]));
-    let u = r(), win = 5;
-    for (let b = 0; b < 6; b++) { u -= p[b]; if (u <= 0) { win = b; break; } }
-    rows.push({ d: i < 400 ? '20260801' : '20261002', s: 1, r: 1, b: [1, 2, 3, 4, 5, 6], win: win + 1, f: x });
-  }
-  rows.push({ d: '20260801', s: 1, r: 2, b: [1, 2, 3, 4, 5], win: 1, f: [1, 2, 3, 4, 5].map((c) => f(c, 0)) });   // 5 艇
-  rows.push({ d: '20250101', s: 1, r: 2, b: [1, 2, 3, 4, 5, 6], win: 1, f: [1, 2, 3, 4, 5, 6].map((c) => f(c, 0)) });   // 期間の外（前）
-  rows.push({ d: '20270101', s: 1, r: 2, b: [1, 2, 3, 4, 5, 6], win: 1, f: [1, 2, 3, 4, 5, 6].map((c) => f(c, 0)) });   // 期間の外（後）
-  const file = path.join(TMP, 'rows.jsonl');
-  writeRows(file, rows);
-  const save = path.join(TMP, 'w.json');
-  const out = tool.runFit({ in: file, from: '20260101', to: '20261231', split: '20261001', save });
-  assert.strictEqual(out.races, 600);
-  assert.strictEqual(out.holdout.trainRaces, 400); assert.strictEqual(out.holdout.testRaces, 200);
-  assert.ok(Math.abs(out.full.beta[0] - 1.5) < 4 * out.full.se[0], '全期間 ' + out.full.beta[0]);
-  assert.ok(out.holdout.testLogLoss < out.holdout.testLogLossPriorOnly - 0.05);
-  // 後半の logloss は、前半だけで当てはめた重みを、後半のレースで測った値
-  const tr = tool.readRows(file, '20260101', '20260930'), te = tool.readRows(file, '20261001', '20261231');
-  assert.strictEqual(tr.length, 400); assert.strictEqual(te.length, 200);
-  const ft = tool.fitConditionalLogit(tr);
-  near(out.holdout.trainLogLoss, ft.logLoss, '前半', 1e-12);
-  near(out.holdout.testLogLoss, tool.logLoss(te, ft.beta), '後半', 1e-12);
-  assert.ok(Math.abs(out.holdout.testLogLoss - out.holdout.trainLogLoss) > 1e-4, '前半と後半が同じ値（見分けられない）');
-  near(out.holdout.testLogLossPriorOnly, tool.logLoss(te, new Array(5).fill(0)), '重みなし', 1e-12);
-  assert.deepStrictEqual(out.dead, [1, 2, 4], 'index 3（コース）はレース内で差が付く');
-  assert.strictEqual(out.full.weights[1], 0);
-  assert.strictEqual(out.full.weights[0], Math.round(out.full.beta[0] * 100) / 100);
-  // --save は、--split がある時は前半だけの重み
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(save, 'utf8')).weights, out.holdout.weights);
-  // --split なし: 全期間だけ
-  const all = tool.runFit({ in: file, from: '20260101', to: '20261231', split: null, save });
-  assert.strictEqual(all.holdout, undefined);
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(save, 'utf8')).weights, all.full.weights);
-  assert.throws(() => tool.runFit({ in: file, from: '20280101', to: '20281231' }), /レースが無い/);
-  assert.throws(() => tool.runFit({ in: file, from: '20260101', to: '20261231', split: '20250101' }), /片方が空/);
-});
-t('eval: logloss・◎ の 1 着率・1 コースの確率・3 連単の的中と回収', () => {
-  const rows = [
-    { d: '20261001', b: [1, 2, 3, 4, 5, 6], win: 1, p: [0.5, 0.2, 0.1, 0.1, 0.05, 0.05], c: [1, 2, 3, 4, 5, 6], t: 'honmei', tri: 0, ntri: 10, tp: 1500 },
-    { d: '20261002', b: [1, 2, 3, 4, 5, 6], win: 3, p: [0.4, 0.2, 0.25, 0.05, 0.05, 0.05], c: [2, 1, 3, 4, 5, 6], t: 'middle', tri: -1, ntri: 10, tp: 9000 },
-    { d: '20261003', b: [1, 2, 3, 4, 5, 6], win: 2, p: [2, 6, 1, 0.5, 0.25, 0.25], c: [1, 2, 3, 4, 5, 6], t: 'honmei', tri: 3, ntri: 5, tp: null },   // 合計 10（割り直す）・払戻なし
-    { d: '20261004', b: [1, 2, 3, 4, 5], win: 1, p: [0.5, 0.2, 0.1, 0.1, 0.1], c: [1, 2, 3, 4, 5], t: 'ana', tri: 0, ntri: 10, tp: 100 },            // 5 艇は数えない
-    { d: '20250101', b: [1, 2, 3, 4, 5, 6], win: 1, p: [1, 0, 0, 0, 0, 0], c: [1, 2, 3, 4, 5, 6], t: 'ana', tri: 0, ntri: 10, tp: 100 },              // 期間の外
-  ];
-  const file = path.join(TMP, 'eval.jsonl');
-  writeRows(file, rows);
-  const r = tool.evalRows(file, '20261001', '20261231');
-  assert.strictEqual(r.races, 3);
-  near(r.logLoss, -(Math.log(0.5) + Math.log(0.25) + Math.log(0.6)) / 3, 'logLoss', 1e-12);
-  near(r.topHit, 2 / 3, '◎');
-  // 1 コースの艇: 1 号艇 (0.5・勝ち) / 2 号艇 (0.2・負け) / 1 号艇 (0.2・負け)
-  near(r.course1.predicted, (0.5 + 0.2 + 0.2) / 3, '1 コースの予想', 1e-12); near(r.course1.actual, 1 / 3, '1 コースの実際');
-  assert.deepStrictEqual(r.trifecta, { races: 2, pointsPerRace: 10, hitRate: 0.5, roi: 1500 / 2000 });
-  near(r.raceTypes.honmei, 2 / 3, '判定');
-  assert.throws(() => tool.evalRows(file, '20270101', '20271231'), /レースが無い/);
-});
-t('引数: --handbook は <YYYYMMDD>:<json>。知らない引数は例外', () => {
-  const a = tool.parseArgs(['features', '--up', 'u', '--out', 'o', '--handbook', '20260501:a/b:c.json', '--handbook', '20261101:d.json', '--from', '20260601', '--to', '20261128', '--weights', 'w.json']);
-  assert.deepStrictEqual(a.handbooks, [['20260501', 'a/b:c.json'], ['20261101', 'd.json']]);
-  assert.strictEqual(a.cmd, 'features'); assert.strictEqual(a.up, 'u'); assert.strictEqual(a.out, 'o'); assert.strictEqual(a.weightsFile, 'w.json');
-  assert.strictEqual(a.from, '20260601'); assert.strictEqual(a.to, '20261128');
-  const b = tool.parseArgs(['fit', '--in', 'x', '--split', '20261001', '--save', 's.json']);
-  assert.strictEqual(b.in, 'x'); assert.strictEqual(b.split, '20261001'); assert.strictEqual(b.save, 's.json');
-  assert.throws(() => tool.parseArgs(['features', '--handbook', 'a.json']), /--handbook/);
-  assert.throws(() => tool.parseArgs(['fit', '--nope']), /知らない引数/);
-  assert.throws(() => tool.main(['what']), /usage/);
-  assert.throws(() => tool.main(['features', '--up', 'u']), /--up と --out/);
-  assert.throws(() => tool.main(['fit']), /--in/);
-  assert.throws(() => tool.main(['eval']), /--in/);
-});
-t('CLI: features → eval が通る（合成の 4 日）', () => {
-  const out = path.join(TMP, 'f.jsonl');
-  const hb = path.join(TMP, 'hb.json');
-  fs.writeFileSync(hb, JSON.stringify({ racers: HB_A }));
-  globalThis.console = QUIET;
-  let r1, r3;
-  try {
-    r1 = tool.main(['features', '--up', UP, '--handbook', '20260101:' + hb, '--from', '20260801', '--to', '20260803', '--out', out]);
-    r3 = tool.main(['eval', '--in', out, '--from', '20260802', '--to', '20260803']);
-  } finally {
-    globalThis.console = realConsole;
-  }
-  assert.strictEqual(r1.races, 9);
-  assert.strictEqual(fs.readFileSync(out, 'utf8').trim().split('\n').length, 9);
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(out + '.names.json', 'utf8')), RUN.features);
-  assert.strictEqual(r3.races, 6);
-  // --weights <json>: 重みを差し替えて流す（ファイルの {"weights":[…]} を読む）
-  const wf = path.join(TMP, 'zero.json');
-  fs.writeFileSync(wf, JSON.stringify({ weights: new Array(app.FEATURE_DIM).fill(0) }));
-  globalThis.console = QUIET;
-  let r4;
-  try {
-    r4 = tool.main(['features', '--up', UP, '--handbook', '20260101:' + hb, '--from', '20260801', '--to', '20260801', '--weights', wf, '--out', path.join(TMP, 'f0.jsonl')]);
-  } finally {
-    globalThis.console = realConsole;
-  }
-  const row0 = JSON.parse(fs.readFileSync(path.join(TMP, 'f0.jsonl'), 'utf8').split('\n')[0]);
-  const rowS = JSON.parse(fs.readFileSync(out, 'utf8').split('\n')[0]);
-  assert.strictEqual(r4.races, 3);
-  assert.deepStrictEqual(row0.f, rowS.f);
-  assert.ok(row0.p.some((v, k) => Math.abs(v - rowS.p[k]) > 1e-3), '--weights が効いていない');
-  assert.throws(() => tool.main(['features', '--up', UP, '--handbook', '20260101:' + out + '.names.json', '--out', out]), /racers が無い/);
-});
-
-console.log('[2 着・3 着の計算の当てはめ (fit-order)]');
-t('正則化の強さは 1e-3。記録 1 行 → 2 着・3 着の「選ぶ問題」（表の列はコースで引く・1 着と 2 着の艇は除く）', () => {
-  assert.strictEqual(tool.ORDER_REG, 1e-3);
-  const f = [1, 2, 3, 4, 5, 6].map((n) => [n / 10, -n, 7]);
-  // 進入: 2 号艇が 3 コース・3 号艇が 2 コース。着順 3-1-5
-  const row = { d: '20261005', b: [1, 2, 3, 4, 5, 6], c: [1, 3, 2, 4, 5, 6], o3: [3, 1, 5], f, p: [0.4, 0.1, 0.25, 0.1, 0.1, 0.05] };
-  const o = tool.toOrderRaces(row);
-  assert.strictEqual(o.K, 3); assert.strictEqual(o.d, '20261005');
-  // 2 着: 3 号艇（2 コース）を除いた 5 艇 = 1・2・4・5・6 号艇。実際の 2 着は 1 号艇 = 先頭
-  assert.strictEqual(o.second.x.length, 5); assert.strictEqual(o.second.win, 0);
-  const alt2 = [1, 2, 4, 5, 6];
-  alt2.forEach((bn, a) => {
-    const x = o.second.x[a], cj = row.c[bn - 1];
-    assert.strictEqual(x.length, 36 + 3);
-    const hot = x.slice(0, 36).map((v, i) => (v ? i : -1)).filter((i) => i >= 0);
-    assert.deepStrictEqual(hot, [(2 - 1) * 6 + (cj - 1)], bn + ' 号艇（' + cj + ' コース）');     // 1 着は 2 コース
-    assert.deepStrictEqual(x.slice(36), f[bn - 1]);
-  });
-  assert.deepStrictEqual(o.second.off, [0, 0, 0, 0, 0]);
-  near(o.second.pl, 0.4 / (1 - 0.25), '2 着の PL');
-  // 3 着: 3・1 号艇を除いた 4 艇 = 2・4・5・6 号艇。実際の 3 着は 5 号艇 = 3 番目
-  assert.strictEqual(o.third.x.length, 4); assert.strictEqual(o.third.win, 2);
-  [2, 4, 5, 6].forEach((bn, a) => {
-    const x = o.third.x[a], ck = row.c[bn - 1];
-    assert.strictEqual(x.length, 72 + 3);
-    const hot = x.slice(0, 72).map((v, i) => (v ? i : -1)).filter((i) => i >= 0);
-    assert.deepStrictEqual(hot, [(2 - 1) * 6 + (ck - 1), 36 + (1 - 1) * 6 + (ck - 1)], bn + ' 号艇');   // 1 着 2 コース・2 着 1 コース
-    assert.deepStrictEqual(x.slice(72), f[bn - 1]);
-  });
-  near(o.third.pl, 0.1 / (1 - 0.25 - 0.4), '3 着の PL');
-  // 確率が無い記録は PL なし
-  assert.strictEqual(tool.toOrderRaces(Object.assign({}, row, { p: undefined })).second.pl, null);
-  // 使わない行
-  const bad = (over) => tool.toOrderRaces(Object.assign({}, row, over));
-  assert.strictEqual(bad({ o3: undefined }), null, '着順なし');
-  assert.strictEqual(bad({ o3: [3, 1] }), null, '2 着まで');
-  assert.strictEqual(bad({ o3: [3, 1, 9] }), null, '居ない艇');
-  assert.strictEqual(bad({ o3: [3, 3, 5] }), null, '同じ艇');
-  assert.strictEqual(bad({ b: [1, 2, 3, 4, 5], c: [1, 3, 2, 4, 5], f: f.slice(0, 5) }), null, '5 艇');
-  assert.strictEqual(bad({ c: [1, 1, 2, 4, 5, 6] }), null, 'コースが重なる');
-  assert.strictEqual(bad({ c: [1, 3, 2, 4, 5, 7] }), null, 'コースが 7');
-  assert.strictEqual(bad({ c: undefined }), null, 'コースなし');
-});
-
-t('係数 → アプリの表の形: 位置・丸め・対角は 0。逆向き (orderBetas) で元の並びに戻る', () => {
-  const K = 2;
-  const b2 = Array.from({ length: 36 + K }, (_, i) => i * 0.011 + 0.004);
-  const b3 = Array.from({ length: 72 + K }, (_, i) => -i * 0.013 - 0.006);
-  const m = tool.orderModelFrom(b2, b3, K);
-  for (let a = 0; a < 6; a++) for (let b = 0; b < 6; b++) {
-    const r2 = (v) => Math.round(v * 100) / 100 + 0;
-    assert.strictEqual(m.t2[a][b], a === b ? 0 : r2(b2[a * 6 + b]), 't2[' + a + '][' + b + ']');
-    assert.strictEqual(m.t3a[a][b], a === b ? 0 : r2(b3[a * 6 + b]), 't3a');
-    assert.strictEqual(m.t3b[a][b], a === b ? 0 : r2(b3[36 + a * 6 + b]), 't3b');
-  }
-  assert.deepStrictEqual(m.w2, [Math.round(b2[36] * 100) / 100, Math.round(b2[37] * 100) / 100]);
-  assert.deepStrictEqual(m.w3, [Math.round(b3[72] * 100) / 100, Math.round(b3[73] * 100) / 100]);
-  assert.ok(tool.isOrderModel(m, K));
-  const back = tool.orderBetas(m);
-  assert.strictEqual(back.beta2.length, 36 + K); assert.strictEqual(back.beta3.length, 72 + K);
-  assert.strictEqual(back.beta2[1 * 6 + 4], m.t2[1][4]); assert.strictEqual(back.beta3[36 + 5 * 6 + 2], m.t3b[5][2]);
-  assert.strictEqual(back.beta3[3 * 6 + 0], m.t3a[3][0]); assert.strictEqual(back.beta2[37], m.w2[1]); assert.strictEqual(back.beta3[72], m.w3[0]);
-});
-
-t('表の形の確認 (isOrderModel) と、ソースに貼る形 (formatOrderModel)', () => {
-  const K = 3;
-  const tab = (v) => [0, 1, 2, 3, 4, 5].map((a) => [0, 1, 2, 3, 4, 5].map((b) => (a === b ? 0 : v + a / 10 - b / 100)));
-  const m = { t2: tab(0.1), t3a: tab(-0.2), t3b: tab(0.3), w2: [1, -2, 0.5], w3: [0, 0.25, -1] };
-  assert.ok(tool.isOrderModel(m, K));
-  assert.ok(!tool.isOrderModel(m, 4), '重みの数が違う');
-  assert.ok(!tool.isOrderModel(null, K)); assert.ok(!tool.isOrderModel({}, K));
-  assert.ok(!tool.isOrderModel(Object.assign({}, m, { t3b: undefined }), K), '表が足りない');
-  assert.ok(!tool.isOrderModel(Object.assign({}, m, { t2: m.t2.slice(0, 5) }), K), '5 行');
-  assert.ok(!tool.isOrderModel(Object.assign({}, m, { t3a: m.t3a.map((r, i) => (i === 2 ? r.slice(0, 5) : r)) }), K), '5 列の行');
-  assert.ok(!tool.isOrderModel(Object.assign({}, m, { w3: [0, NaN, 1] }), K), 'NaN');
-  assert.ok(!tool.isOrderModel(Object.assign({}, m, { w2: [1, 2] }), K), '重みが 2 本で長さが違う');
-  assert.ok(!tool.isOrderModel(Object.assign({}, m, { t2: m.t2.map((r, i) => (i === 0 ? ['x', 0, 0, 0, 0, 0] : r)) }), K), '数でない');
-  const src = tool.formatOrderModel(m);
-  assert.ok(/^var ORDER_MODEL = \{/.test(src));
-  assert.deepStrictEqual(new Function(src + '; return ORDER_MODEL;')(), m);
-});
-
-// 2 着・3 着が「表 + 重み」の式どおりに決まるデータを作る（1 着は p から）。K = 3
-const O_TRUE = (() => {
-  const tab = (seed, amp) => [0, 1, 2, 3, 4, 5].map((a) => [0, 1, 2, 3, 4, 5].map((b) => (a === b ? 0 : amp * Math.sin(seed + a * 1.7 + b * 2.3))));
-  return { t2: tab(1, 0.9), t3a: tab(2, 0.7), t3b: tab(3, 0.6), w2: [1.1, -0.6, 0], w3: [-0.8, 0.9, 0] };
-})();
-function synthOrder(nRaces, seed, dateOf) {
-  const r = rng(seed), rows = [];
-  const pick = (w) => { const tot = w.reduce((a, v) => a + v, 0); let u = r() * tot; for (let i = 0; i < w.length; i++) { u -= w[i]; if (u <= 0) return i; } return w.length - 1; };
-  for (let n = 0; n < nRaces; n++) {
-    const c = [1, 2, 3, 4, 5, 6];
-    if (r() < 0.3) { const a = Math.floor(r() * 5); [c[a], c[a + 1]] = [c[a + 1], c[a]]; }      // 3 割のレースは隣どうしが入れ替わる
-    const f = c.map(() => [r() * 2 - 1, r() * 2 - 1, 0.5]);                                      // 3 つ目はレース内で同じ値
-    const p = tool.softmax(c.map((ci) => Math.log(tool.COURSE_WIN_RATE[ci - 1])));
-    const i1 = pick(p);
-    const w2 = c.map((cj, j) => (j === i1 ? 0 : Math.exp(O_TRUE.t2[c[i1] - 1][cj - 1] + f[j][0] * O_TRUE.w2[0] + f[j][1] * O_TRUE.w2[1])));
-    const i2 = pick(w2);
-    const w3 = c.map((ck, k) => (k === i1 || k === i2 ? 0 : Math.exp(O_TRUE.t3a[c[i1] - 1][ck - 1] + O_TRUE.t3b[c[i2] - 1][ck - 1] + f[k][0] * O_TRUE.w3[0] + f[k][1] * O_TRUE.w3[1])));
-    const i3 = pick(w3);
-    rows.push({ d: dateOf(n), s: 1, r: 1, b: [1, 2, 3, 4, 5, 6], c, f, p: p.map((v) => Math.round(v * 1e5) / 1e5), win: i1 + 1, o3: [i1 + 1, i2 + 1, i3 + 1] });
-  }
-  return rows;
-}
-const O_ROWS = synthOrder(9000, 77, (n) => (n < 6000 ? '20260801' : '20261002'));
-const O_FILE = path.join(TMP, 'order_rows.jsonl');
-writeRows(O_FILE, O_ROWS.concat([
-  { d: '20260801', s: 1, r: 2, b: [1, 2, 3, 4, 5], c: [1, 2, 3, 4, 5], f: [1, 2, 3, 4, 5].map(() => [0, 0, 0.5]), p: [0.5, 0.2, 0.1, 0.1, 0.1], win: 1, o3: [1, 2, 3] },   // 5 艇
-  { d: '20260801', s: 1, r: 3, b: [1, 2, 3, 4, 5, 6], c: [1, 2, 3, 4, 5, 6], f: [1, 2, 3, 4, 5, 6].map(() => [0, 0, 0.5]), p: [0.5, 0.1, 0.1, 0.1, 0.1, 0.1], win: 1 },   // 着順なし（古い記録）
-  { d: '20250101', s: 1, r: 4, b: [1, 2, 3, 4, 5, 6], c: [1, 2, 3, 4, 5, 6], f: [1, 2, 3, 4, 5, 6].map(() => [0, 0, 0.5]), p: [0.5, 0.1, 0.1, 0.1, 0.1, 0.1], win: 1, o3: [1, 2, 3] },   // 期間の外（前）
-  { d: '20270101', s: 1, r: 5, b: [1, 2, 3, 4, 5, 6], c: [1, 2, 3, 4, 5, 6], f: [1, 2, 3, 4, 5, 6].map(() => [0, 0, 0.5]), p: [0.5, 0.1, 0.1, 0.1, 0.1, 0.1], win: 1, o3: [1, 2, 3] },   // 期間の外（後）
-]));
-const O_SAVE = path.join(TMP, 'order.json');
-const O_FIT = tool.runFitOrder({ in: O_FILE, from: '20260101', to: '20261231', split: '20261001', save: O_SAVE });
-// 表は「1 着（2 着）のコースごとに、定数を足しても同じ」なので、行ごとに平均を引いて比べる（対角は除く）
-const centered = (t) => t.map((row, a) => { const v = row.filter((_, b) => b !== a); const mu = v.reduce((x, y) => x + y, 0) / v.length; return row.map((x, b) => (b === a ? 0 : x - mu)); });
-t('作ったデータから、元の表と重みが戻る（表は行ごとの差で比べる）', () => {
-  assert.strictEqual(O_FIT.races, 9000, '5 艇・着順なし・期間の外（前も後も）は使わない');
-  assert.strictEqual(tool.readOrderRows(O_FILE, '20260101', '20271231').length, 9001, '期間を広げれば、後の 1 行が入る');
-  assert.strictEqual(tool.readOrderRows(O_FILE, '20250101', '20261231').length, 9001, '期間を広げれば、前の 1 行が入る');
-  assert.strictEqual(O_FIT.features, 3); assert.strictEqual(O_FIT.l2, 1e-3);
-  const m = O_FIT.full.model;
-  assert.ok(tool.isOrderModel(m, 3));
-  for (const k of ['t2', 't3a', 't3b']) {
-    const got = centered(m[k]), want = centered(O_TRUE[k]);
-    let worst = 0, n = 0, dot = 0;
-    for (let a = 0; a < 6; a++) for (let b = 0; b < 6; b++) { if (a === b) continue; worst = Math.max(worst, Math.abs(got[a][b] - want[a][b])); dot += got[a][b] * want[a][b]; n++; }
-    // 1 着が 5・6 コースのレースは少ない（6% と 2%）ので、その行は粗い。全体の向きが合っていることと、1〜3 コースの行の値を見る
-    assert.ok(dot > 0, k + ' の向きが逆');
-    for (let a = 0; a < 3; a++) for (let b = 0; b < 6; b++) if (a !== b && k !== 't3b') assert.ok(Math.abs(got[a][b] - want[a][b]) < 0.25, k + '[' + a + '][' + b + '] ' + got[a][b] + ' / ' + want[a][b]);
-    assert.ok(worst < 1.2, k + ' の最大のずれ ' + worst);
-  }
-  // 重み（レース内で差が付く 2 つ）は標準誤差の 4 倍以内。差が付かない 3 つ目は 0
-  for (const [k, se] of [['w2', O_FIT.full.se2], ['w3', O_FIT.full.se3]]) {
-    for (let i = 0; i < 2; i++) assert.ok(Math.abs(m[k][i] - O_TRUE[k][i]) < 4 * se[i] + 0.02, k + '[' + i + '] ' + m[k][i] + ' / ' + O_TRUE[k][i] + ' ± ' + se[i]);
-    assert.strictEqual(m[k][2], 0, k + ' の 3 つ目');
-  }
-  // 2 着と 3 着の重みを取り違えていない（符号が逆の値を置いてある）
-  assert.ok(m.w2[0] > 0.5 && m.w3[0] < -0.4 && m.w2[1] < -0.3 && m.w3[1] > 0.5, JSON.stringify([m.w2, m.w3]));
-});
-
-t('前半で当てはめて後半で確かめる: 後半の −log の平均は、Plackett–Luce より小さい。--save は前半だけの値', () => {
-  const h = O_FIT.holdout;
-  assert.strictEqual(h.trainRaces, 6000); assert.strictEqual(h.testRaces, 3000); assert.strictEqual(h.split, '20261001');
-  assert.ok(h.second.model < h.second.pl - 0.05, '2 着 ' + h.second.model + ' / PL ' + h.second.pl);
-  assert.ok(h.third.model < h.third.pl - 0.05, '3 着 ' + h.third.model + ' / PL ' + h.third.pl);
-  assert.ok(Math.abs(h.second.rounded - h.second.model) < 0.002 && Math.abs(h.third.rounded - h.third.model) < 0.002, '丸めても変わらない');
-  // 後半の値は、前半だけで当てはめた係数を、後半のレースで測ったもの
-  const all = tool.readOrderRows(O_FILE, '20260101', '20261231');
-  const tr = all.filter((r) => r.d < '20261001'), te = all.filter((r) => r.d >= '20261001');
-  assert.strictEqual(tr.length, 6000); assert.strictEqual(te.length, 3000);
-  const f2 = tool.fitConditionalLogit(tr.map((r) => r.second), { l2: 1e-3 }), f3 = tool.fitConditionalLogit(tr.map((r) => r.third), { l2: 1e-3 });
-  near(h.second.model, tool.logLoss(te.map((r) => r.second), f2.beta), '2 着・後半', 1e-12);
-  near(h.third.model, tool.logLoss(te.map((r) => r.third), f3.beta), '3 着・後半', 1e-12);
-  assert.ok(Math.abs(h.second.model - f2.logLoss) > 1e-4, '前半と後半が同じ値（見分けられない）');
-  assert.deepStrictEqual(h.model, tool.orderModelFrom(f2.beta, f3.beta, 3));
-  // PL の値は、記録の確率から（実際の 2 着の確率 ÷ (1 − 1 着の確率)）
-  near(h.second.pl, te.reduce((a, r) => a - Math.log(r.second.pl), 0) / te.length, 'PL', 1e-12);
-  // 全期間の当てはめは、前半だけとは別の値
-  assert.notDeepStrictEqual(O_FIT.full.model, h.model);
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(O_SAVE, 'utf8')).order, h.model);
-  // --split なし: 全期間の値を書く
-  const one = tool.runFitOrder({ in: O_FILE, from: '20260101', to: '20261231', split: null, save: O_SAVE });
-  assert.strictEqual(one.holdout, undefined);
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(O_SAVE, 'utf8')).order, one.full.model);
-  assert.deepStrictEqual(one.full.model, O_FIT.full.model);
-  assert.throws(() => tool.runFitOrder({ in: O_FILE, from: '20280101', to: '20281231' }), /レースが無い/);
-  assert.throws(() => tool.runFitOrder({ in: O_FILE, from: '20260101', to: '20261231', split: '20250101' }), /片方が空/);
-});
-
-console.log('[アプリの実物に、当てはめた表を差し替えて流す]');
-t('記録に 1〜3 着の艇 (o3) と 2 連単の買い目が入る', () => {
-  for (const r of RUN.rows) {
+    if (r.win === 1) assert.ok(r.tri >= 0, '1-2-3 が買い目に無い（1 号艇が本命のレース）');
     assert.deepStrictEqual(r.o3, r.win === 1 ? [1, 2, 3] : [2, 1, 3]);
     assert.strictEqual(r.nex, 5); assert.ok(r.ex >= -1 && r.ex < 5);
     assert.strictEqual(r.xp, null, '合成の結果に 2 連単の払戻は無い');
-    assert.ok(tool.toOrderRaces(r), 'fit-order が使える形');
   }
 });
+
+console.log('[2 着・3 着の表を差し替えて流す]');
+const zero6 = () => [0, 1, 2, 3, 4, 5].map(() => [0, 0, 0, 0, 0, 0]);
+// 表は [組（0 = 展示あり・1 = 朝）][前の着のコース][自分のコース]
+const baseOrder = () => ({ t2: [zero6(), zero6()], t3a: [zero6(), zero6()], t3b: [zero6(), zero6()], w2: new Array(DIM).fill(0), w3: new Array(DIM).fill(0) });
+t('表の形の確認 (isOrderModel): 表は 2 組 × 6 × 6 が 3 つ、重みは 2 本', () => {
+  const m = baseOrder();
+  assert.ok(tool.isOrderModel(m, DIM));
+  assert.ok(tool.isOrderModel(app.ORDER_MODEL, DIM), 'アプリに入っている表');
+  assert.ok(!tool.isOrderModel(m, DIM + 1), '重みの数が違う');
+  assert.ok(!tool.isOrderModel(null, DIM)); assert.ok(!tool.isOrderModel({}, DIM));
+  assert.ok(!tool.isOrderModel(Object.assign({}, m, { t3b: undefined }), DIM), '表が足りない');
+  assert.ok(!tool.isOrderModel(Object.assign({}, m, { t2: zero6() }), DIM), '組に分かれていない表（前の形）');
+  assert.ok(!tool.isOrderModel(Object.assign({}, m, { t2: [zero6()] }), DIM), '1 組だけ');
+  assert.ok(!tool.isOrderModel(Object.assign({}, m, { t2: [zero6(), zero6().slice(0, 5)] }), DIM), '5 行');
+  assert.ok(!tool.isOrderModel(Object.assign({}, m, { t3a: [zero6(), zero6().map((r, i) => (i === 2 ? r.slice(0, 5) : r))] }), DIM), '5 列の行');
+  assert.ok(!tool.isOrderModel(Object.assign({}, m, { w3: m.w3.map((v, i) => (i === 7 ? NaN : v)) }), DIM), 'NaN');
+  assert.ok(!tool.isOrderModel(Object.assign({}, m, { w2: [1, 2] }), DIM), '重みの長さが違う');
+  assert.ok(!tool.isOrderModel(Object.assign({}, m, { t2: [zero6().map((r, i) => (i === 0 ? ['x', 0, 0, 0, 0, 0] : r)), zero6()] }), DIM), '数でない');
+});
 t('--order: 2 着・3 着の表を差し替えると、アプリの買い目が変わる。--no-order は Plackett–Luce', () => {
-  const zero = () => [0, 1, 2, 3, 4, 5].map(() => [0, 0, 0, 0, 0, 0]);
-  const K = app.FEATURE_DIM;
-  const base = () => ({ t2: zero(), t3a: zero(), t3b: zero(), w2: new Array(K).fill(0), w3: new Array(K).fill(0) });
   // 「1 コースが 1 着なら 2 着は 2 コース・3 着は 3 コース」に決め打ち → 1-2-3 が買い目の先頭
-  const hot = base(); hot.t2[0][1] = 30; hot.t3b[1][2] = 30;
+  const hot = baseOrder(); hot.t2[0][0][1] = 30; hot.t3b[0][1][2] = 30;
   const a = features({ order: hot });
   a.rows.forEach((r) => { if (r.win === 1) assert.strictEqual(r.tri, 0, r.d + ' ' + r.r + 'R'); });
   // 「1 コースが 1 着なら 2 着に 2 コースは来ない」→ 1-2-3 は買い目に入らない
-  const cold = base(); cold.t2[0][1] = -60;
+  const cold = baseOrder(); cold.t2[0][0][1] = -60;
   const b = features({ order: cold });
   b.rows.forEach((r) => { if (r.win === 1) assert.strictEqual(r.tri, -1, r.d + ' ' + r.r + 'R'); });
+  // 朝の組の表だけを変えても、展示ありの買い目は変わらない（組を取り違えていない）
+  const coldMorning = baseOrder(); coldMorning.t2[1][0][1] = -60;
+  const zero = features({ order: baseOrder() });
+  assert.deepStrictEqual(features({ order: coldMorning }).rows.map((r) => [r.tri, r.ex]), zero.rows.map((r) => [r.tri, r.ex]));
+  // 朝の予想では、朝の組の表が効く
+  features({ order: coldMorning, noPreviews: true }).rows.forEach((r) => { if (r.win === 1) assert.strictEqual(r.tri, -1, '朝 ' + r.d + ' ' + r.r + 'R'); });
+  features({ order: cold, noPreviews: true }).rows.forEach((r) => { if (r.win === 1) assert.ok(r.tri >= 0, '朝に、展示ありの表が効いている'); });
   // 差し替えても、特徴量と 1 着の確率は変わらない
   assert.deepStrictEqual(a.rows.map((r) => [r.f, r.p]), RUN.rows.map((r) => [r.f, r.p]));
-  // --no-order: それまでの計算。差し替えた 2 つとは違う並びになる
+  // --no-order: 2 着・3 着の計算を使わない。差し替えた 2 つとは違う並びになる
   const n = features({ noOrder: true });
   assert.deepStrictEqual(n.rows.map((r) => r.p), RUN.rows.map((r) => r.p));
   assert.ok(n.rows.some((r, i) => r.tri !== a.rows[i].tri) && n.rows.some((r, i) => r.tri !== b.rows[i].tri));
   n.rows.forEach((r) => { if (r.win === 1) assert.ok(r.tri >= 0); });
   assert.throws(() => features({ order: hot, noOrder: true }), /一緒に使えない/);
-  assert.throws(() => features({ order: Object.assign(base(), { w2: [1, 2, 3] }) }), /ORDER_MODEL の形/);
-  assert.throws(() => features({ order: { t2: zero() } }), /ORDER_MODEL の形/);
+  assert.throws(() => features({ order: Object.assign(baseOrder(), { w2: [1, 2, 3] }) }), /ORDER_MODEL の形/);
+  assert.throws(() => features({ order: { t2: [zero6(), zero6()] } }), /ORDER_MODEL の形/);
 });
-// 外の艇が 2・3 着に来る結果を入れた 1 日（それまでの計算と新しい計算で、買い目の並びが違ってくる）。2 連単の払戻つき
+t('集計なしの日は、2 着・3 着の表を使わない（Plackett–Luce）', () => {
+  const cold = baseOrder(); cold.t2[0][0][1] = -60;
+  const r = features({ form: null, order: cold });
+  // 1 日目（集計なし）: 表が効かないので、1-2-3 は買い目に入る。2 日目からは入らない
+  r.rows.slice(0, 3).forEach((row) => assert.ok(row.tri >= 0, '1 日目 ' + row.r + 'R'));
+  r.rows.slice(3, 6).forEach((row) => assert.strictEqual(row.tri, -1, '2 日目 ' + row.r + 'R'));
+});
+// 外の艇が 2・3 着に来る結果を入れた 1 日（Plackett–Luce と表の計算で、買い目の並びが違ってくる）。2 連単の払戻つき
 function buildUp2() {
   const up = fs.mkdtempSync(path.join(os.tmpdir(), 'fit-l2-b-'));
   for (const k of ['programs', 'previews', 'results']) fs.mkdirSync(path.join(up, k));
   const ymd = '20260810', iso = '2026-08-10';
-  // 1-2-5・1-4-2・1-4-3 は、それまでの計算と配った表で、買い目の中の位置が違う結果
   const ORDERS = [[1, 2, 6], [1, 2, 5], [1, 4, 2], [1, 4, 3], [2, 1, 3], [3, 1, 6]];
   const programs = [], previews = [], results = [];
   ORDERS.forEach((o, i) => {
@@ -695,12 +473,7 @@ function buildUp2() {
 }
 const UP2 = buildUp2();
 function features2(over) {
-  globalThis.console = QUIET;
-  try {
-    return tool.runFeatures(Object.assign({ up: UP2, handbooks: [['20260101', HB_A]], from: '20260810', to: '20260810' }, over || {}));
-  } finally {
-    globalThis.console = realConsole;
-  }
+  return quietly(() => tool.runFeatures(Object.assign({ up: UP2, handbooks: [['20260101', HB_A]], from: '20260810', to: '20260810', form: emptyForm() }, over || {})));
 }
 // 記録の確率から、Plackett–Luce の確率順での「当たりの位置」を出す（3 連単 10 点・2 連単 5 点。無ければ −1）
 function plIndex(r) {
@@ -733,29 +506,352 @@ t('--no-order の買い目は Plackett–Luce の確率順。2 連単は 1 着 �
   assert.ok(d.rows.some((r, i) => r.tri !== n.rows[i].tri || r.ex !== n.rows[i].ex), '配った表でも Plackett–Luce と同じ並び（見分けられない）');
 });
 t('--bet-method: 買い目方式を変えて流せる（BOX・フォーメーションは、確率の低い艇を入れない。自動は確率順）', () => {
-  const zero = () => [0, 1, 2, 3, 4, 5].map(() => [0, 0, 0, 0, 0, 0]);
-  const K = app.FEATURE_DIM;
-  const hot6 = { t2: zero(), t3a: zero(), t3b: zero(), w2: new Array(K).fill(0), w3: new Array(K).fill(0) };
-  hot6.t2[0][1] = 30; hot6.t3b[1][5] = 30;      // 「1 コース → 2 コース → 6 コース」を先頭にする表
+  const hot6 = baseOrder();
+  hot6.t2[0][0][1] = 30; hot6.t3b[0][1][5] = 30;      // 「1 コース → 2 コース → 6 コース」を先頭にする表
   const r1 = (run) => run.rows.find((r) => r.r === 1);      // 1R の結果は 1-2-6（6 号艇は確率がいちばん低い）
+  const base = r1(features2());
+  assert.strictEqual(base.p.indexOf(Math.min(...base.p)), 5, '6 号艇の確率がいちばん低い');
   assert.strictEqual(r1(features2({ order: hot6 })).tri, 0, '既定は確率順');
   assert.strictEqual(r1(features2({ order: hot6, betMethod: 'prob' })).tri, 0);
   assert.strictEqual(r1(features2({ order: hot6, betMethod: 'box' })).tri, -1, 'BOX は上位 4 艇だけ');
   assert.strictEqual(r1(features2({ order: hot6, betMethod: 'formation' })).tri, -1, 'フォーメーションの 3 着は上位 5 艇だけ');
   assert.strictEqual(r1(features2({ order: hot6, betMethod: 'auto' })).tri, 0, '自動は確率順');
-  assert.deepStrictEqual(tool.BET_METHODS, ['prob', 'formation', 'box', 'auto']);
   assert.throws(() => features2({ betMethod: 'ev' }), /--bet-method/);
   assert.strictEqual(tool.parseArgs(['features', '--bet-method', 'box']).betMethod, 'box');
 });
-t('--no-previews: 展示・気象を渡さない（展示タイムの順位は全艇同じ・風の表は 0）', () => {
-  const m = features({ noPreviews: true });
-  assert.strictEqual(m.rows.length, RUN.rows.length);
-  for (const r of m.rows) {
-    assert.ok(r.f.every((f) => f[IDX.etRankNorm] === r.f[0][IDX.etRankNorm]), '展示タイムの順位');
-    assert.ok(r.f.every((f) => f[IDX.windTable] === 0), '風の表');
+
+console.log('[当てはめ (fit-model): 記録の読み方]');
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'fit-l2-io-'));
+// 記録 (.jsonl) と特徴量 (.f32) を書く。rows = [{ 行, x: 6 艇 × 項目 }]
+function writeModelFiles(file, names, rows) {
+  const K = names.length;
+  fs.writeFileSync(file, rows.map((r) => JSON.stringify(r.row)).join('\n') + '\n');
+  const x = new Float32Array(rows.length * 6 * K);
+  rows.forEach((r, i) => r.x.forEach((bx, b) => bx.forEach((v, k) => { x[(i * 6 + b) * K + k] = v; })));
+  fs.writeFileSync(file.replace(/\.jsonl$/, '.f32'), Buffer.from(x.buffer));
+  fs.writeFileSync(file + '.names.json', JSON.stringify(names));
+}
+t('readModelRows: 期間・6 艇・組・集計あり・コースがそろう行だけ。特徴量は、行の位置で読む', () => {
+  const names = ['a', 'one'];
+  // 特徴量の値 = 行の番号 × 100 + 艇 × 10 + 項目（読む位置を取り違えると値が合わない）
+  const mk = (i, over) => ({
+    row: Object.assign({ d: '20260815', s: 1, r: i + 1, b: [1, 2, 3, 4, 5, 6], win: 3, m: 0, fc: [1, 2, 3, 4, 5, 6], fo: 1, o3: [3, 1, 5] }, over || {}),
+    x: [0, 1, 2, 3, 4, 5].map((b) => [i * 100 + b * 10, i * 100 + b * 10 + 1]),
+  });
+  const A = [
+    mk(0),                                            // ○
+    mk(1, { b: [1, 2, 3, 4, 5], fc: [1, 2, 3, 4, 5] }), // 5 艇
+    mk(2, { m: 1 }),                                  // 朝の行
+    mk(3, { fo: 0 }),                                 // 集計なし
+    mk(4, { fc: [1, 2, 2, 4, 5, 6] }),                // コースが重なる
+    mk(5, { d: '20250101' }),                         // 期間の外（前）
+    mk(6, { fc: [2, 1, 3, 4, 6, 5], win: 1, o3: [1, 2] }), // ○（進入が入れ替わる・3 着なし）
+    mk(7, { win: 9 }),                                // 1 着の艇が居ない
+    mk(8, { o3: undefined, win: 6 }),                 // ○（着順の控えなし）
+    mk(9, { d: '20270101' }),                         // 期間の外（後）
+    mk(10, { fc: undefined }),                        // コースなし（前の形の記録）
+    mk(11, { fc: [1, 2, 3, 4, 5, 7] }),               // コースが 7
+  ];
+  const B = [
+    Object.assign(mk(0), { x: [0, 1, 2, 3, 4, 5].map(() => [-1, -1]) }),   // 同じレース（先のファイルの行を使う）
+    mk(20, { r: 99, win: 2, o3: [2, 6, 4] }),                              // ○
+  ];
+  const fa = path.join(TMP, 'ra.jsonl'), fb = path.join(TMP, 'rb.jsonl');
+  writeModelFiles(fa, names, A); writeModelFiles(fb, names, B);
+  const got = tool.readModelRows([fa, fb], 0, '20260101', '20261231');
+  assert.strictEqual(got.n, 4);
+  assert.strictEqual(got.NB, 2); assert.deepStrictEqual(got.names, names);
+  assert.deepStrictEqual(got.d, ['20260815', '20260815', '20260815', '20260815']);
+  assert.deepStrictEqual(Array.from(got.win), [2, 0, 5, 1], '1 着の艇の位置');
+  assert.deepStrictEqual(Array.from(got.sec), [0, 1, -1, 5], '2 着');
+  assert.deepStrictEqual(Array.from(got.thi), [4, -1, -1, 3], '3 着');
+  assert.deepStrictEqual(Array.from(got.c.subarray(0, 6)), [0, 1, 2, 3, 4, 5]);
+  assert.deepStrictEqual(Array.from(got.c.subarray(6, 12)), [1, 0, 2, 3, 5, 4], 'コースは 0〜5');
+  const xOf = (q) => Array.from(got.X.subarray(q * 12, q * 12 + 12));
+  assert.deepStrictEqual(xOf(0), A[0].x.flat(), '先のファイルの行');
+  assert.deepStrictEqual(xOf(1), A[6].x.flat(), '飛ばした行の分だけ、読む位置を進める');
+  assert.deepStrictEqual(xOf(2), A[8].x.flat());
+  assert.deepStrictEqual(xOf(3), B[1].x.flat(), '2 つ目のファイルは、そのファイルの中の位置');
+  // 朝の組
+  const morning = tool.readModelRows([fa, fb], 1, '20260101', '20261231');
+  assert.strictEqual(morning.n, 1);
+  assert.deepStrictEqual(Array.from(morning.X), A[2].x.flat());
+  // 期間を広げると、外の行が入る
+  assert.strictEqual(tool.readModelRows([fa, fb], 0, '20250101', '20261231').n, 5);
+  assert.strictEqual(tool.readModelRows([fa, fb], 0, '20260101', '20271231').n, 5);
+  assert.strictEqual(tool.readModelRows([fa], 0, '20280101', '20281231').n, 0);
+});
+t('eachLine: 大きなファイルを 1 行ずつ（最後の改行が無くても・空の行は飛ばす）', () => {
+  const file = path.join(TMP, 'lines.txt');
+  const big = 'x'.repeat(700000);
+  fs.writeFileSync(file, 'a\n\n' + big + '\n' + big + 'y\nlast');
+  const got = [];
+  tool.eachLine(file, (l) => got.push(l.length > 10 ? l.length : l));
+  assert.deepStrictEqual(got, ['a', 700000, 700001, 'last']);
+});
+t('stageData: 1 着は 6 艇から・2 着は 1 着の艇を除いた 5 艇から・3 着は 4 艇から（表の位置はコースで引く）', () => {
+  // 2 レース・項目 2 つ。レース 0: 進入 2-1-3-4-5-6（1 号艇が 2 コース）、着順 3-1-5。レース 1: 枠なり、着順 2-6（3 着なし）
+  const rows = {
+    n: 2, NB: 2,
+    X: Float32Array.from([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]),
+    c: Uint8Array.from([1, 0, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5]),
+    win: Int32Array.from([2, 1]), sec: Int32Array.from([0, 5]), thi: Int32Array.from([4, -1]),
+  };
+  const s1 = tool.stageData(rows, 1);
+  assert.strictEqual(s1.n, 2); assert.strictEqual(s1.A, 6); assert.strictEqual(s1.K, 2); assert.strictEqual(s1.tabSize, 36);
+  assert.deepStrictEqual(Array.from(s1.y), [2, 1]);
+  assert.deepStrictEqual(Array.from(s1.X), Array.from(rows.X));
+  assert.deepStrictEqual(Array.from(s1.c), Array.from(rows.c));
+  Array.from(s1.off).forEach((v, i) => near(v, Math.log(tool.COURSE_WIN_RATE[rows.c[i]]), 'オフセット ' + i, 1e-6));
+  assert.deepStrictEqual(s1.tabs, []);
+  const s2 = tool.stageData(rows, 2);
+  assert.strictEqual(s2.n, 2); assert.strictEqual(s2.A, 5); assert.strictEqual(s2.off, null);
+  // レース 0: 3 号艇（位置 2）を除く → 位置 0・1・3・4・5。2 着は位置 0 → 先頭
+  assert.deepStrictEqual(Array.from(s2.y), [0, 4]);
+  assert.deepStrictEqual(Array.from(s2.X.subarray(0, 10)), [0, 1, 2, 3, 6, 7, 8, 9, 10, 11]);
+  assert.deepStrictEqual(Array.from(s2.c.subarray(0, 5)), [1, 0, 3, 4, 5]);
+  // 表 = 1 着のコース（2 = 3 コース）× 6 + 自分のコース
+  assert.deepStrictEqual(Array.from(s2.tabs[0].subarray(0, 5)), [2 * 6 + 1, 2 * 6 + 0, 2 * 6 + 3, 2 * 6 + 4, 2 * 6 + 5]);
+  // レース 1: 2 号艇（位置 1・2 コース）を除く。2 着は位置 5 → 5 艇の中の 4 番目
+  assert.deepStrictEqual(Array.from(s2.tabs[0].subarray(5, 10)), [1 * 6 + 0, 1 * 6 + 2, 1 * 6 + 3, 1 * 6 + 4, 1 * 6 + 5]);
+  const s3 = tool.stageData(rows, 3);
+  assert.strictEqual(s3.n, 1, '3 着の無いレースは使わない'); assert.strictEqual(s3.A, 4);
+  // レース 0: 位置 2・0 を除く → 位置 1・3・4・5。3 着は位置 4 → 3 番目
+  assert.deepStrictEqual(Array.from(s3.y), [2]);
+  assert.deepStrictEqual(Array.from(s3.X), [2, 3, 6, 7, 8, 9, 10, 11]);
+  assert.deepStrictEqual(Array.from(s3.c), [0, 3, 4, 5]);
+  assert.deepStrictEqual(Array.from(s3.tabs[0]), [2 * 6 + 0, 2 * 6 + 3, 2 * 6 + 4, 2 * 6 + 5], '1 着のコース');
+  assert.deepStrictEqual(Array.from(s3.tabs[1]), [1 * 6 + 0, 1 * 6 + 3, 1 * 6 + 4, 1 * 6 + 5], '2 着のコース（1 号艇 = 2 コース）');
+  // keep で、使うレースを絞る
+  assert.strictEqual(tool.stageData(rows, 1, (i) => i === 1).n, 1);
+  assert.deepStrictEqual(Array.from(tool.stageData(rows, 1, (i) => i === 1).y), [1]);
+  // 2 着が 1 着と同じ艇・3 着が重なる行は使わない
+  const bad = Object.assign({}, rows, { sec: Int32Array.from([2, 5]), thi: Int32Array.from([4, 5]) });
+  assert.strictEqual(tool.stageData(bad, 2).n, 1);
+  assert.strictEqual(tool.stageData(bad, 3).n, 0);
+});
+t("blockWeights: 定数項は、いつも 1 の項目 'one' の重みに入れる", () => {
+  const fit = { W: [[0.5, 0.1, -0.2], [1, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 3]], bias: [0.7, -0.3, 0, 0, 0, 1] };
+  const got = tool.blockWeights(fit, ['a', 'one', 'b']);
+  near(got[0][0], 0.5); near(got[0][1], 0.8); near(got[0][2], -0.2);
+  near(got[1][1], -0.3); near(got[5][1], 1); near(got[5][2], 3);
+  assert.deepStrictEqual(fit.W[0], [0.5, 0.1, -0.2], '当てはめの結果は書き換えない');
+  assert.throws(() => tool.blockWeights(fit, ['a', 'b', 'c']), /'one'/);
+});
+
+console.log('[当てはめ (fit-model): 作ったデータから元の重みが戻る]');
+// 1 着・2 着・3 着が「コースごとの重み + 表」の式どおりに決まるデータ。項目 = a・b（レース内で差が付く）・one・rare（まれな印）
+const M_NAMES = ['a', 'one', 'b', 'rare'];
+const tabOf = (seed, amp) => [0, 1, 2, 3, 4, 5].map((i) => [0, 1, 2, 3, 4, 5].map((j) => (i === j ? 0 : amp * Math.sin(seed + i * 1.7 + j * 2.3))));
+const TRUTH = [
+  // 展示あり: a の重みはコースで変わる（1 コース 1.4 … 6 コース 0.4）
+  { w1: (c) => [1.4 - 0.2 * c, -0.6], w2: () => [-0.9, 0.5], w3: () => [0.5, 1.0], t2: tabOf(1, 0.8), t3a: tabOf(2, 0.6), t3b: tabOf(3, 0.6) },
+  // 朝: 向きも大きさも違う値（組を取り違えると合わない）
+  { w1: () => [-0.7, 0.9], w2: () => [0.6, -0.5], w3: () => [-1.0, -0.4], t2: tabOf(4, 0.8), t3a: tabOf(5, 0.6), t3b: tabOf(6, 0.6) },
+];
+function synthModel(file, mode, nRaces, seed) {
+  const r = rng(seed), T = TRUTH[mode], rows = [];
+  const pick = (w) => { const tot = w.reduce((a, v) => a + v, 0); let u = r() * tot; for (let i = 0; i < w.length; i++) { u -= w[i]; if (u <= 0) return i; } return w.length - 1; };
+  for (let n = 0; n < nRaces; n++) {
+    const c = [0, 1, 2, 3, 4, 5];
+    if (r() < 0.3) { const a = Math.floor(r() * 5); [c[a], c[a + 1]] = [c[a + 1], c[a]]; }      // 3 割のレースは隣どうしが入れ替わる
+    const x = c.map(() => [r() * 2 - 1, 1, r() * 2 - 1, 0]);
+    if (n === 7 || n === 8) x[0][3] = 1;                                                        // まれな印: 2 艇だけ
+    const u1 = c.map((ci, i) => Math.log(tool.COURSE_WIN_RATE[ci]) + T.w1(ci)[0] * x[i][0] + T.w1(ci)[1] * x[i][2]);
+    const i1 = pick(softmax(u1));
+    const i2 = pick(c.map((cj, j) => (j === i1 ? 0 : Math.exp(T.t2[c[i1]][cj] + T.w2(cj)[0] * x[j][0] + T.w2(cj)[1] * x[j][2]))));
+    const i3 = pick(c.map((ck, k) => (k === i1 || k === i2 ? 0 : Math.exp(T.t3a[c[i1]][ck] + T.t3b[c[i2]][ck] + T.w3(ck)[0] * x[k][0] + T.w3(ck)[1] * x[k][2]))));
+    rows.push({
+      row: { d: n % 2 ? '20260816' : '20260815', s: (n % 24) + 1, r: Math.floor(n / 24) + 1, b: [1, 2, 3, 4, 5, 6], win: i1 + 1, m: mode, fc: c.map((v) => v + 1), fo: 1, o3: [i1 + 1, i2 + 1, i3 + 1] },
+      x,
+    });
   }
-  assert.ok(RUN.rows.some((r) => r.f.some((f) => f[IDX.windTable] !== 0)), '展示ありの記録には風の表が入っている');
-  assert.ok(m.rows.some((r, i) => r.p.some((v, k) => Math.abs(v - RUN.rows[i].p[k]) > 1e-3)), '確率が変わらない');
+  writeModelFiles(file, M_NAMES, rows);
+}
+const MF = path.join(TMP, 'full.jsonl'), MM = path.join(TMP, 'morning.jsonl');
+synthModel(MF, 0, 5000, 11);
+synthModel(MM, 1, 5000, 12);
+const M_LOG = [];
+const MODEL = tool.runFitModel({ files: [MF], filesMorning: [MM], from: '20260101', to: '20261231', log: (s) => M_LOG.push(s) });
+// アプリの並びでの位置: 先頭 + (組 × 6 + コース) × 項目の数 + 項目
+const at = (w, mode, cc, k) => w[4 + (mode * 6 + cc) * 4 + k];
+t('重みの並び: 先頭 4 個 + 12 組（展示あり × コース 1〜6、朝 × コース 1〜6）× 項目', () => {
+  assert.strictEqual(MODEL.head, 4); assert.strictEqual(MODEL.nb, 4); assert.strictEqual(MODEL.dim, 4 + 12 * 4);
+  assert.deepStrictEqual(MODEL.names, M_NAMES);
+  for (const w of [MODEL.weights, MODEL.order.w2, MODEL.order.w3]) {
+    assert.strictEqual(w.length, MODEL.dim);
+    assert.deepStrictEqual(w.slice(0, 4), [0, 0, 0, 0], '先頭の 4 個は 0');
+    assert.ok(w.every((v) => typeof v === 'number' && Number.isFinite(v)));
+  }
+  assert.ok(tool.isOrderModel(MODEL.order, MODEL.dim));
+  assert.deepStrictEqual(MODEL.info.races, [5000, 5000]);
+  assert.strictEqual(MODEL.info.period, '20260101〜20261231');
+  assert.strictEqual(MODEL.info.loss.length, 2); assert.strictEqual(MODEL.info.loss[0].length, 3);
+  // head を変えると、その分だけずれる
+  const m0 = tool.runFitModel({ files: [MF], filesMorning: [MM], from: '20260101', to: '20261231', head: 0, maxIter: 5 });
+  assert.strictEqual(m0.dim, 48); assert.strictEqual(m0.weights.length, 48);
+});
+t('1 着: 元の重みが戻る（コースごと・組ごと）', () => {
+  for (const mode of [0, 1]) {
+    for (let cc = 0; cc < 6; cc++) {
+      const want = TRUTH[mode].w1(cc);
+      // 6 コースは 1 着が少ないので粗い
+      const tol = cc >= 4 ? 0.45 : 0.25;
+      near(at(MODEL.weights, mode, cc, 0), want[0], '組 ' + mode + ' コース ' + (cc + 1) + ' の a', tol);
+      near(at(MODEL.weights, mode, cc, 2), want[1], '組 ' + mode + ' コース ' + (cc + 1) + ' の b', tol);
+    }
+  }
+  // コースで変わる重みを、コースごとに当てはめている（1 コース 1.4・4 コース 0.8）
+  assert.ok(at(MODEL.weights, 0, 0, 0) - at(MODEL.weights, 0, 3, 0) > 0.25, [at(MODEL.weights, 0, 0, 0), at(MODEL.weights, 0, 3, 0)].join(' '));
+  // 組を取り違えていない（a の向きが逆）
+  assert.ok(at(MODEL.weights, 0, 1, 0) > 0.5 && at(MODEL.weights, 1, 1, 0) < -0.3);
+});
+t('2 着・3 着: 重みが戻る（1 着・2 着・3 着を取り違えていない）', () => {
+  for (const mode of [0, 1]) {
+    for (let cc = 0; cc < 4; cc++) {
+      const w2 = TRUTH[mode].w2(cc), w3 = TRUTH[mode].w3(cc);
+      near(at(MODEL.order.w2, mode, cc, 0), w2[0], '2 着・組 ' + mode + ' コース ' + (cc + 1) + ' の a', 0.3);
+      near(at(MODEL.order.w2, mode, cc, 2), w2[1], '2 着・組 ' + mode + ' コース ' + (cc + 1) + ' の b', 0.3);
+      near(at(MODEL.order.w3, mode, cc, 0), w3[0], '3 着・組 ' + mode + ' コース ' + (cc + 1) + ' の a', 0.35);
+      near(at(MODEL.order.w3, mode, cc, 2), w3[1], '3 着・組 ' + mode + ' コース ' + (cc + 1) + ' の b', 0.35);
+    }
+  }
+  // 展示あり・2 コース: a の向きは 1 着 +・2 着 −・3 着 +
+  assert.ok(at(MODEL.weights, 0, 1, 0) > 0.5 && at(MODEL.order.w2, 0, 1, 0) < -0.5 && at(MODEL.order.w3, 0, 1, 0) > 0.2);
+});
+t('2 着・3 着の表: [組][前の着のコース][自分のコース]。元の表と向きが合う', () => {
+  // 表は「自分のコースごとの定数項（重みの one）」と合わせて決まるので、列ごと・行ごとの差で比べる
+  const dd = (t) => { const out = []; for (let a = 0; a < 3; a++) for (let b = 3; b < 6; b++) for (let a2 = a + 1; a2 < 3; a2++) for (let b2 = b + 1; b2 < 6; b2++) out.push(t[a][b] - t[a][b2] - t[a2][b] + t[a2][b2]); return out; };
+  const corr = (x, y) => { const n = x.length, mx = x.reduce((s, v) => s + v, 0) / n, my = y.reduce((s, v) => s + v, 0) / n; let sxy = 0, sxx = 0, syy = 0; for (let i = 0; i < n; i++) { sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx) ** 2; syy += (y[i] - my) ** 2; } return sxy / Math.sqrt(sxx * syy); };
+  for (const mode of [0, 1]) {
+    for (const k of ['t2', 't3a', 't3b']) {
+      const got = MODEL.order[k][mode], want = TRUTH[mode][k];
+      assert.strictEqual(got.length, 6); got.forEach((row) => assert.strictEqual(row.length, 6));
+      const c = corr(dd(got), dd(want));
+      assert.ok(c > 0.7, k + ' 組 ' + mode + ' の相関 ' + c.toFixed(2));
+    }
+    // 組を取り違えていない: もう一方の組の表とは合わない
+    assert.ok(corr(dd(MODEL.order.t2[mode]), dd(TRUTH[1 - mode].t2)) < 0.6, 't2 組 ' + mode + ' が、もう一方の組の表と合う');
+  }
+});
+t('まれな印（動く行が 0.2% に満たない項目）は、重み 0。記録に残す', () => {
+  for (const mode of [0, 1]) for (let cc = 0; cc < 6; cc++) for (const w of [MODEL.weights, MODEL.order.w2, MODEL.order.w3]) assert.strictEqual(at(w, mode, cc, 3), 0, 'rare の重み');
+  // 展示あり・1 着: 印の立った艇は 2 艇（どちらも位置 0）。そのコースで「まれな印」として記録される
+  const rare = MODEL.info.rare[0][0];
+  assert.ok(rare.length >= 1 && rare.every(([cc, name]) => name === 'rare' && cc >= 0 && cc <= 5), JSON.stringify(rare));
+  assert.ok(M_LOG.some((s) => /まれな印（重み 0）: rare（コース /.test(s)), M_LOG.join('\n'));
+  assert.ok(M_LOG.some((s) => /^展示あり: 5000 レース \/ 項目 4$/.test(s)) && M_LOG.some((s) => /^朝（展示なし）: 5000 レース \/ 項目 4$/.test(s)));
+  assert.strictEqual(M_LOG.filter((s) => /着: 損失 /.test(s)).length, 6);
+  assert.ok(!M_LOG.some((s) => /収束していない/.test(s)), '収束していない当てはめがある');
+});
+t('当てはめた重みで、作ったデータの 1 着をよく当てる（重みなしより良い）', () => {
+  for (const [mode, file] of [[0, MF], [1, MM]]) {
+    const rows = tool.readModelRows([file], mode, '20260101', '20261231');
+    let ll = 0, ll0 = 0;
+    for (let i = 0; i < rows.n; i++) {
+      const u = [], u0 = [];
+      for (let b = 0; b < 6; b++) {
+        const cc = rows.c[i * 6 + b];
+        let s = Math.log(tool.COURSE_WIN_RATE[cc]);
+        u0.push(s);
+        for (let k = 0; k < 4; k++) s += at(MODEL.weights, mode, cc, k) * rows.X[(i * 6 + b) * 4 + k];
+        u.push(s);
+      }
+      ll -= Math.log(softmax(u)[rows.win[i]]); ll0 -= Math.log(softmax(u0)[rows.win[i]]);
+    }
+    near(ll / rows.n, MODEL.info.loss[mode][0], '記録した損失は、アプリの式（重み × 項目の和）で測った値', 2e-3);
+    assert.ok(ll / rows.n < ll0 / rows.n - 0.05, '組 ' + mode + ': ' + ll / rows.n + ' / 重みなし ' + ll0 / rows.n);
+  }
+});
+t('期間で絞る / レースの無い組・項目の数が違う組は例外', () => {
+  const half = tool.runFitModel({ files: [MF], filesMorning: [MM], from: '20260815', to: '20260815', maxIter: 3 });
+  assert.deepStrictEqual(half.info.races, [2500, 2500]);
+  assert.throws(() => tool.runFitModel({ files: [MF], filesMorning: [MM], from: '20280101', to: '20281231' }), /展示ありのレースが無い/);
+  assert.throws(() => tool.runFitModel({ files: [MF], filesMorning: [MF], from: '20260101', to: '20261231' }), /朝のレースが無い/);
+  const other = path.join(TMP, 'other.jsonl');
+  writeModelFiles(other, ['a', 'one'], [{ row: { d: '20260815', s: 1, r: 1, b: [1, 2, 3, 4, 5, 6], win: 1, m: 1, fc: [1, 2, 3, 4, 5, 6], fo: 1, o3: [1, 2, 3] }, x: [0, 1, 2, 3, 4, 5].map((b) => [b, 1]) }]);
+  assert.throws(() => tool.runFitModel({ files: [MF], filesMorning: [other], from: '20260101', to: '20261231', maxIter: 3 }), /項目の数が違う/);
+});
+
+console.log('[アプリのソースにする (emit)]');
+t('emitWeightsModule: 読み込むと、アプリの L2_INIT_WEIGHTS（同じ配列）に値が入り、ORDER_MODEL が置かれる', () => {
+  const src = tool.emitWeightsModule(MODEL);
+  assert.ok(/^\/\/ 自動生成: scripts\/fit_l2_weights\.mjs emit。手で直さない/.test(src));
+  assert.ok(src.includes('先頭 4 個 + 12 組（展示あり × コース 1〜6、朝 × コース 1〜6）× 4 項目 = 52 個'));
+  assert.ok(src.includes('当てはめ: 20260101〜20261231（展示あり 5000・朝 5000 レース）'));
+  const r3 = (v) => { const x = Math.round(v * 1000) / 1000; return Object.is(x, -0) ? 0 : x; };
+  // アプリと同じ順: 先に空の配列があり（assets/app.js）、あとからこのファイルが値を入れる。
+  //   アプリでは、このファイルは関数の中に包まれて読み込まれる（build が IIFE にする）ので、ここでも包む
+  //   （包まないと、var の ORDER_MODEL がそのままグローバルになり、置き忘れを見つけられない）
+  const wrap = (code) => '(function () {' + code + '\n})();';
+  const init = [];
+  const ctx = vm.createContext({ L2_INIT_WEIGHTS: init });
+  ctx.globalThis = ctx;
+  vm.runInContext(wrap(src), ctx);
+  assert.strictEqual(ctx.L2_INIT_WEIGHTS, init, '同じ配列に入れる（l2weights が指している配列）');
+  assert.ok(ctx.ORDER_MODEL && Array.isArray(ctx.ORDER_MODEL.w2), 'ORDER_MODEL を globalThis に置く');
+  assert.deepStrictEqual(init, MODEL.weights.map(r3));
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(ctx.ORDER_MODEL)), {
+    t2: MODEL.order.t2.map((g) => g.map((row) => row.map(r3))), t3a: MODEL.order.t3a.map((g) => g.map((row) => row.map(r3))),
+    t3b: MODEL.order.t3b.map((g) => g.map((row) => row.map(r3))), w2: MODEL.order.w2.map(r3), w3: MODEL.order.w3.map(r3),
+  });
+  assert.ok(tool.isOrderModel(ctx.ORDER_MODEL, 52));
+  // 前の値が入っていても、入れ替える
+  const again = [9, 9, 9];
+  const ctx2 = vm.createContext({ L2_INIT_WEIGHTS: again });
+  ctx2.globalThis = ctx2;
+  vm.runInContext(wrap(src), ctx2);
+  assert.strictEqual(again.length, 52);
+  // 配列が無ければ、置く
+  const ctx3 = vm.createContext({});
+  ctx3.globalThis = ctx3;
+  vm.runInContext(wrap(src), ctx3);
+  assert.deepStrictEqual(Array.from(ctx3.L2_INIT_WEIGHTS), MODEL.weights.map(r3));
+  assert.ok(tool.isOrderModel(ctx3.ORDER_MODEL, 52));
+  // −0 を書かない・小数 3 桁
+  assert.ok(!/-0[,\]]/.test(src), '-0 が出ている');
+  const m = { head: 1, nb: 0, weights: [-0.0001, 1.23456, -2.5], order: { t2: [zero6(), zero6()], t3a: [zero6(), zero6()], t3b: [zero6(), zero6()], w2: [0, 0, 0], w3: [0, 0, 0] } };
+  assert.ok(tool.emitWeightsModule(m).includes('var L2_WEIGHTS = [0, 1.235, -2.5];'));
+});
+t('アプリに入っている重み (src/analysis/l2_weights.js) は、この道具の出力の形', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'src', 'analysis', 'l2_weights.js'), 'utf8');
+  assert.ok(/^\/\/ 自動生成: scripts\/fit_l2_weights\.mjs emit。手で直さない/.test(src));
+  assert.ok(src.includes('先頭 ' + HEAD + ' 個 + 12 組（展示あり × コース 1〜6、朝 × コース 1〜6）× ' + NB + ' 項目 = ' + DIM + ' 個'), '重みの数の説明');
+  assert.ok(/当てはめ: \d{8}〜\d{8}（展示あり \d+・朝 \d+ レース）/.test(src), '当てはめの期間とレース数');
+  const ctx = vm.createContext({ L2_INIT_WEIGHTS: [] });
+  ctx.globalThis = ctx;
+  vm.runInContext('(function () {' + src + '\n})();', ctx);
+  assert.strictEqual(ctx.L2_INIT_WEIGHTS.length, DIM);
+  assert.ok(tool.isOrderModel(ctx.ORDER_MODEL, DIM));
+  // ビルドしたアプリの値と同じ（src を直してビルドし忘れていない）
+  assert.deepStrictEqual(Array.from(ctx.L2_INIT_WEIGHTS), Array.from(app.L2_INIT_WEIGHTS));
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(ctx.ORDER_MODEL)), JSON.parse(JSON.stringify(app.ORDER_MODEL)));
+  // 先頭の 4 個は 0（組とコースの印の分。重みは組の中に入れる）
+  assert.deepStrictEqual(Array.from(ctx.L2_INIT_WEIGHTS).slice(0, HEAD), new Array(HEAD).fill(0));
+});
+
+console.log('[記録からの集計 (eval)]');
+function writeRows(file, rows) { fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join('\n') + '\n'); }
+t('eval: logloss・◎ の 1 着率・1 コースの確率・3 連単の的中と回収', () => {
+  const rows = [
+    { d: '20261001', b: [1, 2, 3, 4, 5, 6], win: 1, p: [0.5, 0.2, 0.1, 0.1, 0.05, 0.05], c: [1, 2, 3, 4, 5, 6], t: 'honmei', tri: 0, ntri: 10, tp: 1500 },
+    { d: '20261002', b: [1, 2, 3, 4, 5, 6], win: 3, p: [0.4, 0.2, 0.25, 0.05, 0.05, 0.05], c: [2, 1, 3, 4, 5, 6], t: 'middle', tri: -1, ntri: 10, tp: 9000 },
+    { d: '20261003', b: [1, 2, 3, 4, 5, 6], win: 2, p: [2, 6, 1, 0.5, 0.25, 0.25], c: [1, 2, 3, 4, 5, 6], t: 'honmei', tri: 3, ntri: 5, tp: null },   // 合計 10（割り直す）・払戻なし
+    { d: '20261004', b: [1, 2, 3, 4, 5], win: 1, p: [0.5, 0.2, 0.1, 0.1, 0.1], c: [1, 2, 3, 4, 5], t: 'ana', tri: 0, ntri: 10, tp: 100 },            // 5 艇は数えない
+    { d: '20250101', b: [1, 2, 3, 4, 5, 6], win: 1, p: [1, 0, 0, 0, 0, 0], c: [1, 2, 3, 4, 5, 6], t: 'ana', tri: 0, ntri: 10, tp: 100 },              // 期間の外
+  ];
+  const file = path.join(TMP, 'eval.jsonl');
+  writeRows(file, rows);
+  const r = tool.evalRows(file, '20261001', '20261231');
+  assert.strictEqual(r.races, 3);
+  near(r.logLoss, -(Math.log(0.5) + Math.log(0.25) + Math.log(0.6)) / 3, 'logLoss', 1e-12);
+  near(r.topHit, 2 / 3, '◎');
+  // 1 コースの艇: 1 号艇 (0.5・勝ち) / 2 号艇 (0.2・負け) / 1 号艇 (0.2・負け)
+  near(r.course1.predicted, (0.5 + 0.2 + 0.2) / 3, '1 コースの予想', 1e-12); near(r.course1.actual, 1 / 3, '1 コースの実際');
+  assert.deepStrictEqual(r.trifecta, { races: 2, pointsPerRace: 10, hitRate: 0.5, roi: 1500 / 2000 });
+  near(r.raceTypes.honmei, 2 / 3, '判定');
+  assert.strictEqual(r.exacta, null, '2 連単の欄が無い記録');
+  assert.throws(() => tool.evalRows(file, '20270101', '20271231'), /レースが無い/);
 });
 t('eval: 2 連単の的中と回収（買い目の点数と払戻がある記録だけ）', () => {
   const rows = [
@@ -769,33 +865,88 @@ t('eval: 2 連単の的中と回収（買い目の点数と払戻がある記録
   const r = tool.evalRows(file, '20261001', '20261231');
   assert.deepStrictEqual(r.exacta, { races: 3, pointsPerRace: 13 / 3, hitRate: 2 / 3, roi: (700 + 500) / (13 * 100) });
   assert.strictEqual(r.trifecta.races, 4);
-  // 2 連単の欄が無い古い記録は null
-  assert.strictEqual(tool.evalRows(path.join(TMP, 'eval.jsonl'), '20261001', '20261231').exacta, null);
 });
-t('引数と CLI: --order・--no-order・--no-previews / fit-order は --in が要る / features --order <json> が効く', () => {
-  const a = tool.parseArgs(['features', '--up', 'u', '--out', 'o', '--order', 'm.json', '--no-previews']);
-  assert.strictEqual(a.orderFile, 'm.json'); assert.strictEqual(a.noPreviews, true); assert.strictEqual(a.noOrder, undefined);
-  assert.strictEqual(tool.parseArgs(['features', '--no-order']).noOrder, true);
-  assert.throws(() => tool.main(['fit-order']), /--in/);
-  globalThis.console = QUIET;
-  let r, rows;
-  try {
-    r = tool.main(['fit-order', '--in', O_FILE, '--from', '20260101', '--to', '20261231', '--split', '20261001', '--save', O_SAVE]);
-    // 保存した表（前半だけの値・K = 3）は、アプリの特徴量の数 (26) と合わないので、features は受け付けない
-    assert.throws(() => tool.main(['features', '--up', UP, '--handbook', '20260101:' + path.join(TMP, 'hb.json'), '--from', '20260801', '--to', '20260801', '--order', O_SAVE, '--out', path.join(TMP, 'fo.jsonl')]), /ORDER_MODEL の形/);
-    // アプリの形の表を書いて渡す
-    const K = app.FEATURE_DIM, zero = () => [0, 1, 2, 3, 4, 5].map(() => [0, 0, 0, 0, 0, 0]);
-    const cold = { t2: zero(), t3a: zero(), t3b: zero(), w2: new Array(K).fill(0), w3: new Array(K).fill(0) }; cold.t2[0][1] = -60;
-    const mf = path.join(TMP, 'cold.json'); fs.writeFileSync(mf, JSON.stringify({ order: cold }));
-    tool.main(['features', '--up', UP, '--handbook', '20260101:' + path.join(TMP, 'hb.json'), '--from', '20260801', '--to', '20260801', '--order', mf, '--out', path.join(TMP, 'fo.jsonl')]);
-    rows = fs.readFileSync(path.join(TMP, 'fo.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  } finally {
-    globalThis.console = realConsole;
-  }
-  assert.deepStrictEqual(r.holdout.model, O_FIT.holdout.model);
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(O_SAVE, 'utf8')).order, O_FIT.holdout.model);
-  assert.strictEqual(rows.length, 3);
-  rows.forEach((row) => assert.strictEqual(row.tri, -1, '--order が効いていない'));
+
+console.log('[引数とコマンド]');
+t('引数: --handbook は <YYYYMMDD>:<json>。集計・重み・朝・ファイルの指定。知らない引数は例外', () => {
+  const a = tool.parseArgs(['features', '--up', 'u', '--out', 'o', '--bin', 'o.f32', '--handbook', '20260501:a/b:c.json', '--handbook', '20261101:d.json', '--from', '20260601', '--to', '20261128',
+    '--weights', 'w.json', '--form', 's.json', '--form-out', 'e.json', '--form-lag', '2', '--model', 'm.json', '--no-previews']);
+  assert.deepStrictEqual(a.handbooks, [['20260501', 'a/b:c.json'], ['20261101', 'd.json']]);
+  assert.strictEqual(a.cmd, 'features'); assert.strictEqual(a.up, 'u'); assert.strictEqual(a.out, 'o'); assert.strictEqual(a.bin, 'o.f32'); assert.strictEqual(a.weightsFile, 'w.json');
+  assert.strictEqual(a.from, '20260601'); assert.strictEqual(a.to, '20261128');
+  assert.strictEqual(a.formFile, 's.json'); assert.strictEqual(a.formOut, 'e.json'); assert.strictEqual(a.formLag, 2); assert.strictEqual(a.modelFile, 'm.json');
+  assert.strictEqual(a.noPreviews, true); assert.strictEqual(a.noOrder, undefined);
+  const b = tool.parseArgs(['fit-model', '--in', 'x,y', '--in-morning', 'z', '--save', 's.json']);
+  assert.strictEqual(b.in, 'x,y'); assert.strictEqual(b.inMorning, 'z'); assert.strictEqual(b.save, 's.json');
+  assert.strictEqual(b.from, '20000101'); assert.strictEqual(b.to, '20991231');
+  const c = tool.parseArgs(['features', '--order', 'm.json', '--no-order']);
+  assert.strictEqual(c.orderFile, 'm.json'); assert.strictEqual(c.noOrder, true);
+  assert.throws(() => tool.parseArgs(['features', '--handbook', 'a.json']), /--handbook/);
+  assert.throws(() => tool.parseArgs(['fit-model', '--nope']), /知らない引数/);
+  assert.throws(() => tool.main(['what']), /usage/);
+  assert.throws(() => tool.main(['fit']), /usage/, '前の当てはめ (fit) は無くなった');
+  assert.throws(() => tool.main(['fit-order']), /usage/, '前の当てはめ (fit-order) は無くなった');
+  assert.throws(() => tool.main(['features', '--up', 'u']), /--up と --out/);
+  assert.throws(() => tool.main(['fit-model', '--in', 'x']), /--in-morning/);
+  assert.throws(() => tool.main(['emit', '--model', 'm.json']), /--model <json> と --out/);
+  assert.throws(() => tool.main(['eval']), /--in/);
+});
+t('コマンド: features（展示あり・朝）→ fit-model → emit → その重みで features。ひととおり通る', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fit-l2-cli-'));
+  const hb = path.join(dir, 'hb.json'), st = path.join(dir, 'state.json');
+  fs.writeFileSync(hb, JSON.stringify({ racers: HB_A }));
+  fs.writeFileSync(st, JSON.stringify(emptyForm()));
+  const full = path.join(dir, 'full.jsonl'), morning = path.join(dir, 'morning.jsonl'), model = path.join(dir, 'model.json'), js = path.join(dir, 'l2_weights.js');
+  const common = ['--up', UP, '--handbook', '20260101:' + hb, '--form', st, '--from', '20260801', '--to', '20260804'];
+  let r1, r2, m, e, r3, ev;
+  quietly(() => {
+    r1 = tool.main(['features', ...common, '--out', full, '--bin', full.replace(/\.jsonl$/, '.f32')]);
+    r2 = tool.main(['features', ...common, '--no-previews', '--out', morning, '--bin', morning.replace(/\.jsonl$/, '.f32')]);
+    m = tool.main(['fit-model', '--in', full, '--in-morning', morning, '--from', '20260801', '--to', '20260804', '--save', model]);
+    e = tool.main(['emit', '--model', model, '--out', js]);
+    r3 = tool.main(['features', ...common, '--model', model, '--out', path.join(dir, 'again.jsonl')]);
+    ev = tool.main(['eval', '--in', full, '--from', '20260802', '--to', '20260803']);
+  });
+  assert.strictEqual(r1.races, 12); assert.strictEqual(r2.races, 12);
+  const lines = (f) => fs.readFileSync(f, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.strictEqual(lines(full).length, 12);
+  assert.ok(lines(full).every((r) => r.m === 0 && r.fo === 1 && r.f === undefined) && lines(morning).every((r) => r.m === 1));
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(full + '.names.json', 'utf8')), RUN.features);
+  assert.strictEqual(fs.statSync(full.replace(/\.jsonl$/, '.f32')).size, 12 * 6 * NB * 4);
+  // 当てはめ: アプリの並びの重み
+  assert.strictEqual(m.dim, DIM); assert.strictEqual(m.head, HEAD); assert.strictEqual(m.nb, NB);
+  assert.deepStrictEqual(m.info.races, [12, 12]);
+  const saved = JSON.parse(fs.readFileSync(model, 'utf8'));
+  assert.strictEqual(saved.weights.length, DIM); assert.ok(tool.isOrderModel(saved.order, DIM));
+  assert.deepStrictEqual(saved.names, RUN.features);
+  // emit: 読み込める形
+  assert.strictEqual(e.weights.length, DIM);
+  const ctx = vm.createContext({ L2_INIT_WEIGHTS: [] });
+  ctx.globalThis = ctx;
+  vm.runInContext(fs.readFileSync(js, 'utf8'), ctx);
+  assert.strictEqual(ctx.L2_INIT_WEIGHTS.length, DIM);
+  // --model: 重みと表を差し替えて流す（特徴量は同じ・確率は変わる）
+  assert.strictEqual(r3.races, 12);
+  const again = lines(path.join(dir, 'again.jsonl'));
+  // 同じ入力（期別成績は HB_A だけ）を、配った重みで流したもの。ファイルを通すと −0 は 0 になるので、同じ形にして比べる
+  const same = JSON.parse(JSON.stringify(features({ handbooks: [['20260101', HB_A]] }).rows));
+  assert.deepStrictEqual(again.map((r) => r.f), same.map((r) => r.f));
+  again.forEach((r) => near(r.p.reduce((a, v) => a + v, 0), 1, '確率の合計', 1e-4));
+  assert.ok(again.some((r, i) => r.p.some((v, k) => Math.abs(v - same[i].p[k]) > 1e-3)), '--model が効いていない');
+  assert.strictEqual(ev.races, 6);
+  // --model は、2 着・3 着の表も差し替える: 「1 コースが 1 着なら 2 着に 2 コースは来ない」表 → 1-2-3 は買い目に入らない
+  const cold = baseOrder(); cold.t2[0][0][1] = -60;
+  fs.writeFileSync(path.join(dir, 'cold.json'), JSON.stringify({ weights: Array.from(app.L2_INIT_WEIGHTS), order: cold }));
+  quietly(() => tool.main(['features', ...common, '--model', path.join(dir, 'cold.json'), '--out', path.join(dir, 'cold.jsonl')]));
+  const coldRows = lines(path.join(dir, 'cold.jsonl'));
+  assert.deepStrictEqual(coldRows.map((r) => r.p), same.map((r) => r.p), '重みは配った値のまま → 確率は同じ');
+  coldRows.forEach((r) => { if (r.win === 1) assert.strictEqual(r.tri, -1, '--model の表が効いていない ' + r.d + ' ' + r.r + 'R'); });
+  assert.ok(same.some((r) => r.win === 1 && r.tri >= 0), '配った表では 1-2-3 が買い目に入るレースがある');
+  // 形の違うファイルは受け付けない
+  fs.writeFileSync(path.join(dir, 'bad.json'), JSON.stringify({ weights: [1, 2, 3], order: saved.order }));
+  assert.throws(() => quietly(() => tool.main(['emit', '--model', path.join(dir, 'bad.json'), '--out', js])), /model の形が違う/);
+  assert.throws(() => quietly(() => tool.main(['features', ...common, '--model', path.join(dir, 'bad.json'), '--out', path.join(dir, 'x.jsonl')])), /重みは \d+ 個/);
+  assert.throws(() => quietly(() => tool.main(['features', '--up', UP, '--handbook', '20260101:' + full + '.names.json', '--out', path.join(dir, 'x.jsonl')])), /racers が無い/);
 });
 
 console.log(`\n=== Result: ${pass} passed, ${fail} failed ===`);

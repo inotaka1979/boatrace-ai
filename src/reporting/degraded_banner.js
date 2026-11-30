@@ -9,7 +9,10 @@
 // split_app.py の REST_ONLY_BUILD_MARKERS 登録済 → critical には載せない。
 // 呼出: loadDeferredData() の DB fetch 完了後に _renderDegradedBanner()。
 //
-// 依存 (globalThis): stadiumDB / racerDB / document
+// 2026-12-01: 選手・モーターの成績の集計 (formDB = data/db/form.json) が読めていない時も出す
+//   （その間の予想は L1 だけ。assets/app.js の _loadFormDB）。
+//
+// 依存 (globalThis): stadiumDB / racerDB / formDB / _formTried / document
 
 'use strict';
 
@@ -19,6 +22,9 @@
  */
 function _detectDegradedFeatures() {
   var out = [];
+  // 成績の集計: 最初の読み込みが終わっても無い（読めなかった）時。読み込みの途中は、まだ出さない
+  var g = /** @type {any} */ (globalThis);
+  if (g._formTried && !g.formDB) out.push('選手・モーターの成績');
   var sdb = typeof stadiumDB !== 'undefined' && stadiumDB ? stadiumDB : {};
   var sids = Object.keys(sdb);
   // 場別コース勝率: 24 場中 20 場未満なら縮退扱い

@@ -264,14 +264,25 @@ t('表示の区分は、採点が使う判定と同じ', () => {
 });
 t('学習の特徴量（向かい風 × コース）も同じ範囲', () => {
   const boat = { racer_boat_number: 1, racer_number: 4444, racer_class_number: 1, racer_national_top_1_percent: 5.5, racer_assigned_motor_top_2_percent: 38 };
-  const pvb = { racer_course_number: 1, racer_start_timing: 0.13, racer_tilt_adjustment: -0.5 };
-  const base = ctx.getL2Features(boat, pvb, { wind_speed: 10, wind_direction: 0 }, 0, 0, '01');
-  assert.strictEqual(base.length, 26);
-  const iWC = ctx.FEATURE_PIPELINE.findIndex((f) => f.name === 'windCourse');
-  const iWT = ctx.FEATURE_PIPELINE.findIndex((f) => f.name === 'windTable');
+  const pvb = { racer_course_number: 1, racer_start_timing: 0.13, racer_tilt_adjustment: -0.5, racer_exhibition_time: 6.75 };
+  // 2026-12-01: 1 組ぶんの項目 (getL2Base の x) で見る。展示あり（6 艇ぶんの展示タイム）の時だけ、気象の項目が入る
+  const extras = () => {
+    const all = [boat].concat([2, 3, 4, 5, 6].map((n) => ({ racer_boat_number: n, racer_number: 4444 + n, racer_class_number: 3, racer_national_top_1_percent: 5, racer_assigned_motor_top_2_percent: 33 })));
+    const pv = { 1: pvb };
+    [2, 3, 4, 5, 6].forEach((n) => { pv[n] = { racer_course_number: n, racer_exhibition_time: 6.7 + n / 100 }; });
+    return { allBoats: all, previewBoats: pv };
+  };
+  const feat = (weather) => { const b = ctx.getL2Base(boat, pvb, weather, 0, 0, '01', extras()); assert.strictEqual(b.mode, 0); return Array.from(b.x); };
+  const base = feat({ wind_speed: 10, wind_direction: 0 });
+  assert.strictEqual(base.length, 95);
+  const names = Array.from(ctx.FEATURE_PIPELINE).map((f) => f.name);
+  const iWC = names.indexOf('windCourse'), iWT = names.indexOf('windTable');
   assert.strictEqual(iWC, 5); assert.strictEqual(iWT, 25);
+  // 風向で変わってよい項目: 向かい風 × コース・風の表・風の成分（追い風方向 / 横方向）
+  const windIdx = [iWC, iWT, names.indexOf('windTail'), names.indexOf('windCross')];
+  assert.ok(windIdx.every((i) => i >= 0));
   for (let n = 0; n <= 18; n++) {
-    const f = ctx.getL2Features(boat, pvb, { wind_speed: 10, wind_direction: n }, 0, 0, '01');
+    const f = feat({ wind_speed: 10, wind_direction: n });
     // 向かい風 × コース（windCourse）は、向かい風の番号の時だけ変わる
     assert.strictEqual(f[iWC] !== base[iWC], ctx.isHeadWind(n), '番号 ' + n);
     if (ctx.isHeadWind(n)) assert.strictEqual(f[iWC], -1, '1 コース・向かい風 10m の特徴量');
@@ -279,8 +290,14 @@ t('学習の特徴量（向かい風 × コース）も同じ範囲', () => {
     const key = ctx.windBucketKey(10, n);
     assert.strictEqual(f[iWT], key ? ctx.windLogRatio('01', 10, n, 1) : 0, '風の表 番号 ' + n);
     assert.strictEqual(f[iWT] !== 0, !!key, '風の表 番号 ' + n + '（区分 ' + key + '）');
-    // この 2 つのほかは、風向では変わらない
-    f.forEach((v, i) => { if (i !== iWC && i !== iWT) assert.strictEqual(v, base[i], '番号 ' + n + ' で特徴量 ' + i + ' が変わった'); });
+    // 風の項目のほかは、風向では変わらない
+    f.forEach((v, i) => { if (windIdx.indexOf(i) < 0) assert.strictEqual(v, base[i], '番号 ' + n + ' で項目 ' + names[i] + ' が変わった'); });
+    // 風の成分: 番号 5 = 追い風（+）・13 = 向かい風（−）・1 / 9 = 横風。風向の番号が 1〜16 でなければ 0
+    const iT = names.indexOf('windTail'), iX = names.indexOf('windCross');
+    if (n === 5) { assert.ok(Math.abs(f[iT] - 2) < 1e-9 && Math.abs(f[iX]) < 1e-9, '追い風 10m'); }
+    if (n === 13) { assert.ok(Math.abs(f[iT] + 2) < 1e-9 && Math.abs(f[iX]) < 1e-9, '向かい風 10m'); }
+    if (n === 9) { assert.ok(Math.abs(f[iT]) < 1e-9 && Math.abs(f[iX] - 2) < 1e-9, '横風 10m'); }
+    if (n === 0 || n > 16) { assert.strictEqual(f[iT], 0); assert.strictEqual(f[iX], 0); }
   }
 });
 t('worker が持つ判定は、アプリのものと同じ（番号 0〜18）', () => {
@@ -476,7 +493,8 @@ t('L2 の特徴量 (weightAdjust) も、どちらの欄名でも同じ値', () =
     delete pv.boats[5].racer_weight_adjustment;
     Object.assign(pv.boats[5], over);
     // 2 番目の引数は、その艇の展示（previews の boats[艇番]）
-    return ctx.getL2Features(boat5, pv.boats[5], pv.weather, 2, 2, konsen.sid, { allBoats: konsen.program.boats })[i];
+    // 2026-12-01: 1 組ぶんの項目 (getL2Base の x)。展示あり（6 艇ぶんの展示タイムを previewBoats で渡す）の時だけ、展示の値を読む
+    return ctx.getL2Base(boat5, pv.boats[5], pv.weather, 2, 2, konsen.sid, { allBoats: konsen.program.boats, previewBoats: pv.boats }).x[i];
   };
   assert.strictEqual(feat({}), 0);
   assert.strictEqual(feat({ racer_weight_adjustment: 1.5 }), 0.3);
@@ -495,7 +513,7 @@ t('両方の欄があって値が違う時は、展示の時に読んだ値 (rac
   const boat4 = konsen.program.boats.find((b) => b.racer_boat_number === 4);
   const pv = clone(konsen.preview);
   Object.assign(pv.boats[4], { racer_weight_adjustment: b4.racer_weight_adjustment, racer_adjust_weight: b4.racer_adjust_weight });
-  assert.strictEqual(ctx.getL2Features(boat4, pv.boats[4], pv.weather, 2, 2, konsen.sid, { allBoats: konsen.program.boats })[i], 0.3);
+  assert.strictEqual(ctx.getL2Base(boat4, pv.boats[4], pv.weather, 2, 2, konsen.sid, { allBoats: konsen.program.boats, previewBoats: pv.boats }).x[i], 0.3);
   // 採点: 予想は「展示の時の値だけがある」場合と同じになり、リスクの文言も 1.5kg
   const both = predictWithAdj('racer_adjust_weight', { 4: 1.5 });
   const c = makeCtx();

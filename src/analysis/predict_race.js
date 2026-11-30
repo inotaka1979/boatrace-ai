@@ -156,6 +156,14 @@ function predictRace(sid, raceNum) {
   var _stRk = preview && preview.boats ? previewRanks(preview.boats, exhibitionStOf) : null;
   var stRanks = _stRk ? _stRk.rank : {};
 
+  // 2026-12-01: 特徴量に渡す「レースの下ごしらえ」（1 レースで 1 つ。全艇で同じものを渡す）: 出走する艇・展示・枠・
+  //   日付。隣の艇との比べと、全データの集計 (formDB) を読むのに使う（src/utils/features.js の _l2RaceCtx）。
+  var l2x = {
+    allBoats: boats,
+    previewBoats: preview && preview.boats ? preview.boats : null,
+    frames: frames,
+    raceDate: race.race_date,
+  };
   var features6 = boats.map(function (b) {
     var pv = preview && preview.boats ? preview.boats[String(b.racer_boat_number)] : null;
     var l1s = l1scores.find(function (s) {
@@ -171,7 +179,7 @@ function predictRace(sid, raceNum) {
     if (frames) pv = previewBoatWithFrame(pv, b.racer_boat_number, frames[b.racer_boat_number]);
     // 2026-11-20: extras を渡す。従来は未指定で pairwiseH2H / motorFieldRank（レース内の相対情報）が
     //   常に定数（0 / 0.5）になり、24 次元のうち 2 本が死んでいた。学習側 (learning.js) も同じ。
-    return getL2Features(b, pv, weather, l1s ? l1s.etRank : 5, _stR != null ? _stR : 5, sid, { allBoats: boats });
+    return getL2Features(b, pv, weather, l1s ? l1s.etRank : 5, _stR != null ? _stR : 5, sid, l2x);
   });
   var l2probs = l2Predict(features6);
 
@@ -217,10 +225,15 @@ function predictRace(sid, raceNum) {
   // 2026-11-30: L1 と L2 を混ぜる（score_helpers.js の blendL1L2。割合は定数 L1_BLEND_WEIGHT = 0.05）。
   //   それまでは α = 300 / (300 + l2trainStep)（下限 0.05）で、端末の学習回数が少ないうちは L1 が主だった
   //   （入れたばかり = L1 だけ）。L2 の最初の重みを当てはめた値にしたので、学習回数に依らず同じ割合にする。
-  var mixed = blendL1L2(l1probs, l2probs);
+  // 2026-12-01: 全データの集計 (formDB) が届いていない時は、L2 を使わない（L2 の重みは、集計の値がある前提で当てはめた
+  //   もの。集計が無いまま使うと、選手の評価がみな 0 になって予想が崩れる）。その間は、ルールの採点 L1 だけで出す。
+  var formOk = !!(l2x._l2race && l2x._l2race.ok);
+  var formMode = l2x._l2race ? l2x._l2race.mode : 0;
+  var mixed = formOk ? blendL1L2(l1probs, l2probs) : l1probs.slice();
   // 2026-11-30: 艇ごとの「2 着の強さ」「3 着の強さ」（bet_generation.js の placeScores。同じ特徴量に、2 着用・3 着用の
   //   重みを掛けたもの）。印に付けて、3 連単・2 連単の確率の計算 (buildTrifectaProbDist) が使う。1 着の確率には使わない。
-  var placeSc = placeScores(features6);
+  //   集計が無い時は付けない（買い目は Plackett–Luce になる）。
+  var placeSc = formOk ? placeScores(features6) : null;
 
   var finalProbs = boats.map(function (b) {
     var l1s = l1scores.find(function (s) {
@@ -232,6 +245,8 @@ function predictRace(sid, raceNum) {
       prob: mixed[bIdx],
       s2: placeSc ? placeSc.s2[bIdx] : null,
       s3: placeSc ? placeSc.s3[bIdx] : null,
+      fm: formMode, // 特徴量の組: 0 = 展示あり・1 = 朝（2 着・3 着の表を選ぶ）
+      fc: Math.round((features6[bIdx][3] || 0) * 6) || null, // 特徴量のコース（展示ありは展示の進入、朝は枠）
       score: l1s.score,
       course: l1s.course,
       etRank: l1s.etRank,
@@ -400,7 +415,12 @@ function predictRace(sid, raceNum) {
   bets.typeCls = typeCls;
   bets.weather = weather;
   bets.method = method;
-  bets.features6 = features6;
+  // 2026-12-01: 特徴量は、1 艇ぶんが 1,144 個（その艇の組の所だけに値）なので、記録には「組・コース・その組の項目」
+  //   (l2BaseOf) を付ける（Web Worker から main へ返す量を減らす。使うのは検証の道具と検査だけ）。
+  bets.l2base = features6.map(function (f) {
+    return l2BaseOf(f);
+  });
+  bets.formOk = formOk;
 
   // A-03 FIX (2026-07-26): 信頼度★は「絶対確率」ではなく「ベースライン超過分
   //   (lift)」で判定する。旧: topProb >= 0.40 で★5。しかし 1 コース勝率の

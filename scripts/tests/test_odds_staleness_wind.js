@@ -15,7 +15,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { makeCtx } = require('./_vm_harness');
+const { makeCtx, formWith, formByClass } = require('./_vm_harness');
 
 const ROOT = path.join(__dirname, '..', '..');
 let pass = 0, fail = 0;
@@ -74,10 +74,14 @@ t('詳細画面: 取得からの経過と、古い時の警告・妙味消失の
   assert.ok(src.includes('古いオッズの EV は過大に出ます'));
   assert.ok(src.includes('妙味消失'));
   assert.ok(src.includes('確率順で選んでいます'));
-  // 2026-11-30: 2 着・3 着の計算を直した後の検証の値（docs/BACKTEST.md「2 着・3 着の計算」結果 3）
-  assert.ok(/回収率 '\s*\+\s*'<b style="color:var\(--danger\)">77%<\/b>/.test(src), '推奨買い目に過去の回収率が無い');
-  assert.ok(src.includes('過去 59 日の検証: 三連単 確率順 10 点の的中率 51%・回収率 '), '検証の期間と的中率が無い');
-  assert.ok(src.includes('（単勝 1 号艇ベタ買い 92%）'), '比べる相手（1 号艇の単勝）が無い');
+  // 2026-12-01: 全データの集計を予想に入れた後の検証の値（docs/BACKTEST.md「全データの集計 (form)」結果 3。
+  //   当てはめに使っていない 2 年・110,072 レース: 的中 53.25%・回収率 0.809・1 号艇の単勝 0.905）
+  assert.ok(/回収率 '\s*\+\s*'<b style="color:var\(--danger\)">81%<\/b>/.test(src), '推奨買い目に過去の回収率が無い');
+  assert.ok(src.includes('過去 2 年の検証: 三連単 確率順 10 点の的中率 53%・回収率 '), '検証の期間と的中率が無い');
+  assert.ok(src.includes('（単勝 1 号艇ベタ買い 90%）'), '比べる相手（1 号艇の単勝）が無い');
+  // 文書の数字と同じ（数字を変えたら、文書も画面も直す）
+  const doc = fs.readFileSync(path.join(ROOT, 'docs', 'BACKTEST.md'), 'utf8');
+  assert.ok(doc.includes('3 連単 10 点 53.25%・回収率 0.809') && doc.includes('回収率 0.905（111,284 レース）'), 'docs/BACKTEST.md の数字と合わない');
   assert.ok(src.includes('長期的には損失になる前提で、参考情報としてお使いください。'), '損失の前提の注記が無い');
 });
 
@@ -87,9 +91,12 @@ function withWind(fx, ws, wd) {
   pv.weather = Object.assign({}, pv.weather || {}, { wind_speed: ws, wind_direction: wd, wave_height: 1 });
   return pv;
 }
+// 選手の成績の集計は、番組表の級に見合った値で作る（_vm_harness の formByClass。空のままだと 6 艇とも「集計に居ない選手」に
+//   なり、1 着確率がどの艇も 32% に届かず、風が無くても穴の判定になる）
 const typeWith = (name, ws, wd) => {
   const fx = load(name);
   const ctx = makeCtx();
+  ctx.formDB = formByClass(ctx, '20260725', fx.program.boats);
   setup(ctx, fx, { odds: [] }, { evMode: false, betMethod: 'prob' }, withWind(fx, ws, wd));
   return ctx.predictRace(fx.sid, fx.rno).raceType;
 };
@@ -107,7 +114,37 @@ t('風 4m では、向きを問わず穴にしない（境目は 5m）', () => {
   for (const wd of [5, 13, 1, 9]) assert.strictEqual(typeWith('race_konsen', 4, wd), 'middle', '風向 ' + wd);
 });
 t('本命の判定が先（1 着確率 50% 超・上位 2 艇で 65% 超なら、風 6m でも本命）', () => {
-  for (const wd of [5, 13]) assert.strictEqual(typeWith('race_honmei', 6, wd), 'honmei', '風向 ' + wd);
+  // 1 号艇が飛び抜けて強い出走表（番組表の値も、集計の値も。ほかの 5 艇は弱い）。強い風は 1 コースの確率を下げるが、
+  //   それでも本命の条件を満たす
+  const fx = load('race_honmei');
+  fx.program.race_date = '2026-11-30';
+  fx.program.boats.forEach((b) => {
+    const top = b.racer_boat_number === 1;
+    Object.assign(b, { racer_class_number: top ? 1 : 4, racer_national_top_1_percent: top ? 8.6 : 3.2, racer_national_top_2_percent: top ? 62 : 14, racer_national_top_3_percent: top ? 76 : 26 });
+  });
+  const form = formWith(makeCtx(), '20261129', fx.program.boats.map((b) => (b.racer_boat_number === 1
+    ? { rid: b.racer_number, jr: 1.0, mult: 1.7, res: -0.8 } : { rid: b.racer_number, jr: -0.6, mult: 0.5, res: 0.5 })));
+  for (const wd of [5, 13]) {
+    const ctx = makeCtx({ form });
+    setup(ctx, fx, { odds: [] }, { evMode: false, betMethod: 'prob' }, withWind(fx, 6, wd));
+    const bets = ctx.predictRace(fx.sid, fx.rno);
+    const p = bets.marks.map((m) => m.prob).sort((a, b) => b - a);
+    assert.ok(p[0] > 0.5 && p[0] + p[1] > 0.65, '風向 ' + wd + ': このフィクスチャは本命の条件を満たす前提（1 着確率 ' + p[0] + '）');
+    assert.strictEqual(bets.raceType, 'honmei', '風向 ' + wd);
+  }
+  // 本命の条件を満たさないレースは、風 6m なら穴（判定は確率から。風で確率が下がって条件を外れることはある）
+  for (const name of ['race_honmei', 'race_konsen']) {
+    for (const wd of [5, 13]) {
+      const f2 = load(name);
+      const ctx = makeCtx();
+      ctx.formDB = formByClass(ctx, '20260725', f2.program.boats);
+      setup(ctx, f2, { odds: [] }, { evMode: false, betMethod: 'prob' }, withWind(f2, 6, wd));
+      const bets = ctx.predictRace(f2.sid, f2.rno);
+      const p = bets.marks.map((m) => m.prob).sort((a, b) => b - a);
+      const honmei = p[0] > 0.5 && p[0] + p[1] > 0.65;
+      assert.strictEqual(bets.raceType, honmei ? 'honmei' : 'ana', name + ' 風向 ' + wd + '（1 着確率 ' + p[0].toFixed(3) + '）');
+    }
+  }
 });
 
 console.log(`\n=== Result: ${pass} passed, ${fail} failed ===`);

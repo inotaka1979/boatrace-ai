@@ -27,6 +27,26 @@ function racers(count, formLen) {
 }
 
 console.log('[_detectDegradedFeatures]');
+t('成績の集計 (formDB) が読めなかった時は、先頭に出す。読み込みの途中・読めている時は出さない', () => {
+  const ctx = makeCtx({ form: null });
+  ctx.stadiumDB = fullStadiums(22);
+  ctx.racerDB = racers(200, 5);
+  assert.strictEqual(ctx._formTried, true, 'ハーネスの既定 = 最初の読み込みは終わった');
+  assert.deepStrictEqual([...ctx._detectDegradedFeatures()], ['選手・モーターの成績']);
+  // 読み込みの途中（まだ結果が分からない）
+  ctx._formTried = false;
+  assert.deepStrictEqual([...ctx._detectDegradedFeatures()], []);
+  // 読めている
+  const ok = makeCtx();
+  ok.stadiumDB = fullStadiums(22);
+  ok.racerDB = racers(200, 5);
+  assert.ok(ok.formDB);
+  assert.deepStrictEqual([...ok._detectDegradedFeatures()], []);
+  // ほかの縮退と並ぶ時は、集計が先
+  ctx._formTried = true;
+  ctx.stadiumDB = {};
+  assert.deepStrictEqual([...ctx._detectDegradedFeatures()], ['選手・モーターの成績', '場別コース傾向']);
+});
 t('empty stadiumDB → 場別コース傾向 flagged', () => {
   const ctx = makeCtx();
   ctx.stadiumDB = {}; ctx.racerDB = {};

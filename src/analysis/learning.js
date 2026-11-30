@@ -121,6 +121,9 @@ async function learnFromResultsViaWorker() {
 }
 
 async function learnFromResults() {
+  // 2026-12-01: 端末の学習は止めた（assets/app.js の L2_LR0 = 0 の説明を参照）。学習率が 0 の時は何もしない
+  //   （Web Worker へ結果を送ることも、学習済みの控えを書くこともしない）。
+  if (!(L2_LR0 > 0)) return;
   if (!resultData || !programData || !previewData) return;
   // PB-1: 当日（programData の race_date）を学習キーの一部に採用
   var dateKey = _learnDateKey();
@@ -179,6 +182,13 @@ async function learnFromResults() {
       var etRanks = _etRk ? _etRk.rank : {};
 
       var weather = prev && prev.weather ? prev.weather : null;
+      // 2026-12-01: レースの下ごしらえ（予想 predict_race.js と同じ形）
+      var l2x = {
+        allBoats: lBoats,
+        previewBoats: lPrev && lPrev.boats ? lPrev.boats : null,
+        frames: lFrames,
+        raceDate: prog.race_date,
+      };
       var features6 = lBoats.map(function (b) {
         var pv = lPrev && lPrev.boats ? lPrev.boats[String(b.racer_boat_number)] : null;
         if (lFrames) pv = previewBoatWithFrame(pv, b.racer_boat_number, lFrames[b.racer_boat_number]);
@@ -189,7 +199,7 @@ async function learnFromResults() {
           etRanks[b.racer_boat_number] != null ? etRanks[b.racer_boat_number] : 5,
           stRanks[b.racer_boat_number] != null ? stRanks[b.racer_boat_number] : 5,
           sid,
-          { allBoats: lBoats } // 2026-11-20: 推論と同じく渡す（pairwiseH2H / motorFieldRank が定数だった）
+          l2x // 2026-11-20: 推論と同じく渡す（pairwiseH2H / motorFieldRank が定数だった）
         );
       });
       var winnerIdx = lBoats.findIndex(function (b) {

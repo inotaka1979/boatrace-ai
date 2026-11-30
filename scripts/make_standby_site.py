@@ -34,6 +34,7 @@ APP_FILES = ["index.html", "manifest.json", "sw.js", "icon-192.png", "icon-512.p
 # アプリが同じサイトから読むデータ（assets/app.js の 'data/...' の参照と同じ。無いファイルは飛ばす）
 DATA_FILES = [
     "data/db/community_weights.json",
+    "data/db/form.json",
     "data/db/gbdt_model.json",
     "data/db/racerDB.json",
     "data/db/racer_ext.json",

@@ -20,7 +20,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { makeCtx } = require('./_vm_harness');
+const { makeCtx, formByClass } = require('./_vm_harness');
 
 const ROOT = path.join(__dirname, '..', '..');
 let pass = 0, fail = 0;
@@ -36,6 +36,9 @@ function t(name, fn) {
 const fx = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests', 'fixtures', 'golden', 'race_konsen.json'), 'utf8'));
 function predictWith(ctx, settings) {
   Object.assign(ctx, {
+    // 2026-12-01: 選手の成績の集計は、番組表の級に見合った値で作る（空のままだと 6 艇とも「集計に居ない選手」になり、
+    //   このレースが混戦でなく穴の判定になる）
+    formDB: formByClass(ctx, '20260725', fx.program.boats),
     programData: { [fx.sid]: { [fx.rno]: fx.program } },
     previewData: { [fx.sid]: { [fx.rno]: fx.preview } },
     // 2026-11-20: EV モードは 10 分以内のオッズでだけ効くので取得時刻を「今」にする
@@ -69,8 +72,11 @@ t('loadDeferredData: DB 更新は learnFromResults の後（ソース上の順�
   assert.ok(!/updateDBFromResults\(/.test(before), '学習の前に DB 更新が残っている');
   assert.ok(/updateDBFromResults\(resultData, programData\)/.test(src.slice(i, i + 400)), '学習の後に DB 更新が無い');
 });
-t('learnFromResults (main): DB 適用済みのレースは学習しない', async () => {
+t('learnFromResults (main): DB 適用済みのレースは学習しない（学習率を戻した時）', async () => {
   const ctx = makeCtx();
+  // 2026-12-01: 端末の学習は止めてある（L2_LR0 = 0）。学習のコードは残してあるので、学習率を戻して確かめる
+  assert.strictEqual(ctx.L2_LR0, 0);
+  ctx.L2_LR0 = 0.0024;
   const prog = { race_date: '2026-11-19', boats: fx.program.boats };
   ctx.programData = { 1: { 1: prog, 2: prog } };
   ctx.previewData = {};

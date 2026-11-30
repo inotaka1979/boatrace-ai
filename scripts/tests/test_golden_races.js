@@ -10,6 +10,10 @@
  * fixture は racerDB / stadiumDB を空にして自己完結させる（日次 DB 更新で
  * snapshot が壊れないように）。確率 = 0.05 × L1 + 0.95 × L2（L2 は配った重み L2_INIT_WEIGHTS のまま。
  * 2026-11-30 より前は、l2trainStep = 0 なので L1 だけだった）。
+ *
+ * 2026-12-01: 選手・モーター・場の成績の集計 (formDB) は、番組表の級に見合った値で作る（_vm_harness の formByClass。
+ * 級ごとの値は、実物の集計の平均）。本番の data/db/form.json は毎晩変わるので使わない。集計が空のままだと、6 艇とも
+ * 「集計に居ない選手」（新人の扱い）になり、A1 の 1 号艇でも本命にならない。
  */
 
 'use strict';
@@ -17,7 +21,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { makeCtx } = require('./_vm_harness');
+const { makeCtx, formByClass } = require('./_vm_harness');
 
 const ROOT = path.join(__dirname, '..', '..');
 const FIX_DIR = path.join(ROOT, 'tests', 'fixtures', 'golden');
@@ -36,12 +40,15 @@ function runGolden(name) {
   ctx.racerDB = {};
   ctx.stadiumDB = {};
   ctx.l2trainStep = 0;
+  // レースは 2026-07-26。その前の日までの集計
+  ctx.formDB = formByClass(ctx, '20260725', fx.program.boats);
   ctx.settings = {
     betCount3: 10, betCount2: 5, betCountAna: 3,
     betMethod: 'prob', evMode: false, kpiMode: 'balanced',
   };
   const bets = ctx.predictRace(fx.sid, fx.rno);
   return {
+    formOk: !!bets.formOk,
     raceType: bets.raceType,
     typeLabel: bets.typeLabel,
     method: bets.method,

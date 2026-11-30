@@ -194,6 +194,8 @@ function _extractPlattPairs(history, allowLegacyOverride) {
     //   いる（リーク）ので校正に使わない。旧モデル (model_v 不一致) の確率も使わない。
     if (h.backfilled) return false;
     if (typeof MODEL_VERSION === 'number' && (h.model_v || 1) !== MODEL_VERSION) return false;
+    // 2026-12-01: 集計 (formDB) を使えなかった予想（L1 だけ。履歴の noform）は、ふだんの予想と確率の出方が違う
+    if (h.noform) return false;
     if (Array.isArray(h.raw_probs)) return true;
     // raw_probs 未保存の旧エントリ: identity のときだけ mark_probs == raw とみなせる
     return allowLegacy && Array.isArray(h.mark_probs);

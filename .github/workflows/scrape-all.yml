@@ -108,6 +108,11 @@ jobs:
           cache: 'pip'
           cache-dependency-path: scripts/requirements.txt
       - run: pip install -r scripts/requirements.txt
+      # 2026-12-01: scrape_all.py の最後で、選手・モーター・場の成績の集計 (data/db/form.json) を node で進める
+      #   （scripts/build_form.mjs。依存パッケージは要らない = npm ci はしない）。
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20'
       - name: Run unified scrape
         run: |
           if [ "${{ github.event.inputs.force_all }}" = "true" ]; then
