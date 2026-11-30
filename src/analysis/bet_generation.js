@@ -10,7 +10,7 @@
 //
 // 依存 (globalThis 経由): TUNING / _plackettLuceTrifectaProb / _plackettLuceExactaProb
 //
-// Public: selectBetsByEV / calcOddsDivergence / ORDER_MODEL / placeScores / buildTrifectaProbDist /
+// Public: selectBetsByEV / calcOddsDivergence / placeScores / buildTrifectaProbDist /
 //         buildExactaProbDist / _pickAnaCandidates / resolveBetMethod / generateBetsV2
 
 'use strict';
@@ -155,49 +155,17 @@ function calcOddsDivergence(aiProbsByBoat, oddsWin, absentList) {
 // （実際の 2 着: 1 コース 17%・2 コース 25%・6 コース 6% / 3 着: 9%・18%・14%）。Plackett–Luce は 1 コースの艇の
 // 2 着を 26%、6 コースの艇の 3 着を 7% と見ていて、3 連単の買い目が内の艇に寄りすぎていた。
 //
-// 式（1 着の確率 p は変えない。c = その艇の進入コース、x = L2 の特徴量 = src/utils/features.js の 26 個）:
+// 式（1 着の確率 p は変えない。c = その艇の進入コース、x = L2 の特徴量 = src/utils/features.js。重みは組ごと）:
 //   P(2 着 = j | 1 着 = i)           ∝ exp( t2[ci][cj] + w2・x_j )
 //   P(3 着 = k | 1 着 = i・2 着 = j) ∝ exp( t3a[ci][ck] + t3b[cj][ck] + w3・x_k )
 //
-// ORDER_MODEL = コースの表 (t2・t3a・t3b。[前の着のコース − 1][自分のコース − 1]) と、2 着用・3 着用の重み (w2・w3)。
-//   過去のレースで当てはめた値（scripts/fit_l2_weights.mjs fit-order の出力。手で直さない）。
-//   2026-07-16〜11-28 の 6 艇そろった 20,664 レース。条件付きロジット・正則化 1e-3。
-//   検証（2026-10-01〜11-28 の 8,734 レース。値は 07-16〜09-30 だけで当てはめたもの）は docs/BACKTEST.md「2 着・3 着の計算」。
+// ORDER_MODEL = コースの表 (t2・t3a・t3b。[組][前の着のコース − 1][自分のコース − 1]。組 0 = 展示あり・1 = 朝) と、
+//   2 着用・3 着用の重み (w2・w3。並びは L2 の特徴量と同じ = 1,144 個)。値は src/analysis/l2_weights.js（自動生成。
+//   scripts/fit_l2_weights.mjs fit-model の出力。手で直さない）が globalThis.ORDER_MODEL に入れる。
+//   2026-12-01: それまでは、この場所に 26 個の重みと表 1 組を書いていた（2026-07-16〜11-28 の 20,664 レースで当てはめ）。
+//   今は、上流の 2018-01〜 の全レースで当てはめた値で、1 着の重みと同じく「展示あり / 朝」×「コース」の組ごとに持つ
+//   （docs/BACKTEST.md「全データの集計 (form)」）。
 //   L2 の特徴量の数や並びを変えたら、w2・w3 も当てはめ直す（数が合わない間は Plackett–Luce に戻る）。
-var ORDER_MODEL = {
-  t2: [
-    [0, 0.38, 0.37, 0.09, -0.16, -0.68],
-    [0.44, 0, 0.2, 0.1, -0.14, -0.6],
-    [0.21, -0.03, 0, 0.23, -0.01, -0.39],
-    [-0.17, -0.28, -0.14, 0, 0.54, 0.04],
-    [0.01, -0.14, -0.24, 0.26, 0, 0.12],
-    [0.16, -0.03, -0.28, 0.17, -0.01, 0],
-  ],
-  t3a: [
-    [0, 0.24, 0.18, 0.1, -0.17, -0.34],
-    [0.1, 0, 0.18, 0.03, -0.06, -0.26],
-    [0.02, -0.09, 0, 0.17, 0.07, -0.17],
-    [0.04, -0.19, -0.31, 0, 0.24, 0.22],
-    [0.08, -0.03, -0.07, -0.14, 0, 0.17],
-    [0, -0.05, 0.07, -0.01, -0.01, 0],
-  ],
-  t3b: [
-    [0, 0.05, 0.11, 0.1, -0.04, -0.23],
-    [0.01, 0, 0.2, -0.01, -0.05, -0.16],
-    [0.04, -0.02, 0, 0.03, 0.06, -0.11],
-    [0.06, -0.08, -0.13, 0, 0.06, 0.09],
-    [0.08, -0.11, 0.01, -0.01, 0, 0.03],
-    [0.04, 0.03, -0.13, 0.02, 0.04, 0],
-  ],
-  w2: [
-    2.71, 0.41, -0.4, -0.74, -0.37, 0.14, 0.28, -0.15, 0.01, 0.22, -0.01, 0.5, 0.25, 0.09, 0.01, -0.04, -0.12, 0.02,
-    -0.05, 0, 0, 0, -0.13, 0.28, 0.15, 0.19,
-  ],
-  w3: [
-    2.67, 0.26, -0.34, -0.2, -0.42, 0.15, -0.27, -0.06, -0.01, 0.28, 0.01, 0.25, 0.5, -0.12, 0.02, 0.06, -0.06, 0,
-    -0.08, 0, 0, 0, -0.13, -0.04, 0.16, -0.05,
-  ],
-};
 
 // 艇ごとの「2 着の強さ」「3 着の強さ」（w2・x と w3・x）。features6 = 艇 × 特徴量（l2Predict に渡すのと同じもの）。
 //   特徴量の数が重みと合わない時は null（呼ぶ側は印に付けない → Plackett–Luce のまま）。
@@ -226,16 +194,23 @@ function placeScores(features6) {
 
 // 印の全部に、2 着・3 着の強さ (s2・s3) と進入コース (1〜6) がそろっていれば、計算に使う表を返す。
 //   1 艇でも欠けていれば null（履歴から復元した印など）→ 呼ぶ側は Plackett–Luce。
+// 2 着・3 着の表を引く時のコース: 特徴量と同じコース（印の fc。展示ありは展示の進入、朝は枠）。無ければ印の course。
+function _orderCourse(k) {
+  return k.fc != null ? k.fc : k.course;
+}
 function _orderModelFor(marks) {
   var m = globalThis.ORDER_MODEL;
-  if (!m || !Array.isArray(marks)) return null;
+  if (!m || !Array.isArray(marks) || !marks.length) return null;
   for (var i = 0; i < marks.length; i++) {
     var k = marks[i];
     if (!k || !Number.isFinite(k.s2) || !Number.isFinite(k.s3)) return null;
-    if (!(k.course === 1 || k.course === 2 || k.course === 3 || k.course === 4 || k.course === 5 || k.course === 6))
-      return null;
+    var c = _orderCourse(k);
+    if (!(c === 1 || c === 2 || c === 3 || c === 4 || c === 5 || c === 6)) return null;
   }
-  return m;
+  // 表は、そのレースの組（印の fm。0 = 展示あり・1 = 朝）のものを使う
+  var g = marks[0].fm === 1 ? 1 : 0;
+  if (!m.t2 || !m.t2[g] || !m.t3a || !m.t3a[g] || !m.t3b || !m.t3b[g]) return null;
+  return { t2: m.t2[g], t3a: m.t3a[g], t3b: m.t3b[g] };
 }
 
 // logit の並び（null = 選べない艇）→ 確率。選べる艇が無ければ全部 0。
@@ -255,21 +230,21 @@ function _softmaxOpen(z) {
 
 // 1 着が i の時の、各艇の 2 着の確率。i 自身と、1 着の確率が 0 の艇（出ない艇）は 0。
 function _secondProbs(marks, p, m, i) {
-  var row = m.t2[marks[i].course - 1];
+  var row = m.t2[_orderCourse(marks[i]) - 1];
   var z = new Array(marks.length);
   for (var j = 0; j < marks.length; j++) {
-    z[j] = j === i || !(p[j] > 0) ? null : row[marks[j].course - 1] + marks[j].s2;
+    z[j] = j === i || !(p[j] > 0) ? null : row[_orderCourse(marks[j]) - 1] + marks[j].s2;
   }
   return _softmaxOpen(z);
 }
 
 // 1 着が i・2 着が j の時の、各艇の 3 着の確率。
 function _thirdProbs(marks, p, m, i, j) {
-  var ra = m.t3a[marks[i].course - 1],
-    rb = m.t3b[marks[j].course - 1];
+  var ra = m.t3a[_orderCourse(marks[i]) - 1],
+    rb = m.t3b[_orderCourse(marks[j]) - 1];
   var z = new Array(marks.length);
   for (var k = 0; k < marks.length; k++) {
-    var ck = marks[k].course - 1;
+    var ck = _orderCourse(marks[k]) - 1;
     z[k] = k === i || k === j || !(p[k] > 0) ? null : ra[ck] + rb[ck] + marks[k].s3;
   }
   return _softmaxOpen(z);
@@ -522,7 +497,6 @@ function generateBetsV2(marks, method, count3, count2) {
 // globalThis export (REST_ONLY)
 globalThis.selectBetsByEV = selectBetsByEV;
 globalThis.calcOddsDivergence = calcOddsDivergence;
-globalThis.ORDER_MODEL = ORDER_MODEL;
 globalThis.placeScores = placeScores;
 globalThis.buildTrifectaProbDist = buildTrifectaProbDist;
 globalThis.buildExactaProbDist = buildExactaProbDist;

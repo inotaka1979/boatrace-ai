@@ -1,20 +1,17 @@
 /**
- * 学習の層 (L2) の最初の重み・平均 ST・L1 との混ぜ方・端末の学習（2026-11-30。MODEL_VERSION 4）
+ * 学習の層 (L2) の重み・特徴量・L1 との混ぜ方・集計が無い時・端末の学習（2026-11-30。2026-12-01 に MODEL_VERSION 5）
  *
- *   それまで:
- *     - L2 の最初の重みは手で置いた値で、単独では「コース別 1 着率の表」より悪かった（検証期間の logloss 2.01）。
- *       端末が数千レース学習するまで、予想は L1（ルールの採点）だけに近かった。
- *     - L1 の確率は、本番の選手 DB（期別成績）が入ると、1 コースの艇を 0.69 と見ていた（実際の 1 着率 0.55）。
- *     - 端末の学習は、Web Worker に選手 DB が届く前に走り、空の DB で作った特徴量で重みを動かしていた。
- *     - 選手の平均 ST は、予想のどこにも入っていなかった。
+ *   2026-11-30 (MODEL_VERSION 4): L2 の最初の重みを、過去のレースで当てはめた値にした（26 個）。平均 ST と風の表を特徴量に。
+ *   2026-12-01 (MODEL_VERSION 5): 全データ（10 年ぶん）の集計を特徴量に足し、重みを「展示あり / 朝」×「コース 1〜6」の
+ *     12 組に分けた（1 組 95 項目 → 重みは 先頭 4 + 12 × 95 = 1,144 個。src/analysis/l2_weights.js = 自動生成）。
  *   このテストが固定すること:
- *     1. 特徴量は 26 個（25 番目 = 平均 ST、26 番目 = 風の表）。重みは 26 個とも当てはめた値
- *     2. 最終の確率 = 0.05 × L1 + 0.95 × L2（端末の学習回数に依らない）。予想も、番組表だけの予想も同じ式
- *     3. L1 の確率 = exp(点数 / 25 + 0.3 × log(コースの事前分布))。番組表だけの予想も同じ式
- *     4. 学習率 = 0.0024 / (1 + 学習回数 / 100000)
- *     5. 保存の移行 v7: 重み・学習回数・特徴量の統計・校正を消す（履歴・設定・お気に入りは残す）
- *     6. 学習の前に worker へ状態を送る / 新しく学習するレースが無ければ何も送らない
- *     7. 対戦成績の学習は、L2 の学習の後（そのレース自身の着順を、学習の特徴量に入れない）
+ *     1. 特徴量: 1 組 95 項目（先頭の 26 個は並びを変えない。25 番目 = 平均 ST、26 番目 = 風の表）
+ *     2. 重みの置き場（l2_weights.js）と、重みの向き（強い艇の確率が上がる）
+ *     3. 最終の確率 = 0.05 × L1 + 0.95 × L2（端末の学習回数に依らない）。予想も、番組表だけの予想も同じ式
+ *     4. 集計 (formDB) が無い・使えない時は L1 だけ（2 着・3 着の計算も使わない）
+ *     5. L1 の確率 = exp(点数 / 25 + 0.3 × log(コースの事前分布))
+ *     6. 端末の学習は止めてある（学習率 0。何も送らない・何も変えない）
+ *     7. 保存の移行 v8: 重み・学習回数・特徴量の統計・校正を消す（履歴・設定・お気に入りは残す）
  *
  *   node scripts/tests/test_l2_pretrained.js
  */
@@ -24,7 +21,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { makeCtx } = require('./_vm_harness');
+const { makeCtx, formWith } = require('./_vm_harness');
 
 const ROOT = path.join(__dirname, '..', '..');
 let pass = 0, fail = 0;
@@ -38,12 +35,11 @@ function t(name, fn) {
 const near = (a, b, msg, eps) => assert.ok(Math.abs(a - b) < (eps || 1e-9), (msg || '') + ' got ' + a + ' / want ' + b);
 const QUIET = { log() {}, warn() {}, error() {}, info() {}, debug() {} };
 
-// 配った重み（assets/app.js の L2_INIT_WEIGHTS）。並びは FEATURE_PIPELINE。
-const SHIPPED = [2.69, 0.55, -0.59, 0.35, -0.46, 0.03, 0.64, -0.09, 0.01, 0.25, 0.04, -0.22, -0.08, 0.54, 0.01, -0.51, 0.04, 0.24, 0.32, 0, 0, 0, -0.17, 0.38, 0.59, 0.48];
+// 先頭の 26 個の名前（v3 までの特徴量。並びを変えない）
 const NAMES = ['natWinPct', 'motorRate', 'etRankNorm', 'courseNorm', 'classNorm', 'windCourse', 'racerCWR', 'stRankNorm', 'etComp', 'formScore',
   'tiltAlign', 'stadCWR', 'localWinPct', 'localTop2Pct', 'weightZ', 'ageNorm', 'weightAdjust', 'tiltRaw', 'waveCourse', 'tidePhaseCourse',
   'pairwiseH2H', 'classFieldSpread', 'motorFieldRank', 'recentWinRate', 'avgStAdv', 'windTable'];
-const DIM = NAMES.length; // 26
+const NB = 95, HEAD = 4, DIM = HEAD + 12 * NB; // 1,144
 
 function boat(n, over) {
   return Object.assign({
@@ -100,39 +96,65 @@ function expectedFinal(ctx, r, alpha) {
   return { by, l1 };
 }
 
-console.log('[特徴量は 26 個・25 番目は平均 ST・26 番目は風の表]');
-t('FEATURE_DIM / FEATURE_PIPELINE / 重みの数がそろって 26。並びは変えていない', () => {
+// 1 組ぶんの項目（95 個）。withEx = 展示あり（6 艇ぶんの展示タイムを付ける）。pv / weather を渡した艇は、その値で
+function race6(over) {
+  return [1, 2, 3, 4, 5, 6].map((n) => boat(n, over && over[n]));
+}
+function baseOf(ctx, b, pv, weather, opt) {
+  const o = opt || {};
+  const all = o.all || race6({ [b.racer_boat_number]: b });
+  const pvb = {};
+  if (o.withEx !== false) {
+    const P = PREVIEW().boats;
+    all.forEach((x) => { pvb[String(x.racer_boat_number)] = Object.assign({}, P[x.racer_boat_number]); });
+    if (pv) pvb[String(b.racer_boat_number)] = Object.assign({ racer_exhibition_time: 6.75 }, pv);
+  }
+  const me = pvb[String(b.racer_boat_number)] || pv || null;
+  const extras = { allBoats: all, previewBoats: o.withEx === false ? null : pvb, raceDate: '2026-11-30' };
+  return ctx.getL2Base(b, me, weather, o.et == null ? 5 : o.et, o.st == null ? 5 : o.st, o.sid == null ? 12 : o.sid, extras);
+}
+
+console.log('[特徴量: 1 組 95 項目（25 番目は平均 ST・26 番目は風の表）。1 艇ぶんは 先頭 4 + 12 組 × 95 = 1,144 個]');
+t('FEATURE_DIM / L2_DIM / 重みの数がそろって 1,144。先頭の 26 個の並びは変えていない', () => {
   const ctx = makeCtx();
-  assert.strictEqual(DIM, 26);
-  assert.strictEqual(ctx.FEATURE_DIM, 26);
-  assert.strictEqual(ctx.FEATURE_DIM_FEATURES, 26);
-  assert.strictEqual(ctx.FEATURE_VERSION, 3);
-  assert.deepStrictEqual(Array.from(ctx.FEATURE_PIPELINE).map((f) => f.name), NAMES);
-  assert.strictEqual(ctx.L2_INIT_WEIGHTS.length, 26);
-  const f = ctx.getL2Features(boat(1), null, null, 5, 5, 12, { allBoats: [1, 2, 3, 4, 5, 6].map((n) => boat(n)) });
-  assert.strictEqual(f.length, 26);
+  assert.strictEqual(DIM, 1144);
+  assert.strictEqual(ctx.FEATURE_DIM, DIM);
+  assert.strictEqual(ctx.FEATURE_DIM_FEATURES, DIM);
+  assert.strictEqual(ctx.L2_DIM, DIM);
+  assert.strictEqual(ctx.L2_NB, NB);
+  assert.strictEqual(ctx.L2_HEAD, HEAD);
+  assert.strictEqual(ctx.FEATURE_VERSION, 4);
+  const names = Array.from(ctx.FEATURE_PIPELINE).map((f) => f.name);
+  assert.strictEqual(names.length, NB);
+  assert.deepStrictEqual(names.slice(0, 26), NAMES);
+  assert.strictEqual(names[26], 'one');
+  assert.strictEqual(ctx.L2_INIT_WEIGHTS.length, DIM);
+  const f = ctx.getL2Features(boat(1), null, null, 5, 5, 12, { allBoats: race6() });
+  assert.strictEqual(f.length, DIM);
   // 特徴量の統計（保存する形）も同じ次元
-  assert.strictEqual(ctx._featureStats.mean.length, 26);
+  assert.strictEqual(ctx._featureStats.mean.length, DIM);
 });
-t('平均 ST: 0.17 が 0、0.1 秒で 1、±1 で打ち切り。値が無い・0 以下は 0', () => {
+t('平均 ST: 0.17 が 0、0.1 秒で 1、±1 で打ち切り。値が無い・0 以下は 0（展示あり・朝とも）', () => {
   const ctx = makeCtx();
-  const v = (st) => ctx.getL2Features(boat(1, { racer_average_start_timing: st }), null, null, 5, 5, 12)[24];
-  near(v(0.17), 0, '0.17');
-  near(v(0.12), 0.5, '0.12');
-  near(v(0.22), -0.5, '0.22');
-  near(v(0.16), 0.1, '0.16');
-  near(v('0.15'), 0.2, '文字列の 0.15');
-  near(v(0.03), 1, '速すぎる値は +1 で打ち切り');
-  near(v(0.31), -1, '遅すぎる値は −1 で打ち切り');
-  [null, undefined, 0, '', -0.05, 'abc'].forEach((x) => near(v(x), 0, '値なし ' + String(x)));
-  // 速い（小さい）ほど大きい
-  assert.ok(v(0.13) > v(0.14) && v(0.14) > v(0.18));
+  for (const withEx of [true, false]) {
+    const v = (st) => baseOf(ctx, boat(1, { racer_average_start_timing: st }), null, null, { withEx }).x[24];
+    near(v(0.17), 0, '0.17');
+    near(v(0.12), 0.5, '0.12');
+    near(v(0.22), -0.5, '0.22');
+    near(v(0.16), 0.1, '0.16');
+    near(v('0.15'), 0.2, '文字列の 0.15');
+    near(v(0.03), 1, '速すぎる値は +1 で打ち切り');
+    near(v(0.31), -1, '遅すぎる値は −1 で打ち切り');
+    [null, undefined, 0, '', -0.05, 'abc'].forEach((x) => near(v(x), 0, '値なし ' + String(x)));
+    // 速い（小さい）ほど大きい
+    assert.ok(v(0.13) > v(0.14) && v(0.14) > v(0.18));
+  }
 });
-t('平均 ST はほかの 25 個を動かさない', () => {
+t('平均 ST は、先頭の 26 個のうちほかの 25 個を動かさない', () => {
   const ctx = makeCtx();
-  const all = [1, 2, 3, 4, 5, 6].map((n) => boat(n));
-  const a = Array.from(ctx.getL2Features(boat(3, { racer_average_start_timing: 0.12 }), PREVIEW().boats[3], PREVIEW().weather, 0, 0, 12, { allBoats: all }));
-  const b = Array.from(ctx.getL2Features(boat(3, { racer_average_start_timing: 0.21 }), PREVIEW().boats[3], PREVIEW().weather, 0, 0, 12, { allBoats: all }));
+  const P = PREVIEW();
+  const a = Array.from(baseOf(ctx, boat(3, { racer_average_start_timing: 0.12 }), P.boats[3], P.weather, { et: 0, st: 0 }).x.slice(0, 26));
+  const b = Array.from(baseOf(ctx, boat(3, { racer_average_start_timing: 0.21 }), P.boats[3], P.weather, { et: 0, st: 0 }).x.slice(0, 26));
   assert.notStrictEqual(a[24], b[24]);
   a[24] = b[24] = 0;
   assert.deepStrictEqual(a, b);
@@ -140,7 +162,7 @@ t('平均 ST はほかの 25 個を動かさない', () => {
 t('風の表: 採点 (L1) と同じ表・同じ読み方。ln(その風の時の 1 着率 ÷ 場の平均) をそのまま入れる', () => {
   const ctx = makeCtx();
   const T = ctx.L1_TEMPERATURE;
-  const v = (sid, weather, course) => ctx.getL2Features(boat(course), { racer_boat_number: course, racer_course_number: course }, weather, 5, 5, sid)[25];
+  const v = (sid, weather, course) => baseOf(ctx, boat(course), { racer_boat_number: course, racer_course_number: course }, weather, { sid }).x[25];
   for (const [ws, wd] of [[5, 13], [6, 5], [3, 13], [4, 1], [3, 9], [1, 17], [0, 5]]) {
     for (const sid of [12, 4, '01', 24]) for (const c of [1, 2, 4, 6]) {
       const want = ctx.windScoreDelta(sid, ws, wd, c) / T;   // 採点が足す点数 ÷ 温度 = logit
@@ -160,57 +182,151 @@ t('風の表: 採点 (L1) と同じ表・同じ読み方。ln(その風の時の
   assert.strictEqual(v(12, { wind_speed: 5, wind_direction: 0 }, 1), 0);
   assert.strictEqual(v(99, { wind_speed: 5, wind_direction: 13 }, 1), ctx.WIND_SCORE_TABLE[0][bi][0] / 100);
   // 進入コースで引く（艇番ではない）
-  const f = ctx.getL2Features(boat(1), { racer_boat_number: 1, racer_course_number: 4 }, { wind_speed: 5, wind_direction: 13 }, 5, 5, 12);
+  const f = baseOf(ctx, boat(1), { racer_boat_number: 1, racer_course_number: 4 }, { wind_speed: 5, wind_direction: 13 }).x;
   assert.strictEqual(f[25], ctx.WIND_SCORE_TABLE[12][bi][3] / 100);
+});
+t('朝（展示が届く前）は、気象の値があっても風の表を見ない（分析の朝の版と同じ入力）', () => {
+  const ctx = makeCtx();
+  const b = baseOf(ctx, boat(1), null, { wind_speed: 5, wind_direction: 13 }, { withEx: false });
+  assert.strictEqual(b.mode, 1);
+  assert.strictEqual(b.x[25], 0);
+  assert.strictEqual(baseOf(ctx, boat(1), null, { wind_speed: 5, wind_direction: 13 }).mode, 0);
 });
 t('風の表が読めない時（関数が無い）は 0（例外にしない）', () => {
   const ctx = makeCtx();
   const save = ctx.windLogRatio;
   ctx.windLogRatio = undefined;
-  assert.strictEqual(ctx.getL2Features(boat(1), null, { wind_speed: 5, wind_direction: 13 }, 5, 5, 12)[25], 0);
+  assert.strictEqual(baseOf(ctx, boat(1), null, { wind_speed: 5, wind_direction: 13 }).x[25], 0);
   ctx.windLogRatio = save;
 });
 
-console.log('[最初の重み = 当てはめた値]');
-t('配った重み（26 個）', () => {
+// ふつうの成績を持つ 6 人（4001〜4006）の集計（_vm_harness.js の formWith）。前の日 (2026-11-29) まで足した形。
+//   over[艇番] = { jr（評価）, st（ST）, res（着順の残差。負 = 良い）, mult（コース別の 1 着・連対の率に掛ける倍率）}
+function neutralForm(ctx, over) {
+  return formWith(ctx, '20261129', [1, 2, 3, 4, 5, 6].map((n) => Object.assign({ rid: 4000 + n }, (over && over[n]) || {})));
+}
+
+console.log('[重みの置き場 (src/analysis/l2_weights.js = 自動生成)]');
+const APP_SRC = fs.readFileSync(path.join(ROOT, 'assets', 'app.js'), 'utf8');
+const WORKER_SRC = fs.readFileSync(path.join(ROOT, 'assets', 'worker_predictor.js'), 'utf8');
+const W_SRC = fs.readFileSync(path.join(ROOT, 'src', 'analysis', 'l2_weights.js'), 'utf8');
+t('自動生成の印があり、重み 1,144 個と、2 着・3 着の表（組ごと）と重みが入っている', () => {
+  assert.ok(/^\/\/ 自動生成: scripts\/fit_l2_weights\.mjs emit。手で直さない/.test(W_SRC), '自動生成の印');
   const ctx = makeCtx();
-  assert.deepStrictEqual(Array.from(ctx.L2_INIT_WEIGHTS), SHIPPED);
-  // 入れたばかりの端末（保存なし）は、この重みで始まる
-  assert.deepStrictEqual(Array.from(ctx.l2weights), SHIPPED);
+  assert.strictEqual(ctx.L2_INIT_WEIGHTS.length, DIM);
+  assert.ok(Array.from(ctx.L2_INIT_WEIGHTS).every((v) => typeof v === 'number' && Number.isFinite(v)));
+  // 入れたばかりの端末は、この重みで始まる（保存した重みは読まない = 同じ配列を指す）
+  assert.strictEqual(ctx.l2weights, ctx.L2_INIT_WEIGHTS);
   assert.strictEqual(ctx.l2trainStep, 0);
+  const m = ctx.ORDER_MODEL;
+  for (const k of ['t2', 't3a', 't3b']) {
+    assert.strictEqual(m[k].length, 2, k + ' は 展示あり / 朝 の 2 組');
+    m[k].forEach((tab) => { assert.strictEqual(tab.length, 6); tab.forEach((row) => { assert.strictEqual(row.length, 6); row.forEach((v) => assert.ok(Number.isFinite(v))); }); });
+  }
+  assert.strictEqual(m.w2.length, DIM);
+  assert.strictEqual(m.w3.length, DIM);
+  // 先頭 4 個（1・組・0・コース）には重みを置かない。どの組にも 0 でない重みがある
+  for (const w of [ctx.L2_INIT_WEIGHTS, m.w2, m.w3]) {
+    assert.deepStrictEqual(Array.from(w.slice(0, HEAD)), [0, 0, 0, 0]);
+    for (let g = 0; g < 12; g++) assert.ok(Array.from(w.slice(HEAD + g * NB, HEAD + (g + 1) * NB)).filter((v) => v !== 0).length >= 20, '組 ' + g);
+  }
 });
-t('向きの確かめ: 勝率・モーター・選手のコース別 1 着率・平均 ST は正、展示タイムの順位・級・年齢は負', () => {
-  const w = makeCtx().L2_INIT_WEIGHTS;
-  const at = (n) => w[NAMES.indexOf(n)];
-  ['natWinPct', 'motorRate', 'racerCWR', 'formScore', 'recentWinRate', 'avgStAdv', 'localTop2Pct', 'windTable'].forEach((n) => assert.ok(at(n) > 0, n + ' ' + at(n)));
-  // 風の表の重みは 1 未満（表の比のおよそ半分。展示や波の特徴量と重なる分がある）
-  assert.ok(at('windTable') < 1);
-  ['etRankNorm', 'classNorm', 'ageNorm', 'stRankNorm', 'motorFieldRank'].forEach((n) => assert.ok(at(n) < 0, n + ' ' + at(n)));
-  // 値が届かない・レース内で同じ・端末ごとの値の 3 つは 0
-  ['tidePhaseCourse', 'pairwiseH2H', 'classFieldSpread'].forEach((n) => assert.strictEqual(at(n), 0, n));
-});
-t('この重みだけの L2 は、1 コースを見すぎない（同じ力の 6 艇で、コースの事前分布に近い）', () => {
-  // 手で置いた以前の重み（racerCWR 4.0・stadCWR 3.5）は、選手 DB が入ると 1 コースに 0.87 を付けていた
+t('朝の組では、展示・気象の項目の重みは 0（朝は値が入らない項目）', () => {
   const ctx = makeCtx();
-  ctx.console = QUIET;
-  const rate = { 1: 0.55, 2: 0.14, 3: 0.12, 4: 0.11, 5: 0.06, 6: 0.02 };
-  const f6 = [1, 2, 3, 4, 5, 6].map((c) => {
-    const v = new Array(DIM).fill(0);
-    v[0] = 0.55; v[1] = 0.33; v[2] = 1; v[3] = c / 6; v[4] = 0.5; v[6] = rate[c]; v[7] = 1; v[11] = rate[c]; v[13] = 0.33; v[15] = 0.6; v[22] = 0.5;
-    return v;
-  });
-  const p = Array.from(ctx.l2Predict(f6));
-  near(p.reduce((a, b) => a + b, 0), 1, '合計', 1e-9);
-  assert.ok(p[0] > 0.5 && p[0] < 0.62, '1 コース ' + p[0]);
-  for (let i = 1; i < 6; i++) assert.ok(p[i] < p[i - 1], 'コース順 ' + p.map((x) => x.toFixed(3)).join(' '));
+  const names = Array.from(ctx.FEATURE_PIPELINE).map((f) => f.name);
+  const exOnly = ['exDiff', 'exSt', 'exStF', 'courseMoved', 'wind', 'windTail', 'windCross', 'wave', 'temp', 'waterTemp', 'weatherNo', 'windTable', 'windCourse', 'waveCourse', 'exStAdvIn', 'exStAdvOut'];
+  exOnly.forEach((n) => assert.ok(names.indexOf(n) >= 0, '項目 ' + n + ' が無い'));
+  for (const w of [ctx.L2_INIT_WEIGHTS, ctx.ORDER_MODEL.w2, ctx.ORDER_MODEL.w3]) {
+    for (let c = 0; c < 6; c++) exOnly.forEach((n) => assert.strictEqual(w[HEAD + (6 + c) * NB + names.indexOf(n)], 0, '朝・コース ' + (c + 1) + ' の ' + n));
+    // 展示ありの組では、展示タイムの差に重みがある
+    assert.ok([0, 1, 2, 3, 4, 5].some((c) => w[HEAD + c * NB + names.indexOf('exDiff')] !== 0));
+  }
 });
-t('worker の写しも同じ重み・同じ混ぜ方の割合', () => {
-  const w = fs.readFileSync(path.join(ROOT, 'assets', 'worker_predictor.js'), 'utf8');
-  assert.ok(w.includes('var L2_INIT_WEIGHTS=[' + SHIPPED.join(',') + '];'), 'worker の L2_INIT_WEIGHTS');
-  assert.ok(/^var FEATURE_DIM = 26;/m.test(w));
-  assert.ok(/^var MODEL_VERSION = 4;/m.test(w));
-  assert.ok(/var L1_BLEND_WEIGHT = 0\.05;/.test(w), 'worker の L1_BLEND_WEIGHT');
-  assert.strictEqual(makeCtx().L1_BLEND_WEIGHT, 0.05);
+t('worker の写しも同じ重み（同じ部品）・同じ版・同じ混ぜ方の割合', () => {
+  // 部品は ビルドで app.js と worker_predictor.js の両方に入る（字下げ・改行・数字の書き方 0.008 → 8e-3 は変わるので、数値で比べる）
+  const nums = (src) => {
+    const i = src.indexOf('var L2_WEIGHTS = [');
+    assert.ok(i >= 0, 'L2_WEIGHTS が無い');
+    const body = src.slice(src.indexOf('[', i) + 1, src.indexOf(']', i));
+    return body.split(',').map((x) => x.trim()).filter((x) => x !== '').map(Number);
+  };
+  const want = nums(W_SRC);
+  assert.strictEqual(want.length, DIM);
+  assert.ok(want.every((v) => Number.isFinite(v)));
+  assert.deepStrictEqual(nums(APP_SRC), want, 'app.js の重み');
+  assert.deepStrictEqual(nums(WORKER_SRC), want, 'worker_predictor.js の重み');
+  assert.deepStrictEqual(Array.from(makeCtx().L2_INIT_WEIGHTS), want, '読み込んだ後の重み');
+  assert.ok(/^var FEATURE_DIM = 1144;/m.test(WORKER_SRC));
+  assert.ok(/^var MODEL_VERSION = 5;/m.test(WORKER_SRC));
+  assert.ok(/var L1_BLEND_WEIGHT = 0\.05;/.test(WORKER_SRC), 'worker の L1_BLEND_WEIGHT');
+  const ctx = makeCtx();
+  assert.strictEqual(ctx.L1_BLEND_WEIGHT, 0.05);
+  assert.strictEqual(ctx.MODEL_VERSION, 5);
+});
+const SAME = {};
+[1, 2, 3, 4, 5, 6].forEach((n) => { SAME[n] = { racer_class_number: 2, racer_national_top_1_percent: 5.5, racer_assigned_motor_top_2_percent: 33, racer_average_start_timing: 0.16 }; });
+function seedSame(ctx, withPreview) {
+  seed(ctx, SAME, withPreview);
+  if (withPreview) {
+    // 展示も同じ値にする
+    [1, 2, 3, 4, 5, 6].forEach((n) => { Object.assign(ctx.previewData[12][5].boats[n], { racer_exhibition_time: 6.78, racer_start_timing: 0.15, racer_tilt_adjustment: 0 }); });
+    ctx.previewData[12][5].weather = { wind_speed: 0, wind_direction: 1, wave_height: 0 };
+  }
+}
+t('同じ力の 6 艇（ふつうの成績の選手どうし）では、L2 の確率はコース順で、1 コースを見すぎない', () => {
+  for (const withPreview of [true, false]) {
+    const ctx = makeCtx({ form: neutralForm(makeCtx()) });
+    seedSame(ctx, withPreview);
+    const r = spy(ctx, 'predictRace');
+    const tag = (withPreview ? '展示あり' : '朝') + ' ' + r.l2.map((x) => x.toFixed(3)).join(' ');
+    near(r.l2.reduce((a, b) => a + b, 0), 1, '合計', 1e-9);
+    assert.ok(r.l2[0] > 0.35 && r.l2[0] < 0.65, '1 コース ' + tag);
+    assert.ok(r.l2[0] > r.l2[1] && r.l2[0] > r.l2[2], '1 コースがいちばん高い ' + tag);
+    assert.ok(r.l2[5] < r.l2[1] && r.l2[5] < 0.1, '6 コースは低い ' + tag);
+    assert.ok(Math.min.apply(null, r.l2) > 0.005, 'どの艇も 0.5% より高い ' + tag);
+  }
+});
+t('集計に無い選手がいても、予想は崩れない（その艇の確率が 0 に張り付いたり、飛び抜けたりしない）', () => {
+  // まれな印（集計に無い選手・ST の集計が無い）には重みを付けない決まり（scripts/clogit_bc.mjs の RARE_FRAC）。
+  //   決まりの前は、同じ力の 6 艇・集計なしで、確率が [0.68, 0.007, 0.006, 0.28, 0.004, 0.02] になっていた。
+  for (const withPreview of [true, false]) {
+    // 全員が集計に無い
+    const c0 = makeCtx();
+    seedSame(c0, withPreview);
+    const all = spy(c0, 'predictRace').l2;
+    assert.ok(all[0] > 0.3 && all[0] < 0.7, '全員が集計なし: 1 コース ' + all.map((x) => x.toFixed(3)).join(' '));
+    assert.ok(all.slice(1).every((p) => p < all[0]), '全員が集計なし: 1 コースがいちばん高い ' + all.map((x) => x.toFixed(3)).join(' '));
+    // 1 人だけ集計に無い（3 号艇）: ふつうの成績の時と比べて、その艇の確率は 1/4〜2 倍の間
+    const full = neutralForm(makeCtx());
+    const part = neutralForm(makeCtx());
+    delete part.r[4003];
+    const p = (form) => { const ctx = makeCtx({ form }); seedSame(ctx, withPreview); return spy(ctx, 'predictRace').l2; };
+    const a = p(full), b = p(part);
+    assert.ok(b[2] > a[2] / 4 && b[2] < a[2] * 2, (withPreview ? '展示あり' : '朝') + ' 3 号艇 ' + a[2] + ' → ' + b[2]);
+  }
+});
+t('重みの向き: 展示タイム・集計の評価・集計のコース別成績・強い選手（番組表も集計も良い）の確率が上がる', () => {
+  // 項目どうしは重なっている（全国勝率と、集計の評価・成績など）。1 つだけを動かした時の向きは決まらないので、
+  //   ほかと重ならない値（展示タイム）と、そろえて動かした時（強い選手 = 番組表の勝率も集計も良い）で確かめる。
+  const p4 = (over, pvOver, formOver) => {
+    const ctx = makeCtx({ form: neutralForm(makeCtx(), formOver) });
+    seed(ctx, { 4: over || {} }, true);
+    if (pvOver) Object.assign(ctx.previewData[12][5].boats[4], pvOver);
+    return ctx.predictRace(12, 5).marks.find((m) => m.boat === 4).prob;
+  };
+  const base = p4();
+  assert.ok(p4(null, { racer_exhibition_time: 6.6 }) > base, '展示タイム（速い）');
+  assert.ok(p4(null, { racer_exhibition_time: 6.99 }) < base, '展示タイム（遅い）');
+  const strong = p4({ racer_national_top_1_percent: 7.5, racer_national_top_2_percent: 55, racer_national_top_3_percent: 70, racer_class_number: 1 }, null, { 4: { jr: 0.6, mult: 1.6, res: -0.5 } });
+  const weak = p4({ racer_national_top_1_percent: 3.0, racer_national_top_2_percent: 12, racer_national_top_3_percent: 25, racer_class_number: 4 }, null, { 4: { jr: -0.6, mult: 0.4, res: 0.5 } });
+  assert.ok(strong > base * 1.5 && weak < base / 1.5, '強い選手・弱い選手 ' + [weak, base, strong].join(' '));
+  // 集計: 4 号艇の選手の評価
+  const up = p4(null, null, { 4: { jr: 0.8 } }), down = p4(null, null, { 4: { jr: -0.8 } });
+  assert.ok(up > base && base > down, '評価 ' + [down, base, up].join(' '));
+  assert.ok(up > down * 1.5, '評価の効き ' + down + ' → ' + up);
+  // 集計: コース別の成績と着順（良い = 残差が負・率が高い）
+  const good = p4(null, null, { 4: { mult: 1.8, res: -0.6 } }), bad = p4(null, null, { 4: { mult: 0.4, res: 0.6 } });
+  assert.ok(good > base && base > bad, 'コース別の成績 ' + [bad, base, good].join(' '));
 });
 
 console.log('[L1 と L2 の混ぜ方]');
@@ -240,33 +356,113 @@ for (const fn of ['predictRace', 'predictRaceProgram']) {
     [1, 300, 600, 5000, 1e6].forEach((n) => { const b = probs(n); for (const k in a) near(b[k], a[k], fn + ' n=' + n + ' 艇 ' + k, 1e-12); });
   });
 }
-t('predictRaceProgram: L2 の特徴量に、レース内の相対の値（モーターの順位）が入る', () => {
+t('predictRaceProgram: L2 の特徴量に、レースの下ごしらえ（出走する艇・枠・日付）を渡す。展示なしの predictRace と同じ特徴量', () => {
   const ctx = makeCtx();
   const boats = seed(ctx, null, false);
   const r = spy(ctx, 'predictRaceProgram');
   assert.strictEqual(r.feats.length, 6);
-  r.feats.forEach((a) => { assert.ok(a[6] && Array.isArray(a[6].allBoats) && a[6].allBoats.length === 6, 'extras が無い'); });
-  // motorFieldRank（index 22）: モーター 2 連率の順位 / 6。1 号艇 41% = 1 位、6 号艇 28% = 6 位
-  const f = boats.map((b) => ctx.getL2Features(b, null, null, 5, 5, 12, { allBoats: boats }));
-  near(f[0][22], 1 / 6); near(f[5][22], 1);
+  r.feats.forEach((a) => {
+    assert.ok(a[6] && Array.isArray(a[6].allBoats) && a[6].allBoats.length === 6, 'extras が無い');
+    assert.strictEqual(a[6].raceDate, '2026-11-30');
+    assert.strictEqual(a[6].previewBoats, null);
+  });
+  // motorFieldRank（1 組の中の index 22）: モーター 2 連率の順位 / 6。1 号艇 41% = 1 位、6 号艇 28% = 6 位
+  const x = boats.map((b) => ctx.getL2Base(b, null, null, 5, 5, 12, { allBoats: boats }).x);
+  near(x[0][22], 1 / 6); near(x[5][22], 1);
   // 予想 (predictRace) を展示なしで出した時と、L2 に渡す特徴量が同じ
   const r2 = spy(ctx, 'predictRace');
-  const feat = (rr) => rr.feats.map((a) => Array.from(ctx.getL2Features.apply(null, a)));
+  const feat = (rr) => rr.feats.map((a) => Array.from(ctx.getL2Features.apply(null, a.slice(0, 6).concat([{ allBoats: a[6].allBoats, previewBoats: a[6].previewBoats, frames: a[6].frames, raceDate: a[6].raceDate }]))));
   assert.deepStrictEqual(feat(r), feat(r2));
+  // 朝の組に入っている
+  feat(r).forEach((f, i) => { assert.strictEqual(f[1], 1); near(f[3], (i + 1) / 6); });
 });
-t('平均 ST を速くした艇の確率が上がる（予想・番組表だけの予想）', () => {
+t('ST の速い選手（番組表の平均 ST も、集計の ST も速い）の確率が上がる（予想・番組表だけの予想）', () => {
+  // ST の項目は、番組表の平均 ST・集計の ST（全体・コース別）と重なっている。1 つだけ動かすのではなく、そろえて動かす
   for (const fn of ['predictRace', 'predictRaceProgram']) {
     const p4 = (st) => {
-      const ctx = makeCtx();
+      const ctx = makeCtx({ form: neutralForm(makeCtx(), { 4: { st: st } }) });
       seed(ctx, { 4: { racer_average_start_timing: st } }, fn === 'predictRace');
       return ctx[fn](12, 5).marks.find((m) => m.boat === 4).prob;
     };
-    const slow = p4(0.22), mid = p4(0.17), fast = p4(0.12), none = p4(null);
+    const slow = p4(0.21), mid = p4(0.16), fast = p4(0.11);
     assert.ok(fast > mid && mid > slow, fn + ' ' + [slow, mid, fast].join(' '));
-    near(none, mid, fn + ': 値が無い時は平均 (0.17) と同じ', 1e-12);
-    // 大きさ: 0.1 秒の差 = logit 0.59 × 0.95 に近い（L1 は平均 ST を見ないので、L2 の分だけ動く）
-    assert.ok(fast / slow > 1.5 && fast / slow < 2.0, fn + ' 比 ' + fast / slow);
   }
+});
+
+console.log('[集計 (formDB) が無い・使えない時は L1 だけ]');
+function l1Only(ctx, r) {
+  const want = expectedFinal(ctx, r, 1);
+  r.out.marks.forEach((m) => near(m.prob, want.by[m.boat], m.boat + ' 号艇', 1e-9));
+}
+for (const fn of ['predictRace', 'predictRaceProgram']) {
+  t(fn + ': 集計がまだ届いていない（null）→ 最終の確率は L1 だけ。2 着・3 着の強さも付けない', () => {
+    const ctx = makeCtx({ form: null });
+    seed(ctx, { 2: { racer_flying_count: 1 } }, fn === 'predictRace');
+    const r = spy(ctx, fn);
+    l1Only(ctx, r);
+    r.out.marks.forEach((m) => { assert.ok(m.s2 == null && m.s3 == null, '2 着・3 着の強さ'); });
+    if (fn === 'predictRace') {
+      assert.strictEqual(r.out.formOk, false);
+      // 買い目は出る（Plackett–Luce）
+      assert.ok(r.out.trifecta.length > 0 && r.out.exacta.length > 0);
+    }
+    // 集計があれば、L1 だけとは違う
+    const c2 = makeCtx();
+    seed(c2, { 2: { racer_flying_count: 1 } }, fn === 'predictRace');
+    const r2 = spy(c2, fn);
+    const w1 = expectedFinal(c2, r2, 1).by;
+    assert.ok(r2.out.marks.some((m) => Math.abs(m.prob - w1[m.boat]) > 1e-3), '集計があるのに L1 だけ');
+    if (fn === 'predictRace') {
+      assert.strictEqual(r2.out.formOk, true);
+      r2.out.marks.forEach((m) => assert.ok(Number.isFinite(m.s2) && Number.isFinite(m.s3)));
+    }
+  });
+}
+t('集計に、そのレースの日の結果がもう入っている（前の値も無い）→ 使わない = L1 だけ', () => {
+  // レースは 2026-11-30。集計が 11/30 まで足してあって、前の値 (p) が無い
+  const day = makeCtx().formDayNum('20261130');
+  const st = { v: 1, asof: '20261130', day: day, r: {}, m: {}, vc: {} };
+  const ctx = makeCtx({ form: st });
+  seed(ctx, null, true);
+  const r = spy(ctx, 'predictRace');
+  assert.strictEqual(r.out.formOk, false);
+  l1Only(ctx, r);
+  // 前の値 (p) があれば使う（その日の予想は、前の日までの値で）
+  const st2 = { v: 1, asof: '20261130', day: day, r: {}, m: {}, vc: {}, p: { asof: '20261129', day: day - 1, r: {}, m: {}, vc: {} } };
+  const c2 = makeCtx({ form: st2 });
+  seed(c2, null, true);
+  assert.strictEqual(c2.predictRace(12, 5).formOk, true);
+  // 次の日のレースには、そのまま使う
+  const c3 = makeCtx({ form: st });
+  seed(c3, null, true);
+  c3.programData[12][5].race_date = '2026-12-01';
+  assert.strictEqual(c3.predictRace(12, 5).formOk, true);
+  // 番組表に日付が無い時は、集計の次の日とみなして使う
+  const c4 = makeCtx({ form: st });
+  seed(c4, null, true);
+  delete c4.programData[12][5].race_date;
+  assert.strictEqual(c4.predictRace(12, 5).formOk, true);
+});
+t('その日の結果で、その日の予想は変わらない: 前の値 (p) を持つ集計と、前の日の集計で、同じ予想', () => {
+  const ctx0 = makeCtx();
+  const day = ctx0.formDayNum('20261130');
+  const F = ctx0.FORM;
+  const arr = (jr) => { const a = new Array(F.R_LEN).fill(0); a[F.R_LD] = day - 1; a[F.R_JR] = jr; a[F.R_SER] = -1; return a; };
+  // 前の日 (11/29) までの集計: 4001 の評価 0.5
+  const prevDay = { v: 1, asof: '20261129', day: day - 1, r: { 4001: arr(0.5) }, m: {}, vc: {} };
+  // 当日 (11/30) を足した集計: 4001 の評価が 0.9 に上がり、4002 が増えた。p に前の値
+  const after = { v: 1, asof: '20261130', day: day, r: { 4001: arr(0.9), 4002: arr(0.3) }, m: {}, vc: {}, p: { asof: '20261129', day: day - 1, r: { 4001: arr(0.5), 4002: null }, m: {}, vc: {} } };
+  const probs = (form, date) => {
+    const ctx = makeCtx({ form });
+    seed(ctx, null, true);
+    ctx.programData[12][5].race_date = date;
+    return ctx.predictRace(12, 5).marks.slice().sort((a, b) => a.boat - b.boat).map((m) => m.prob);
+  };
+  const a = probs(prevDay, '2026-11-30'), b = probs(after, '2026-11-30');
+  b.forEach((v, i) => near(v, a[i], (i + 1) + ' 号艇', 1e-12));
+  // 次の日のレースは、当日を足した値で変わる
+  const c = probs(after, '2026-12-01');
+  assert.ok(c.some((v, i) => Math.abs(v - a[i]) > 1e-4), '次の日の予想が変わらない');
 });
 
 console.log('[L1 の確率]');
@@ -322,89 +518,113 @@ t('番組表だけの予想の L1 も、コースの事前分布を使う（以�
   r.out.marks.forEach((m) => near(m.prob, want.by[m.boat], '艇 ' + m.boat, 1e-9));
 });
 
-console.log('[端末の学習の速さ]');
-t('学習率 = 0.0024 / (1 + 学習回数 / 100000)。1 回の学習で動く量が式どおり', () => {
-  for (const step of [0, 100000, 400000]) {
+console.log('[端末の学習は止めてある]');
+function learnInputs(ctx) {
+  const boats = seed(ctx);
+  ctx.resultData = { 12: { 5: { isFinished: true, race_date: '2026-11-30', results: [3, 1, 2, 4, 5, 6].map((b, i) => ({ place: i + 1, racer_boat_number: b, racer_number: 4000 + b })) } } };
+  ctx.l2learnedKeys = {};
+  ctx.globalThis._dbAppliedKeys = {};
+  ctx._yieldToMain = async () => {};
+  return boats;
+}
+t('学習率は 0。learnFromResults は、結果があっても何もしない（worker に送らない・重みも学習回数も学習済みの控えも変えない）', async () => {
+  // worker なしを先に見る（学習が動いた時に、答えの来ない worker を待たずに、すぐ落ちるように）
+  for (const withWorker of [false, true]) {
     const ctx = makeCtx();
-    ctx.console = QUIET;
-    assert.strictEqual(ctx.L2_LR0, 0.0024); assert.strictEqual(ctx.L2_LR_TAU, 100000);
-    const w0 = SHIPPED.slice();
-    ctx.l2weights = w0.slice(); ctx.l2trainStep = step;
-    const boats = [1, 2, 3, 4, 5, 6].map((n) => boat(n));
-    const f6 = boats.map((b, i) => Array.from(ctx.getL2Features(b, PREVIEW().boats[i + 1], PREVIEW().weather, i, i, 12, { allBoats: boats })));
-    const p = Array.from(ctx.l2Predict(f6));
-    const lr = 0.0024 / (1 + step / 100000);
-    const want = w0.slice();
-    for (let b = 0; b < 6; b++) for (let i = 0; i < DIM; i++) want[i] -= lr * ((p[b] - (b === 2 ? 1 : 0)) * f6[b][i] + 1e-4 * want[i]);
-    ctx.l2Update(f6, 2);
-    Array.from(ctx.l2weights).forEach((v, i) => near(v, want[i], 'step ' + step + ' 重み ' + NAMES[i], 1e-12));
-    assert.strictEqual(ctx.l2trainStep, step + 1);
-    // 動く量は小さい（1 レースで 0.003 未満）。以前の学習率 0.05 なら 0.02 を超える
-    const moved = Math.max.apply(null, Array.from(ctx.l2weights).map((v, i) => Math.abs(v - w0[i])));
-    assert.ok(moved > 0 && moved < 0.003, 'step ' + step + ' 最大の動き ' + moved);
+    assert.strictEqual(ctx.L2_LR0, 0);
+    learnInputs(ctx);
+    const posted = [];
+    ctx._getAppWorker = () => (withWorker ? { postMessage: (m) => posted.push(m) } : null);
+    let updates = 0;
+    const o = ctx.l2Update;
+    ctx.l2Update = function () { updates++; return o.apply(null, arguments); };
+    const before = Array.from(ctx.l2weights);
+    await ctx.learnFromResults();
+    assert.strictEqual(posted.length, 0, 'worker に送った: ' + posted.map((m) => m.type).join(','));
+    assert.strictEqual(updates, 0, 'l2Update を呼んだ');
+    assert.deepStrictEqual(Array.from(ctx.l2weights), before);
+    assert.strictEqual(ctx.l2trainStep, 0);
+    assert.deepStrictEqual(Object.keys(ctx.l2learnedKeys), []);
+    assert.strictEqual(ctx.localStorage.getItem('boatrace_weights'), null, '重みを保存した');
   }
 });
+t('worker の学習（手書きの batchLearnFromResults）も、学習率 0 の時は何もしない', () => {
+  const i = WORKER_SRC.indexOf('function batchLearnFromResults(input){');
+  assert.ok(i > 0);
+  const head = WORKER_SRC.slice(i, i + 600);
+  assert.ok(/if\(!\(L2_LR0 > 0\)\) return null;/.test(head), '学習率 0 の時に戻る行が無い');
+  assert.ok(head.indexOf('if(!(L2_LR0 > 0)) return null;') < head.indexOf('if(input.state){'), '状態を書き換える前に戻る');
+  assert.ok(/^var L2_LR0\s*=\s*0;/m.test(WORKER_SRC), 'worker の L2_LR0');
+});
+t('保存してある重み（以前の版で端末が学習した値）は読まない', () => {
+  // 起動時に boatrace_weights があっても、配った重みで始まる
+  const src = APP_SRC;
+  assert.ok(/var l2weights=L2_INIT_WEIGHTS;/.test(src), 'l2weights の初めの値');
+  assert.ok(!/l2weights\s*=\s*safeParse\('boatrace_weights'/.test(src), '保存した重みを読んでいる');
+});
 
-console.log('[保存の移行 v7]');
+console.log('[保存の移行 v8]');
 const CALIB_KEYS = ['boatrace_platt', 'boatrace_platt_perstadium', 'boatrace_isotonic', 'boatrace_calib_method'];
 const MODEL_KEYS = ['boatrace_weights', 'boatrace_trainstep', 'boatrace_featurestats'];
 const KEEP = {
   boatrace_history: '[{"date":"20261129","stadium":12,"race":5}]', boatrace_settings: '{"betCount3":4,"kpiMode":"off"}', boatrace_fav_racers: '[4444]',
   boatrace_learned: '{"20261129_12_5":1}', boatrace_pairwiseDB: '{"4001-4002":{"races":6,"head2head":{"4001":4}}}', boatrace_push: '{"on":true}',
 };
-t('v6 の端末: 重み・学習回数・特徴量の統計・校正を消す。履歴・設定・お気に入り・学習済みの控えは残す', () => {
+t('v7 の端末: 重み・学習回数・特徴量の統計・校正を消す。履歴・設定・お気に入り・学習済みの控えは残す', () => {
   const ctx = makeCtx();
-  assert.strictEqual(ctx.CURRENT_SCHEMA, 7);
+  assert.strictEqual(ctx.CURRENT_SCHEMA, 8);
   CALIB_KEYS.concat(MODEL_KEYS).forEach((k) => ctx.localStorage.setItem(k, '[1,2,3]'));
   Object.keys(KEEP).forEach((k) => ctx.localStorage.setItem(k, KEEP[k]));
-  ctx.localStorage.setItem('boatrace_schema_version', '6');
+  ctx.localStorage.setItem('boatrace_schema_version', '7');
   ctx._runMigrations();
   CALIB_KEYS.concat(MODEL_KEYS).forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), null, k));
   Object.keys(KEEP).forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), KEEP[k], k));
-  assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '7');
+  assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '8');
 });
-t('もっと古い端末 (v3) も v7 まで進み、同じく消える', () => {
+t('もっと古い端末 (v3・v6) も v8 まで進み、同じく消える', () => {
+  for (const from of ['3', '6']) {
+    const ctx = makeCtx();
+    MODEL_KEYS.concat(CALIB_KEYS).forEach((k) => ctx.localStorage.setItem(k, '[1,2,3]'));
+    ctx.localStorage.setItem('boatrace_schema_version', from);
+    ctx._runMigrations();
+    MODEL_KEYS.concat(CALIB_KEYS).forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), null, k));
+    assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '8');
+  }
+});
+t('v8 の端末では、もう消さない（当てはめ直した校正を、起動のたびに消さない）', () => {
   const ctx = makeCtx();
   MODEL_KEYS.concat(CALIB_KEYS).forEach((k) => ctx.localStorage.setItem(k, '[1,2,3]'));
-  ctx.localStorage.setItem('boatrace_schema_version', '3');
-  ctx._runMigrations();
-  MODEL_KEYS.concat(CALIB_KEYS).forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), null, k));
-  assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '7');
-});
-t('v7 の端末では、もう消さない（端末で学習した重みを、起動のたびに消さない）', () => {
-  const ctx = makeCtx();
-  MODEL_KEYS.concat(CALIB_KEYS).forEach((k) => ctx.localStorage.setItem(k, '[1,2,3]'));
-  ctx.localStorage.setItem('boatrace_schema_version', '7');
+  ctx.localStorage.setItem('boatrace_schema_version', '8');
   ctx._runMigrations();
   MODEL_KEYS.concat(CALIB_KEYS).forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), '[1,2,3]', k));
 });
 t('1 つ消せなくても、残りは消す', () => {
   const ctx = makeCtx();
   MODEL_KEYS.concat(CALIB_KEYS).forEach((k) => ctx.localStorage.setItem(k, '[1,2,3]'));
-  ctx.localStorage.setItem('boatrace_schema_version', '6');
+  ctx.localStorage.setItem('boatrace_schema_version', '7');
   const orig = ctx.localStorage.removeItem;
   ctx.localStorage.removeItem = (k) => { if (k === 'boatrace_weights' || k === 'boatrace_platt') throw new Error('quota'); orig(k); };
   ctx._runMigrations();
   ctx.localStorage.removeItem = orig;
   ['boatrace_trainstep', 'boatrace_featurestats', 'boatrace_isotonic', 'boatrace_calib_method', 'boatrace_platt_perstadium'].forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), null, k));
 });
-t('保存の検査: 24 個の重み・24 個の統計は読まない（26 個は読む）', () => {
+t('保存の検査: 26 個の重み・26 個の統計（前の版）は読まない（1,144 個は読む）', () => {
   const ctx = makeCtx();
   assert.strictEqual(ctx._validateLS('boatrace_weights', new Array(24).fill(0.1)), null);
-  assert.strictEqual(ctx._validateLS('boatrace_weights', new Array(25).fill(0.1)), null);
-  assert.ok(Array.isArray(ctx._validateLS('boatrace_weights', new Array(26).fill(0.1))));
+  assert.strictEqual(ctx._validateLS('boatrace_weights', new Array(26).fill(0.1)), null);
+  assert.ok(Array.isArray(ctx._validateLS('boatrace_weights', new Array(DIM).fill(0.1))));
   const st = (n) => ({ mean: new Array(n).fill(0), m2: new Array(n).fill(1), n: 10 });
-  assert.strictEqual(ctx._validateLS('boatrace_featurestats', st(24)), null);
-  assert.ok(ctx._validateLS('boatrace_featurestats', st(26)));
+  assert.strictEqual(ctx._validateLS('boatrace_featurestats', st(26)), null);
+  assert.ok(ctx._validateLS('boatrace_featurestats', st(DIM)));
 });
-t('校正の当てはめには、直す前の予想 (model_v 3 以下) を使わない', () => {
+t('校正の当てはめには、直す前の予想 (model_v 4 以下) を使わない', () => {
   const ctx = makeCtx();
-  assert.strictEqual(ctx.MODEL_VERSION, 4);
+  assert.strictEqual(ctx.MODEL_VERSION, 5);
   const mk = (v) => ({ model_v: v, actual: [1, 2, 3], raw_probs: [1, 2, 3, 4, 5, 6].map((b) => ({ boat: b, prob: b === 1 ? 0.5 : 0.1 })) });
   const n = Math.max(ctx.TUNING.PREDICTION.PLATT_MIN_SAMPLES, 50);
-  assert.ok(ctx._extractPlattPairs(Array.from({ length: n }, () => mk(4))).length > 0, '今の版の予想が使われない');
-  assert.strictEqual(ctx._extractPlattPairs(Array.from({ length: n }, () => mk(3))).length, 0, 'model_v = 3 を使った');
-  assert.strictEqual(ctx._predFields({ marks: [{ boat: 1, prob: 0.5, probRaw: 0.5 }], trifecta: [], exacta: [] }).model_v, 4);
+  assert.ok(ctx._extractPlattPairs(Array.from({ length: n }, () => mk(5))).length > 0, '今の版の予想が使われない');
+  assert.strictEqual(ctx._extractPlattPairs(Array.from({ length: n }, () => mk(4))).length, 0, 'model_v = 4 を使った');
+  assert.strictEqual(ctx._predFields({ marks: [{ boat: 1, prob: 0.5, probRaw: 0.5 }], trifecta: [], exacta: [] }).model_v, 5);
 });
 
 console.log('[木のモデル (GBDT) の置き場]');
@@ -424,117 +644,22 @@ t('木が無いモデル（今の置き場）は、警告なしで使わない�
   let r = await run(placeholder);
   assert.strictEqual(r.out, null); assert.deepStrictEqual(r.warns, []); assert.strictEqual(r.model, null);
   // 木の欄が無い・配列でない
-  r = await run({ schema: 'br_gbdt_v1', feature_dim: 26 });
+  r = await run({ schema: 'br_gbdt_v1', feature_dim: DIM });
   assert.strictEqual(r.out, null); assert.deepStrictEqual(r.warns, []);
   // 木があって、特徴量の数が違う → 警告して使わない
   r = await run({ schema: 'br_gbdt_v1', feature_dim: 24, trees: [{}], n_train: 5000 });
   assert.strictEqual(r.out, null); assert.strictEqual(r.model, null);
   assert.strictEqual(r.warns.length, 1); assert.ok(/feature_dim mismatch/.test(r.warns[0]), r.warns[0]);
   // 木があって、特徴量の数が合う → 使う
-  const good = { schema: 'br_gbdt_v1', feature_dim: 26, trees: [{}], n_train: 5000 };
+  const good = { schema: 'br_gbdt_v1', feature_dim: DIM, trees: [{}], n_train: 5000 };
   r = await run(good);
   assert.strictEqual(r.out, good); assert.strictEqual(r.model, good); assert.deepStrictEqual(r.warns, []);
   // 形式が違う・取れない
-  assert.strictEqual((await run({ schema: 'x', feature_dim: 26, trees: [{}] })).out, null);
+  assert.strictEqual((await run({ schema: 'x', feature_dim: DIM, trees: [{}] })).out, null);
   assert.strictEqual((await run(good, false)).out, null);
 });
 
-console.log('[学習の前に worker へ状態を送る]');
-function learnInputs(ctx) {
-  const boats = seed(ctx);
-  ctx.resultData = { 12: { 5: { isFinished: true, race_date: '2026-11-30', results: [3, 1, 2, 4, 5, 6].map((b, i) => ({ place: i + 1, racer_boat_number: b, racer_number: 4000 + b })) } } };
-  ctx.l2learnedKeys = {};
-  ctx.globalThis._dbAppliedKeys = {};
-  ctx._yieldToMain = async () => {};
-  return boats;
-}
-function fakeWorker(ctx, reply) {
-  const posted = [];
-  ctx._getAppWorker = () => ({
-    postMessage(msg) {
-      posted.push(msg);
-      if (msg.type === 'batch_learn' && reply !== false) {
-        const cb = ctx._appWorkerCallbacks.get(msg.reqId);
-        ctx._appWorkerCallbacks.delete(msg.reqId);
-        cb({ type: 'batch_learn_done', reqId: msg.reqId, result: reply || { l2weights: msg.input.state.l2weights, featureStats: msg.input.state.featureStats, trainStep: msg.input.state.trainStep + 1, learnedKeys: { '20261130_12_5': 1 }, learnedThisCall: 1 } });
-      }
-    },
-  });
-  return posted;
-}
-t('worker で学習する時は、先に sync_state（選手 DB・場 DB・対戦成績）を送ってから batch_learn', async () => {
-  const ctx = makeCtx();
-  learnInputs(ctx);
-  ctx.racerDB = { 4001: { courseStats: { 1: { races: 40, win: 22, top2: 30, top3: 34 } }, recentResults: [1, 2, 1, 3, 1] } };
-  ctx.stadiumDB = { 12: { courseWinRate: { 1: { races: 500, win: 300 } } } };
-  ctx.pairwiseDB = { '4001-4002': { races: 6, head2head: { 4001: 5 } } };
-  const posted = fakeWorker(ctx);
-  await ctx.learnFromResults();
-  assert.deepStrictEqual(posted.map((m) => m.type), ['sync_state', 'batch_learn']);
-  const st = posted[0].state;
-  assert.strictEqual(st.racerDB, ctx.racerDB, 'racerDB');
-  assert.strictEqual(st.stadiumDB, ctx.stadiumDB, 'stadiumDB');
-  assert.strictEqual(st.pairwiseDB, ctx.pairwiseDB, 'pairwiseDB');
-  assert.strictEqual(ctx.l2trainStep, 1, 'worker の結果が main に入っていない');
-  assert.deepStrictEqual(Object.keys(ctx.l2learnedKeys), ['20261130_12_5']);
-});
-t('新しく学習するレースが無ければ、worker に何も送らない', async () => {
-  for (const why of ['結果なし', '学習済み', 'DB に反映済み', '未確定', '着順が空', '着順の欄なし', '番組表なし']) {
-    const ctx = makeCtx();
-    learnInputs(ctx);
-    if (why === '結果なし') ctx.resultData = {};
-    if (why === '学習済み') ctx.l2learnedKeys = { '20261130_12_5': 1 };
-    if (why === 'DB に反映済み') ctx.globalThis._dbAppliedKeys = { '20261130_12_5': 1 };
-    if (why === '未確定') ctx.resultData[12][5].isFinished = false;
-    if (why === '着順が空') ctx.resultData[12][5].results = [];
-    if (why === '着順の欄なし') delete ctx.resultData[12][5].results;
-    if (why === '番組表なし') ctx.programData = { 12: {} };
-    const posted = fakeWorker(ctx);
-    const before = Array.from(ctx.l2weights);
-    await ctx.learnFromResults();
-    assert.strictEqual(posted.length, 0, why + ': ' + posted.map((m) => m.type).join(','));
-    assert.deepStrictEqual(Array.from(ctx.l2weights), before, why);
-    assert.strictEqual(ctx.l2trainStep, 0, why);
-  }
-});
-t('worker が無い時（main で学習）も、新しいレースが無ければ何もしない / あれば 1 回学習する', async () => {
-  const ctx = makeCtx();
-  learnInputs(ctx);
-  ctx._getAppWorker = () => null;
-  let n = 0; const o = ctx.l2Update; ctx.l2Update = function () { n++; return o.apply(null, arguments); };
-  await ctx.learnFromResults();
-  assert.strictEqual(n, 1); assert.strictEqual(ctx.l2trainStep, 1);
-  await ctx.learnFromResults();
-  assert.strictEqual(n, 1, '同じレースを 2 回学習した');
-});
-t('worker が答えを返さない（失敗）時は、main で学習する', async () => {
-  const ctx = makeCtx();
-  learnInputs(ctx);
-  const posted = fakeWorker(ctx, false);
-  const p = ctx.learnFromResults();
-  // 失敗の返事（result なし）
-  const msg = posted.find((m) => m.type === 'batch_learn');
-  const cb = ctx._appWorkerCallbacks.get(msg.reqId); ctx._appWorkerCallbacks.delete(msg.reqId);
-  cb({ type: 'error', reqId: msg.reqId, error: 'x' });
-  await p;
-  assert.strictEqual(ctx.l2trainStep, 1, 'main で学習していない');
-});
-t('学習のキーの日付は、番組表の race_date（無ければ今日）', async () => {
-  const ctx = makeCtx();
-  learnInputs(ctx);
-  ctx._getAppWorker = () => null;
-  ctx.programData[12][5].race_date = '2026-11-28';
-  await ctx.learnFromResults();
-  assert.deepStrictEqual(Object.keys(ctx.l2learnedKeys), ['20261128_12_5']);
-  const c2 = makeCtx();
-  learnInputs(c2);
-  c2._getAppWorker = () => null;
-  delete c2.programData[12][5].race_date;
-  await c2.learnFromResults();
-  assert.deepStrictEqual(Object.keys(c2.l2learnedKeys), [c2.jstYmd(0) + '_12_5']);
-});
-
-console.log('[対戦成績の学習は、L2 の学習の後]');
+console.log('[起動後の学習の並び（対戦成績は L2 の学習の後。端末の学習を戻す時のために残す）]');
 t('起動後の学習の並び: learnFromResults → learnSeriesAndPairwiseFromResults → updateDBFromResults', () => {
   const src = fs.readFileSync(path.join(ROOT, 'assets', 'app.js'), 'utf8');
   const i = src.indexOf('if(resultData) learnEntryPatternFromResults(resultData);');
@@ -545,28 +670,6 @@ t('起動後の学習の並び: learnFromResults → learnSeriesAndPairwiseFromR
   // 呼び出しは、この 1 か所だけ
   assert.strictEqual(src.split('learnSeriesAndPairwiseFromResults(resultData)').length - 1, 1);
 });
-t('対戦成績を先に学習すると、L2 の学習の特徴量にそのレースの着順が入る（順番を守る理由）', async () => {
-  // 同じ 6 人が 5 回対戦した記録がある状態から、今日のレースを学習する
-  const run = async (pairwiseFirst) => {
-    const ctx = makeCtx();
-    const boats = learnInputs(ctx);
-    ctx._getAppWorker = () => null;
-    ctx.saveDB = () => {};
-    const ids = boats.map((b) => b.racer_number);
-    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) ctx.pairwiseDB[ids[i] + '-' + ids[j]] = { races: 4, head2head: { [ids[i]]: 2, [ids[j]]: 2 } };
-    const seen = [];
-    const o = ctx.l2Update; ctx.l2Update = function (f6, w) { seen.push(f6.map((f) => f[20])); return o(f6, w); };
-    if (pairwiseFirst) ctx.learnSeriesAndPairwiseFromResults(ctx.resultData);
-    await ctx.learnFromResults();
-    if (!pairwiseFirst) ctx.learnSeriesAndPairwiseFromResults(ctx.resultData);
-    return seen[0];
-  };
-  const after = await run(false), before = await run(true);
-  assert.deepStrictEqual(after, [0, 0, 0, 0, 0, 0], '正しい順番: 五分の対戦成績 = 0');
-  // 先に数えると、勝った 3 号艇（配列の 3 番目）が正、最下位の 6 号艇が負になる
-  assert.ok(before[2] > 0 && before[5] < 0, '先に数えた時 ' + before.join(' '));
-});
-
 (async () => {
   for (const fn of pending) await fn();
   console.log(`\n=== Result: ${pass} passed, ${fail} failed ===`);

@@ -61,6 +61,13 @@ function predictRaceProgram(sid, raceNum) {
   var l1probs = l1ProbsFromScores(l1scores);
 
   // Layer2（展示なしの特徴量）
+  // 2026-12-01: レースの下ごしらえ（predict_race.js と同じ形。展示は渡さない = 朝の重みの組になる）
+  var l2x = {
+    allBoats: boats,
+    previewBoats: null,
+    frames: frames,
+    raceDate: race.race_date,
+  };
   var features6 = boats.map(function (b) {
     var l1s = l1scores.find(function (s) {
       return s.boat === b.racer_boat_number;
@@ -69,15 +76,18 @@ function predictRaceProgram(sid, raceNum) {
     var pvL2 = frames ? previewBoatWithFrame(null, b.racer_boat_number, frames[b.racer_boat_number]) : null;
     // 2026-11-30: extras（レース内の相対の特徴量 = モーターの順位など）を、予想 predict_race.js・学習 learning.js と
     //   同じく渡す。渡さないと、その項目が定数になり、当てはめた重みと合わない。
-    return getL2Features(b, pvL2, null, l1s ? l1s.etRank : 5, 5, sid, { allBoats: boats });
+    return getL2Features(b, pvL2, null, l1s ? l1s.etRank : 5, 5, sid, l2x);
   });
   var l2probs = l2Predict(features6);
 
   // 2026-11-30: L1 と L2 の混ぜ方は predict_race.js と同じ（score_helpers.js の blendL1L2）。
   //   それまでは α = 600 / (600 + l2trainStep)（下限 0.05）。
-  var mixed = blendL1L2(l1probs, l2probs);
+  // 2026-12-01: 全データの集計が届いていない時は、L1 だけで出す（predict_race.js と同じ）
+  var formOk = !!(l2x._l2race && l2x._l2race.ok);
+  var formMode = l2x._l2race ? l2x._l2race.mode : 1;
+  var mixed = formOk ? blendL1L2(l1probs, l2probs) : l1probs.slice();
   // 2026-11-30: 2 着・3 着の強さ（predict_race.js と同じ。bet_generation.js の placeScores）
-  var placeSc = placeScores(features6);
+  var placeSc = formOk ? placeScores(features6) : null;
 
   var finalProbs = boats.map(function (b) {
     var l1s = l1scores.find(function (s) {
@@ -89,6 +99,8 @@ function predictRaceProgram(sid, raceNum) {
       prob: mixed[bIdx],
       s2: placeSc ? placeSc.s2[bIdx] : null,
       s3: placeSc ? placeSc.s3[bIdx] : null,
+      fm: formMode,
+      fc: Math.round((features6[bIdx][3] || 0) * 6) || null,
       score: l1s.score,
       course: l1s.course,
       reasons: l1s.reasons,

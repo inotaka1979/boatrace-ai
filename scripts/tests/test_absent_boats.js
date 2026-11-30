@@ -354,7 +354,7 @@ for (const kind of ['upstream', 'worker_old']) {
         r.absent.forEach((n) => assert.ok(!boatsIn(p[key]).has(n), key + ' に欠場の ' + n + ' 号艇'));
       }
       r.absent.forEach((n) => assert.ok(!boatsIn(Array.from(p.ana)).has(n), '穴に欠場の艇'));
-      assert.strictEqual(p.features6.length, 5, '特徴量も 5 艇分');
+      assert.strictEqual(p.l2base.length, 5, '特徴量も 5 艇分');
       // 進入は公式のスタート展示のとおり（欠場の艇より外は 1 つ内）
       const by = marksBy(p);
       Object.keys(r.courses).forEach((bn) => assert.strictEqual(by[bn].course, r.courses[bn], bn + ' 号艇の進入'));
@@ -484,7 +484,7 @@ t('展示の前でも、欠場の印があれば外す。進入は内へ詰め�
   assert.deepStrictEqual([2, 3, 4, 5, 6].map((bn) => by[bn].course), [1, 2, 3, 4, 5]);
   assert.ok(Array.from(by[2].reasons).some((x) => /^1コース\(場勝率/.test(x)));
   p.marks.forEach((m) => assert.ok(!Array.from(m.reasons).some((x) => /進入予想|前付け/.test(x)), String(Array.from(m.reasons))));
-  assert.deepStrictEqual(p.features6.map((f) => Math.round(f[3] * 6)), [1, 2, 3, 4, 5], '学習の層の特徴量も枠のコース');
+  assert.deepStrictEqual(plain(p.l2base.map((b) => b.course)), [1, 2, 3, 4, 5], '学習の層の特徴量も枠のコース');
   // (b) previews の印（Worker が直前情報の is-miss を読んだ）だけ。展示・気象は届いていない
   const pv = emptyPreview(17, 8);
   pv.boats[1].racer_absent = true; // 2 号艇
@@ -493,7 +493,7 @@ t('展示の前でも、欠場の印があれば外す。進入は内へ詰め�
   assert.deepStrictEqual(plain(p.absent), [2]);
   by = marksBy(p);
   assert.deepStrictEqual([1, 3, 4, 5, 6].map((bn) => by[bn].course), [1, 2, 3, 4, 5]);
-  assert.deepStrictEqual(p.features6.map((f) => Math.round(f[3] * 6)), [1, 2, 3, 4, 5]);
+  assert.deepStrictEqual(plain(p.l2base.map((b) => b.course)), [1, 2, 3, 4, 5]);
   // (c) 6 号艇が欠場: ほかの艇の進入は変わらない
   c = mk(20, 8, 'none', { flagProgram: [6] });
   p = c.predictRace(20, 8);
@@ -505,7 +505,7 @@ t('欠場が分からない時（印も展示も無い）は、これまでど�
   const p = c.predictRace(14, 12);
   assert.ok(!('absent' in p), '欠場がいない時は欄を付けない');
   assert.strictEqual(p.marks.length, 6);
-  assert.strictEqual(p.features6.length, 6);
+  assert.strictEqual(p.l2base.length, 6);
 });
 t('学習の層が効いている時（端末の学習 5000 回）も、5 艇で確率の合計は 1', () => {
   for (const r of RACES) {
@@ -813,6 +813,9 @@ t('締切前に欠場が分かったら、保存済みの予想は欠場の艇�
 section('[学習: 出走した艇だけ]');
 async function learnWith(sid, rno, pvKind) {
   const c = mk(sid, rno, pvKind, { result: true });
+  // 2026-12-01: 端末の学習は止めてある（L2_LR0 = 0）。学習のコードは残してあるので、学習率を戻して確かめる
+  assert.strictEqual(c.L2_LR0, 0);
+  c.L2_LR0 = 0.0024;
   c.Worker = undefined;
   c.l2learnedKeys = {};
   c.globalThis._dbAppliedKeys = {};
@@ -869,6 +872,7 @@ t('スタート展示の後に欠場になった艇（ST が残る）を、展�
 t('欠場の無いレースは 6 艇で学習する（これまでどおり）', async () => {
   const c = makeCtx();
   c.console = QUIET;
+  c.L2_LR0 = 0.0024; // 端末の学習は止めてあるので、学習率を戻して確かめる（上の learnWith と同じ）
   c.programData = c.indexByStadiumRace({ programs: [today(BEFORE.programs[3])] }, 'programs');
   c.previewData = c.indexPreviews({ previews: [today(BEFORE.previews[3])] });
   const res = { race_date: todayIso(), race_stadium_number: 1, race_number: 1, race_technique_number: 1, boats: [3, 1, 2, 4, 5, 6].map((bn, i) => ({ racer_boat_number: bn, racer_place_number: i + 1, racer_course_number: bn })) };

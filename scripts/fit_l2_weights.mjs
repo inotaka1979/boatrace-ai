@@ -1,24 +1,30 @@
 #!/usr/bin/env node
 /**
- * 学習の層 (L2) の最初の重み（assets/app.js の L2_INIT_WEIGHTS）を、過去のレースで当てはめる（2026-11-30）。
+ * 予想の重み（src/analysis/l2_weights.js = 1 着の重み L2_INIT_WEIGHTS と、2 着・3 着の計算 ORDER_MODEL）を、
+ * 過去のレースで当てはめる（2026-11-30。2026-12-01 に、コースごと・「展示あり / 朝」ごとの重みへ作り直した）。
  *
- * 2 段階:
- *   1) 特徴量を作る — アプリの実物 (predictRace → getL2Features) を、本番と同じ入力で過去日に流す
- *        node scripts/fit_l2_weights.mjs features --up <dir> \
- *             --handbook 20260501:<fan2604 の json> --handbook 20261101:data/db/racerDB.json \
- *             --from 20260601 --to 20261128 --out <features.jsonl>
- *   2) 当てはめる — 条件付きロジット（レースごとの softmax）。前半で当てはめて後半で確かめ、全期間の重みも出す
- *        node scripts/fit_l2_weights.mjs fit --in <features.jsonl> --from 20260716 --split 20261001 --to 20261128
- *   3) 確かめる — 1) の記録には、その時のアプリの最終の確率・印・3 連単の買い目も入っている。期間を切って集計する
- *        node scripts/fit_l2_weights.mjs eval --in <features.jsonl> --from 20261001 --to 20261128
- *      前半だけで当てはめた重みを後半で確かめる時は、1) を --weights <json>（{"weights":[…]}。fit --save で書ける）で
- *      流し直す（アプリの L2 の重みだけを差し替える。特徴量は重みに依らないので、当てはめ直しには要らない）。
- *   4) 2 着・3 着の計算（src/analysis/bet_generation.js の ORDER_MODEL）を当てはめる — 1) の記録（着順 o3 つき）から
- *        node scripts/fit_l2_weights.mjs fit-order --in <features.jsonl> --from 20260716 --split 20261001 --to 20261128 [--save <order.json>]
- *      前半だけで当てはめた表を後半で確かめる時は、1) を --order <order.json> で流し直して 3) で集計する
- *      （アプリの ORDER_MODEL だけを差し替える。買い目はアプリの実物が作る）。
- *      1) に --no-previews を付けると、展示・気象なし（朝の予想）で流す。--no-order は、2 着・3 着の計算を使わない
- *      （それまでの Plackett–Luce。比べる時の「前」）。--bet-method prob|formation|box|auto は買い目方式（既定は prob = 確率順）。
+ * 手順（くわしくは docs/BACKTEST.md「全データの集計 (form)」）:
+ *   0) 集計の始めの状態を作る — 記録を始める日の前の日までの、選手・モーター・場の成績の集計
+ *        node scripts/build_form.mjs --bootstrap --up <dir> --to 20171231 --out <state.json>
+ *   1) 記録を作る — アプリの実物 (predictRace → getL2Base) を、本番と同じ入力で過去日に流す。展示あり と 朝（展示・気象なし）の 2 回
+ *        node scripts/fit_l2_weights.mjs features --up <dir> --handbook 20180501:<fan1804 の json> … \
+ *             --form <state.json> --from 20180101 --to 20261129 --out <full.jsonl> --bin <full.f32>
+ *        node scripts/fit_l2_weights.mjs features …（同じ）… --no-previews --out <morning.jsonl> --bin <morning.f32>
+ *      記録 (.jsonl) = 1 レース 1 行（日付・艇・1〜3 着・その時のアプリの確率と買い目の当たり外れ）、
+ *      特徴量 (.f32) = 1 レース 6 艇 × L2_NB 個の Float32（記録と同じ順）。.f32 の名前は、記録の .jsonl を .f32 に替えたもの。
+ *      長い期間は、いくつかに分けて流せる（--form に、その区間の始めの状態を渡す。--form-out で終わりの状態を書ける）。
+ *   2) 当てはめる — 条件付きロジット（レースごとの softmax）を、コースごとの重みで。1 着・2 着・3 着 × 展示あり・朝 の 6 回
+ *        node scripts/fit_l2_weights.mjs fit-model --in <full.jsonl>[,<次の区間>…] --in-morning <morning.jsonl>[,…] \
+ *             --from 20180101 --to 20261129 --save <model.json>
+ *   3) アプリのソースにする
+ *        node scripts/fit_l2_weights.mjs emit --model <model.json> --out src/analysis/l2_weights.js
+ *        （そのあと npx prettier --write src/analysis/l2_weights.js → ビルド）
+ *   4) 確かめる — 1) の記録には、その時のアプリの最終の確率・印・3 連単と 2 連単の買い目も入っている。期間を切って集計する
+ *        node scripts/fit_l2_weights.mjs eval --in <full.jsonl> --from 20251201 --to 20261130
+ *      前半だけで当てはめた重みを後半で確かめる時は、2) を前半の期間で行い、1) を --model <model.json> で流し直す
+ *      （アプリの重みと 2 着・3 着の表だけを差し替える。買い目はアプリの実物が作る）。
+ *      --no-order は 2 着・3 着の計算を使わない（Plackett–Luce）。--bet-method prob|formation|box|auto は買い目方式（既定は prob）。
+ *      --form-lag <日数> は、集計 (formDB) を何日か遅らせて流す（本番で毎晩の更新が遅れた時の影響を測る）。
  *
  * 入力:
  *   <dir> = 上流 (openapi) の過去日のファイルを置いた所。<dir>/{programs,previews,results}/YYYYMMDD.json
@@ -27,24 +33,21 @@
  *     **集計期間が、使い始める日より前に終わっているものだけ**を渡す（未来の成績を特徴量に混ぜない）。
  *     例: fan2604 = 集計 2025-11-01〜2026-04-30 → 2026-05-01 から / fan2610 = 集計 2026-05-01〜10-31 → 2026-11-01 から。
  *
- * 特徴量を作る時の状態（= 入れたばかりの端末が、その日の朝に持っているもの）:
+ * 特徴量を作る時の状態（= その日の朝に、アプリが持っているもの）:
+ *   - 選手・モーター・場の成績の集計 (formDB): 前の日までの結果（scripts/form_update.js。本番は scripts/build_form.mjs が毎晩進める）
  *   - 選手 DB: その時点の期別成績を、アプリの起動時の読み込み (assets/app.js の _racerDbTask) と同じ写し方で重ねる
  *   - 直近の着順 (recentResults): 前の日までの結果の、新しい 20 走（data/db/racerDB.json が毎朝配るものと同じ）
  *   - 場のコース別 1 着率: 直前 45 日の結果から（data/db/stadiumDB.json = scripts/aggregate_form.py と同じ数え方）
- *   - 展示・気象: 上流の過去日の previews
- *   端末で積む値（対戦成績など）は入れない。--from から 45 日は、場の成績と直近の着順がそろっていないので、
- *   当てはめには使わない（fit の --from を 45 日後ろにする）。
+ *   - 展示・気象: 上流の過去日の previews（--no-previews の時は渡さない）
+ *   端末で積む値（対戦成績など）は入れない。その日の結果は、その日の予想に入れない（夜に足す）。
  *
- * 当てはめの式（アプリの l2Predict・端末の学習 l2Update と同じ）:
- *   p_i = softmax_i( log(コースの事前分布[コース_i]) + w・x_i )     損失 = −log p_勝った艇 の平均 + (λ/2)|w|²
- *   λ = 6e-4（端末の学習の L2_LAMBDA 1e-4 × 6 艇と同じ強さ）。レース内で差が付かない特徴量の重みは 0 にする。
- *
- * 2 着・3 着の当てはめの式（アプリの buildTrifectaProbDist と同じ。c = 進入コース、x = L2 の特徴量）:
- *   P(2 着 = j | 1 着 = i)           = softmax_{j≠i}( t2[ci][cj] + w2・x_j )
- *   P(3 着 = k | 1 着 = i・2 着 = j) = softmax_{k≠i,j}( t3a[ci][ck] + t3b[cj][ck] + w3・x_k )
- *   どちらも条件付きロジット（実際に 1 着・2 着だった艇を除いた中から選ぶ）。λ = 1e-3。
- *
- * 記録と結果: docs/BACKTEST.md「学習の層の最初の重み」「2 着・3 着の計算」。
+ * 当てはめの式（アプリの l2Predict と、買い目の計算 buildTrifectaProbDist と同じ。c = 予想に使うコース、x = 項目 L2_NB 個）:
+ *   P(1 着 = i)                      = softmax_i( log(コースの事前分布[c_i]) + b[c_i] + W[c_i]・x_i )
+ *   P(2 着 = j | 1 着 = i)           = softmax_{j≠i}( t2[c_i][c_j] + b2[c_j] + W2[c_j]・x_j )
+ *   P(3 着 = k | 1 着 = i・2 着 = j) = softmax_{k≠i,j}( t3a[c_i][c_k] + t3b[c_j][c_k] + b3[c_k] + W3[c_k]・x_k )
+ *   重みは「展示あり」と「朝」で別（朝の項目には、展示・気象の値が入らない）。定数項 b は、いつも 1 の項目 'one' の重みに入れる。
+ *   解き方と正則化は scripts/clogit_bc.mjs（λ = 3e-5。項目をコースごとにそろえた後の重みに掛かる。そのコースで動く行が
+ *   0.2% に満たない「まれな印」には、重みを付けない）。
  */
 
 'use strict';
@@ -53,177 +56,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { fitByCourse } from './clogit_bc.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 
 const COURSE_WIN_RATE = [0.55, 0.14, 0.12, 0.11, 0.06, 0.02]; // assets/app.js の COURSE_WIN_RATE（テストで同じ値か確かめる）
-const L2_REG = 6e-4;
-const ORDER_REG = 1e-3; // 2 着・3 着の当てはめの正則化
 const BET_METHODS = ['prob', 'formation', 'box', 'auto']; // features --bet-method（アプリの設定「買い目方式」。EV は使わない）
 const STADIUM_WINDOW_DAYS = 45;
 const RECENT_KEEP = 20;
-
-// ---------- 当てはめ（条件付きロジット。ニュートン法）----------
-
-// 連立一次方程式 A x = b（部分ピボットつきの掃き出し）。A・b は書き換えない。
-function solve(A, b) {
-  const n = b.length;
-  const M = A.map((row, i) => row.concat([b[i]]));
-  for (let c = 0; c < n; c++) {
-    let piv = c;
-    for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
-    if (Math.abs(M[piv][c]) < 1e-14) throw new Error('solve: 行列が特異（列 ' + c + '）');
-    if (piv !== c) [M[piv], M[c]] = [M[c], M[piv]];
-    for (let r = c + 1; r < n; r++) {
-      const k = M[r][c] / M[c][c];
-      if (k) for (let j = c; j <= n; j++) M[r][j] -= k * M[c][j];
-    }
-  }
-  const x = new Array(n).fill(0);
-  for (let r = n - 1; r >= 0; r--) {
-    let s = M[r][n];
-    for (let j = r + 1; j < n; j++) s -= M[r][j] * x[j];
-    x[r] = s / M[r][r];
-  }
-  return x;
-}
-
-// 逆行列の対角（標準誤差に使う）
-function inverseDiagonal(A) {
-  const n = A.length;
-  const out = new Array(n);
-  for (let k = 0; k < n; k++) {
-    const e = new Array(n).fill(0);
-    e[k] = 1;
-    out[k] = solve(A, e)[k];
-  }
-  return out;
-}
-
-function softmax(z) {
-  let mx = -Infinity;
-  for (const v of z) if (v > mx) mx = v;
-  const e = z.map((v) => Math.exp(v - mx));
-  const s = e.reduce((a, v) => a + v, 0);
-  return e.map((v) => v / s);
-}
-
-/**
- * races = [{ x: number[][]（艇 × 特徴量）, off: number[]（艇ごとのオフセット）, win: 勝った艇の位置 }]
- * 返り値: { beta, se, iterations, logLoss }（logLoss は正則化の項を含まない平均）
- */
-function fitConditionalLogit(races, opts) {
-  const o = opts || {};
-  const l2 = o.l2 != null ? o.l2 : L2_REG;
-  const maxIter = o.maxIter || 100;
-  if (!races.length) throw new Error('fit: レースが無い');
-  const K = races[0].x[0].length;
-  let beta = new Array(K).fill(0);
-  let H = null;
-  let iterations = 0;
-  for (; iterations < maxIter; iterations++) {
-    const g = new Array(K).fill(0);
-    H = Array.from({ length: K }, () => new Array(K).fill(0));
-    for (const r of races) {
-      const p = softmax(r.x.map((xi, i) => r.off[i] + xi.reduce((a, v, k) => a + v * beta[k], 0)));
-      const xbar = new Array(K).fill(0);
-      for (let i = 0; i < r.x.length; i++) {
-        const xi = r.x[i], pi = p[i], d = pi - (i === r.win ? 1 : 0);
-        for (let a = 0; a < K; a++) {
-          const va = xi[a];
-          if (!va) continue;
-          g[a] += d * va;
-          xbar[a] += pi * va;
-          const Ha = H[a], w = pi * va;
-          for (let b = a; b < K; b++) Ha[b] += w * xi[b];
-        }
-      }
-      for (let a = 0; a < K; a++) {
-        if (!xbar[a]) continue;
-        const Ha = H[a];
-        for (let b = a; b < K; b++) Ha[b] -= xbar[a] * xbar[b];
-      }
-    }
-    const N = races.length;
-    for (let a = 0; a < K; a++) {
-      g[a] = g[a] / N + l2 * beta[a];
-      for (let b = a; b < K; b++) {
-        H[a][b] = H[a][b] / N + (a === b ? l2 : 0);
-        H[b][a] = H[a][b];
-      }
-    }
-    const step = solve(H, g);
-    beta = beta.map((v, k) => v - step[k]);
-    if (Math.max(...step.map(Math.abs)) < 1e-10) {
-      iterations++;
-      break;
-    }
-  }
-  const N = races.length;
-  const se = inverseDiagonal(H.map((row) => row.map((v) => v * N))).map((v) => Math.sqrt(Math.max(v, 0)));
-  return { beta, se, iterations, logLoss: logLoss(races, beta) };
-}
-
-function logLoss(races, beta) {
-  let s = 0;
-  for (const r of races) {
-    const p = softmax(r.x.map((xi, i) => r.off[i] + xi.reduce((a, v, k) => a + v * beta[k], 0)));
-    s += -Math.log(Math.max(p[r.win], 1e-12));
-  }
-  return s / races.length;
-}
-
-// レース内で差が付かない特徴量（どのレースでも全艇が同じ値）の位置
-function constantWithinRace(races) {
-  const K = races[0].x[0].length;
-  const out = [];
-  for (let k = 0; k < K; k++) {
-    if (races.every((r) => r.x.every((xi) => xi[k] === r.x[0][k]))) out.push(k);
-  }
-  return out;
-}
-
-// 配る値: 小数 2 桁。レース内で差が付かない特徴量は 0
-function roundWeights(beta, dead) {
-  return beta.map((v, k) => (dead.includes(k) ? 0 : Math.round(v * 100) / 100 + 0));
-}
-
-// 特徴量の記録 1 行 → 当てはめの入力。オフセットは、アプリの l2Predict と同じく特徴量 courseNorm（index 3 = コース / 6）から。
-function toRace(row) {
-  const win = row.b.indexOf(row.win);
-  if (win < 0) return null;
-  const off = row.f.map((fi, i) => {
-    let c = Math.round((fi[3] || 0) * 6);
-    if (!(c >= 1 && c <= 6)) c = i + 1;
-    return Math.log(COURSE_WIN_RATE[c - 1]);
-  });
-  return { x: row.f, off, win, d: row.d };
-}
-
-function readRows(file, from, to) {
-  const rows = [];
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    if (!line) continue;
-    const r = JSON.parse(line);
-    if (r.d < from || r.d > to || r.b.length !== 6) continue; // 6 艇そろったレースだけ
-    const race = toRace(r);
-    if (race) rows.push(race);
-  }
-  return rows;
-}
 
 // 記録（features の出力）から、アプリの最終の予想の成績を集計する
 function evalRows(file, from, to) {
   let n = 0, ll = 0, top = 0, c1n = 0, c1p = 0, c1y = 0, triN = 0, triBets = 0, triHit = 0, triPay = 0;
   let exaN = 0, exaBets = 0, exaHit = 0, exaPay = 0;
   const types = {};
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    if (!line) continue;
+  eachLine(file, (line) => {
     const r = JSON.parse(line);
-    if (r.d < from || r.d > to || r.b.length !== 6 || !Array.isArray(r.p)) continue;
+    if (r.d < from || r.d > to || r.b.length !== 6 || !Array.isArray(r.p)) return;
     const wi = r.b.indexOf(r.win);
-    if (wi < 0) continue;
+    if (wi < 0) return;
     const sum = r.p.reduce((a, v) => a + v, 0);
     const p = r.p.map((v) => v / sum);
     n++;
@@ -242,8 +94,8 @@ function evalRows(file, from, to) {
       if (r.ex >= 0) { exaHit++; exaPay += r.xp; }
     }
     types[r.t] = (types[r.t] || 0) + 1;
-  }
-  if (!n) throw new Error('eval: 期間内のレースが無い（--weights なしの古い記録には p が無い）');
+  });
+  if (!n) throw new Error('eval: 期間内のレースが無い');
   return {
     races: n, from, to, logLoss: ll / n, topHit: top / n,
     course1: { predicted: c1p / c1n, actual: c1y / c1n },
@@ -253,154 +105,229 @@ function evalRows(file, from, to) {
   };
 }
 
-// ---------- 2 着・3 着の計算の当てはめ ----------
+// ---------- 重みと 2 着・3 着の表の形 ----------
 
-// 記録 1 行 → 2 着・3 着それぞれの「選ぶ問題」。x = [コースの表の one-hot, L2 の特徴量]。
-//   2 着: 1 着の艇を除いた 5 艇から。表の列 = (1 着のコース − 1) × 6 + (自分のコース − 1)。
-//   3 着: 1・2 着の艇を除いた 4 艇から。表の列 = t3a が 0〜35（1 着 × 自分）・t3b が 36〜71（2 着 × 自分）。
-//   着順 (o3) が違う 3 艇で、進入コースが 1〜6 の重なりなし（= 6 艇そろっている）のレースだけ。
-function toOrderRaces(row) {
-  if (!Array.isArray(row.o3) || !Array.isArray(row.c)) return null;
-  const pos = row.o3.map((bn) => row.b.indexOf(bn));
-  if (pos.some((i) => i < 0) || new Set(pos).size !== 3) return null;
-  const c = row.c;
-  if (c.length !== 6 || c.slice().sort().join('') !== '123456') return null;
-  const [i1, i2, i3] = pos;
-  const K = row.f[0].length;
-  const oneHot = (n, at) => {
-    const v = new Array(n).fill(0);
-    for (const k of at) v[k] = 1;
-    return v;
-  };
-  const alt2 = [0, 1, 2, 3, 4, 5].filter((j) => j !== i1);
-  const alt3 = alt2.filter((j) => j !== i2);
-  return {
-    d: row.d, K,
-    second: {
-      x: alt2.map((j) => oneHot(36, [(c[i1] - 1) * 6 + (c[j] - 1)]).concat(row.f[j])),
-      off: alt2.map(() => 0), win: alt2.indexOf(i2), d: row.d,
-      // 今の計算 (Plackett–Luce) が、実際の 2 着に付けていた確率
-      pl: row.p ? row.p[i2] / Math.max(1e-12, 1 - row.p[i1]) : null,
-    },
-    third: {
-      x: alt3.map((k) => oneHot(72, [(c[i1] - 1) * 6 + (c[k] - 1), 36 + (c[i2] - 1) * 6 + (c[k] - 1)]).concat(row.f[k])),
-      off: alt3.map(() => 0), win: alt3.indexOf(i3), d: row.d,
-      pl: row.p ? row.p[i3] / Math.max(1e-12, 1 - row.p[i1] - row.p[i2]) : null,
-    },
-  };
-}
-
-function readOrderRows(file, from, to) {
-  const rows = [];
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    if (!line) continue;
-    const r = JSON.parse(line);
-    if (r.d < from || r.d > to) continue;
-    const o = toOrderRaces(r);
-    if (o) rows.push(o);
-  }
-  return rows;
-}
-
-const round2 = (v) => Math.round(v * 100) / 100 + 0;
-// 当てはめた係数 → アプリの ORDER_MODEL の形（小数 2 桁。表は [前の着のコース − 1][自分のコース − 1]）
-function orderModelFrom(beta2, beta3, K) {
-  const table = (beta, at) => [0, 1, 2, 3, 4, 5].map((a) => [0, 1, 2, 3, 4, 5].map((b) => (a === b ? 0 : round2(beta[at + a * 6 + b]))));
-  return {
-    t2: table(beta2, 0), t3a: table(beta3, 0), t3b: table(beta3, 36),
-    w2: beta2.slice(36, 36 + K).map(round2), w3: beta3.slice(72, 72 + K).map(round2),
-  };
-}
-
-// ORDER_MODEL の形 → 係数（丸めた値での logloss を測るため）
-function orderBetas(m) {
-  const flat = (t) => t.reduce((a, row) => a.concat(row), []);
-  return { beta2: flat(m.t2).concat(m.w2), beta3: flat(m.t3a).concat(flat(m.t3b), m.w3) };
-}
-
-function meanPlLoss(races) {
-  const v = races.filter((r) => r.pl != null);
-  return v.length ? v.reduce((a, r) => a - Math.log(Math.max(r.pl, 1e-12)), 0) / v.length : null;
-}
-
-function runFitOrder(a) {
-  const all = readOrderRows(a.in, a.from, a.to);
-  if (!all.length) throw new Error('fit-order: 期間内に、着順 (o3) の付いた 6 艇のレースが無い（features を流し直す）');
-  const K = all[0].K;
-  const fitBoth = (rows) => {
-    const f2 = fitConditionalLogit(rows.map((r) => r.second), { l2: ORDER_REG });
-    const f3 = fitConditionalLogit(rows.map((r) => r.third), { l2: ORDER_REG });
-    return { f2, f3, model: orderModelFrom(f2.beta, f3.beta, K) };
-  };
-  const out = { races: all.length, from: a.from, to: a.to, l2: ORDER_REG, features: K };
-  if (a.split) {
-    const train = all.filter((r) => r.d < a.split), test = all.filter((r) => r.d >= a.split);
-    if (!train.length || !test.length) throw new Error('fit-order: --split で分けた片方が空');
-    const ft = fitBoth(train);
-    const rb = orderBetas(ft.model);
-    out.holdout = {
-      split: a.split, trainRaces: train.length, testRaces: test.length, model: ft.model,
-      // 後半の「実際の 2 着（3 着）に付けた確率」の −log の平均。pl = 今の計算 (Plackett–Luce)
-      second: { model: logLoss(test.map((r) => r.second), ft.f2.beta), rounded: logLoss(test.map((r) => r.second), rb.beta2), pl: meanPlLoss(test.map((r) => r.second)) },
-      third: { model: logLoss(test.map((r) => r.third), ft.f3.beta), rounded: logLoss(test.map((r) => r.third), rb.beta3), pl: meanPlLoss(test.map((r) => r.third)) },
-    };
-  }
-  const fa = fitBoth(all);
-  const rb = orderBetas(fa.model);
-  out.full = {
-    model: fa.model,
-    second: { model: fa.f2.logLoss, rounded: logLoss(all.map((r) => r.second), rb.beta2), pl: meanPlLoss(all.map((r) => r.second)) },
-    third: { model: fa.f3.logLoss, rounded: logLoss(all.map((r) => r.third), rb.beta3), pl: meanPlLoss(all.map((r) => r.third)) },
-    se2: fa.f2.se.slice(36, 36 + K), se3: fa.f3.se.slice(72, 72 + K),
-  };
-  if (a.names) out.names = a.names;
-  // --save: {"order": ORDER_MODEL の形} で書く（features --order に渡せる）。--split がある時は前半だけで当てはめた値
-  if (a.save) fs.writeFileSync(a.save, JSON.stringify({ order: out.holdout ? out.holdout.model : out.full.model, fit: { from: a.from, to: a.split ? a.split : a.to, split: !!a.split } }) + '\n');
-  return out;
-}
-
-// ORDER_MODEL の形か（表 6 × 6 が 3 つ・重み 2 本が同じ長さ・どれも有限の数）
 function isOrderModel(m, K) {
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const tab = (t) => Array.isArray(t) && t.length === 6 && t.every((row) => Array.isArray(row) && row.length === 6 && row.every(num));
-  return !!m && tab(m.t2) && tab(m.t3a) && tab(m.t3b) && Array.isArray(m.w2) && Array.isArray(m.w3)
+  // 表は [組（0 = 展示あり・1 = 朝）][前の着のコース][自分のコース]
+  const tabs = (t) => Array.isArray(t) && t.length === 2 && t.every(tab);
+  return !!m && tabs(m.t2) && tabs(m.t3a) && tabs(m.t3b) && Array.isArray(m.w2) && Array.isArray(m.w3)
     && m.w2.length === K && m.w3.length === K && m.w2.every(num) && m.w3.every(num);
 }
 
-// アプリのソースに貼る形（src/analysis/bet_generation.js の ORDER_MODEL）
-function formatOrderModel(m) {
-  const tab = (t) => '[\n' + t.map((row) => '    [' + row.join(', ') + '],\n').join('') + '  ]';
-  return 'var ORDER_MODEL = {\n  t2: ' + tab(m.t2) + ',\n  t3a: ' + tab(m.t3a) + ',\n  t3b: ' + tab(m.t3b)
-    + ',\n  w2: [' + m.w2.join(', ') + '],\n  w3: [' + m.w3.join(', ') + '],\n};';
+// 重みと 2 着・3 着の表を、アプリのソース（src/analysis/l2_weights.js）の形にする。model = { weights, order, head, nb, info }
+function emitWeightsModule(model) {
+  const num = (v) => {
+    const r = Math.round(v * 1000) / 1000;
+    return Object.is(r, -0) ? '0' : String(r);
+  };
+  const arr = (a) => '[' + a.map(num).join(', ') + ']';
+  const tab = (t) => '[' + t.map((g) => '[' + g.map(arr).join(', ') + ']').join(', ') + ']';
+  const info = model.info || {};
+  return [
+    '// 自動生成: scripts/fit_l2_weights.mjs emit。手で直さない（当てはめ直したら、この道具で作り直す）。',
+    '//',
+    '// L2 の重み（1 着）と、2 着・3 着の計算の重みと表。並びは src/utils/features.js の特徴量と同じ:',
+    '//   先頭 ' + model.head + ' 個 + 12 組（展示あり × コース 1〜6、朝 × コース 1〜6）× ' + model.nb + ' 項目 = ' + model.weights.length + ' 個。',
+    '// 当てはめ: ' + (info.period || '') + (info.races ? '（展示あり ' + info.races[0] + '・朝 ' + info.races[1] + ' レース）' : '') + '。',
+    '//   式と検証は docs/BACKTEST.md「全データの集計 (form)」。',
+    '//',
+    '// assets/app.js の L2_INIT_WEIGHTS（起動時は空の配列）に値を入れ、ORDER_MODEL（src/analysis/bet_generation.js が読む）を置く。',
+    '',
+    "'use strict';",
+    '',
+    'var L2_WEIGHTS = ' + arr(model.weights) + ';',
+    'var ORDER_MODEL = {',
+    '  t2: ' + tab(model.order.t2) + ',',
+    '  t3a: ' + tab(model.order.t3a) + ',',
+    '  t3b: ' + tab(model.order.t3b) + ',',
+    '  w2: ' + arr(model.order.w2) + ',',
+    '  w3: ' + arr(model.order.w3) + ',',
+    '};',
+    '',
+    '(function () {',
+    '  var t = globalThis.L2_INIT_WEIGHTS;',
+    '  if (Array.isArray(t)) {',
+    '    // 同じ配列に入れる（assets/app.js の l2weights は、この配列を指している）',
+    '    t.length = 0;',
+    '    for (var i = 0; i < L2_WEIGHTS.length; i++) t.push(L2_WEIGHTS[i]);',
+    '  } else {',
+    '    globalThis.L2_INIT_WEIGHTS = L2_WEIGHTS;',
+    '  }',
+    '  globalThis.ORDER_MODEL = ORDER_MODEL;',
+    '})();',
+    '',
+  ].join('\n');
 }
 
-function runFit(a) {
-  const all = readRows(a.in, a.from, a.to);
-  if (!all.length) throw new Error('fit: 期間内のレースが無い');
-  const names = a.names || null;
-  const train = a.split ? all.filter((r) => r.d < a.split) : all;
-  const test = a.split ? all.filter((r) => r.d >= a.split) : [];
-  const dead = constantWithinRace(all);
-  const out = { races: all.length, from: a.from, to: a.to, l2: L2_REG, dead };
-  if (a.split) {
-    if (!train.length || !test.length) throw new Error('fit: --split で分けた片方が空');
-    const ft = fitConditionalLogit(train);
-    out.holdout = {
-      split: a.split, trainRaces: train.length, testRaces: test.length,
-      weights: roundWeights(ft.beta, dead),
-      trainLogLoss: ft.logLoss, testLogLoss: logLoss(test, ft.beta), testLogLossRounded: logLoss(test, roundWeights(ft.beta, dead)),
-      testLogLossPriorOnly: logLoss(test, new Array(ft.beta.length).fill(0)),
-    };
+// ---------- 当てはめ（1 着・2 着・3 着。コースごとの重み。scripts/clogit_bc.mjs）----------
+
+const FIT_L2 = 3e-5; // 正則化（項目をそろえた後の重みと、表に掛かる）
+
+// 1 行ずつ読む（記録は数百 MB になるので、まるごと文字列にしない）
+function eachLine(file, fn) {
+  const fd = fs.openSync(file, 'r');
+  const buf = Buffer.alloc(1 << 20);
+  let rest = '';
+  for (;;) {
+    const n = fs.readSync(fd, buf, 0, buf.length, null);
+    if (n <= 0) break;
+    const parts = (rest + buf.toString('utf8', 0, n)).split('\n');
+    rest = parts.pop();
+    for (const line of parts) if (line) fn(line);
   }
-  const fa = fitConditionalLogit(all);
-  out.full = { weights: roundWeights(fa.beta, dead), beta: fa.beta, se: fa.se, logLoss: fa.logLoss, logLossRounded: logLoss(all, roundWeights(fa.beta, dead)) };
-  if (names) out.names = names;
-  // --save: 重みを {"weights":[…]} で書く（features --weights に渡せる形）。--split がある時は前半だけで当てはめた重み
-  if (a.save) fs.writeFileSync(a.save, JSON.stringify({ weights: out.holdout ? out.holdout.weights : out.full.weights, fit: { from: a.from, to: a.split ? a.split : a.to, split: !!a.split } }) + '\n');
-  return out;
+  if (rest) fn(rest);
+  fs.closeSync(fd);
 }
 
-// ---------- 特徴量を作る（アプリの実物を過去日に流す）----------
+/**
+ * 記録 (features の --out) と特徴量 (--bin) を読む。files = 記録のファイル（時期の順。同じレースが 2 度出たら、先のファイルの
+ * 行を使う = 後のファイルの頭は、状態が温まっていない）。特徴量は <記録の名前の .jsonl を .f32 に替えたもの>。
+ *   mode = 0（展示あり）/ 1（朝）。使うのは: from〜to・6 艇・1 着あり・その組・コース (fc) が 1〜6 の重なりなし・集計あり (fo)。
+ *   戻り値: { n, NB, names, X: Float32Array(n*6*NB), c: Uint8Array(n*6)（コース 0〜5）, win / sec / thi: Int32Array(n)（艇の位置。無ければ −1）, d: [日付] }
+ */
+function readModelRows(files, mode, from, to) {
+  const names = JSON.parse(fs.readFileSync(files[0] + '.names.json', 'utf8'));
+  const NB = names.length, RW = 6 * NB;
+  let cap = 0;
+  for (const f of files) cap += Math.floor(fs.statSync(f.replace(/\.jsonl$/, '.f32')).size / (RW * 4));
+  const X = new Float32Array(cap * RW), c = new Uint8Array(cap * 6);
+  const win = new Int32Array(cap), sec = new Int32Array(cap), thi = new Int32Array(cap), d = [];
+  const seen = new Set();
+  let n = 0;
+  for (const f of files) {
+    const fd = fs.openSync(f.replace(/\.jsonl$/, '.f32'), 'r');
+    const row = Buffer.alloc(RW * 4);
+    let i = -1;
+    eachLine(f, (line) => {
+      i++;
+      const r = JSON.parse(line);
+      if (r.d < from || r.d > to || r.b.length !== 6 || r.m !== mode || !r.fo) return;
+      const key = r.d + '_' + r.s + '_' + r.r;
+      if (seen.has(key)) return;
+      const w = r.b.indexOf(r.win);
+      const fc = r.fc || [];
+      if (w < 0 || fc.length !== 6 || fc.slice().sort().join('') !== '123456') return;
+      seen.add(key);
+      fs.readSync(fd, row, 0, RW * 4, i * RW * 4);
+      X.set(new Float32Array(row.buffer, row.byteOffset, RW), n * RW);
+      for (let k = 0; k < 6; k++) c[n * 6 + k] = fc[k] - 1;
+      const o3 = r.o3 || [];
+      win[n] = w;
+      sec[n] = o3.length >= 2 ? r.b.indexOf(o3[1]) : -1;
+      thi[n] = o3.length >= 3 ? r.b.indexOf(o3[2]) : -1;
+      d.push(r.d);
+      n++;
+    });
+    fs.closeSync(fd);
+  }
+  return { n, NB, names, X: X.subarray(0, n * RW), c: c.subarray(0, n * 6), win: win.subarray(0, n), sec: sec.subarray(0, n), thi: thi.subarray(0, n), d };
+}
+
+/**
+ * 当てはめのデータを作る（clogit_bc.mjs の fitByCourse に渡す形）。rows = readModelRows の戻り値、keep(i) = 使うレースか。
+ *   stage 1: 6 艇から 1 着（オフセット = コースの事前分布）
+ *   stage 2: 1 着の艇を除いた 5 艇から 2 着。表 = (1 着のコース, 自分のコース)
+ *   stage 3: 1・2 着の艇を除いた 4 艇から 3 着。表 = (1 着のコース, 自分のコース) と (2 着のコース, 自分のコース)
+ */
+function stageData(rows, stage, keep) {
+  const NB = rows.NB, A = stage === 1 ? 6 : stage === 2 ? 5 : 4;
+  const idx = [];
+  for (let i = 0; i < rows.n; i++) {
+    if (keep && !keep(i)) continue;
+    if (stage >= 2 && (rows.sec[i] < 0 || rows.sec[i] === rows.win[i])) continue;
+    if (stage === 3 && (rows.thi[i] < 0 || rows.thi[i] === rows.win[i] || rows.thi[i] === rows.sec[i])) continue;
+    idx.push(i);
+  }
+  const n = idx.length;
+  const X = new Float32Array(n * A * NB), c = new Uint8Array(n * A), y = new Int32Array(n);
+  const off = stage === 1 ? new Float32Array(n * A) : null;
+  const tabs = stage === 1 ? [] : stage === 2 ? [new Int32Array(n * A)] : [new Int32Array(n * A), new Int32Array(n * A)];
+  for (let q = 0; q < n; q++) {
+    const i = idx[q], w = rows.win[i], s2 = rows.sec[i], t3 = rows.thi[i];
+    let a = 0;
+    for (let b = 0; b < 6; b++) {
+      if (stage >= 2 && b === w) continue;
+      if (stage === 3 && b === s2) continue;
+      const r = q * A + a, cc = rows.c[i * 6 + b];
+      X.set(rows.X.subarray((i * 6 + b) * NB, (i * 6 + b + 1) * NB), r * NB);
+      c[r] = cc;
+      if (off) off[r] = Math.log(COURSE_WIN_RATE[cc]);
+      if (stage >= 2) tabs[0][r] = rows.c[i * 6 + w] * 6 + cc;
+      if (stage === 3) tabs[1][r] = rows.c[i * 6 + s2] * 6 + cc;
+      if ((stage === 1 && b === w) || (stage === 2 && b === s2) || (stage === 3 && b === t3)) y[q] = a;
+      a++;
+    }
+  }
+  return { n, A, K: NB, X, c, y, off, tabs, tabSize: 36 };
+}
+
+// コースごとの重み + 定数項 → アプリの並びの 1 組ぶん（定数項は、いつも 1 の項目 'one' の重みに入れる）
+function blockWeights(fit, names) {
+  const one = names.indexOf('one');
+  if (one < 0) throw new Error("項目に 'one'（いつも 1）が無い");
+  return fit.W.map((w, cc) => {
+    const out = w.slice();
+    out[one] += fit.bias[cc];
+    return out;
+  });
+}
+
+/**
+ * 1 着・2 着・3 着を、展示あり / 朝 のそれぞれで当てはめて、アプリの並びにする。
+ *   a = { files: [展示ありの記録…], filesMorning: [朝の記録…], from, to, head（先頭の数 = アプリの L2_HEAD）, log }
+ *   戻り値 = { names, head, nb, dim, weights, order: { t2, t3a, t3b, w2, w3 }, info }
+ */
+function runFitModel(a) {
+  const log = a.log || (() => {});
+  const HEAD = a.head == null ? 4 : a.head;
+  const per = [];
+  for (const [mode, files] of [[0, a.files], [1, a.filesMorning]]) {
+    const rows = readModelRows(files, mode, a.from, a.to);
+    if (!rows.n) throw new Error('fit-model: ' + (mode ? '朝' : '展示あり') + 'のレースが無い');
+    log((mode ? '朝（展示なし）' : '展示あり') + ': ' + rows.n + ' レース / 項目 ' + rows.NB);
+    const fits = [];
+    for (const stage of [1, 2, 3]) {
+      const t0 = Date.now();
+      const fit = fitByCourse(stageData(rows, stage, a.keep), { l2: FIT_L2, maxIter: a.maxIter || 1500 });
+      log('  ' + stage + ' 着: 損失 ' + fit.loss.toFixed(4) + '（' + fit.iters + ' 回' + (fit.converged ? '' : '・収束していない') + '・' + Math.round((Date.now() - t0) / 1000) + ' 秒）');
+      // まれな印として重みを 0 にした所（項目ごとに、コースの番号を並べる）
+      const byName = {};
+      for (const [cc, k] of fit.rare) (byName[rows.names[k]] = byName[rows.names[k]] || []).push(cc + 1);
+      const rareText = Object.keys(byName).map((nm) => nm + '（コース ' + byName[nm].join('・') + '）').join(' / ');
+      if (rareText) log('     まれな印（重み 0）: ' + rareText);
+      fits.push(fit);
+    }
+    per.push({ rows: rows.n, names: rows.names, NB: rows.NB, fits });
+  }
+  const NB = per[0].NB, names = per[0].names;
+  if (per[1].NB !== NB) throw new Error('fit-model: 展示ありと朝で、項目の数が違う');
+  const DIM = HEAD + 12 * NB;
+  const flat = (st) => {
+    const w = new Array(DIM).fill(0);
+    per.forEach((p, mi) => {
+      blockWeights(p.fits[st], names).forEach((bw, cc) => {
+        for (let k = 0; k < NB; k++) w[HEAD + (mi * 6 + cc) * NB + k] = bw[k];
+      });
+    });
+    return w;
+  };
+  const tab = (st, t) => per.map((p) => {
+    const T = p.fits[st].T[t];
+    return [0, 1, 2, 3, 4, 5].map((i) => T.slice(i * 6, i * 6 + 6));
+  });
+  return {
+    names, head: HEAD, nb: NB, dim: DIM,
+    weights: flat(0),
+    order: { t2: tab(1, 0), t3a: tab(2, 0), t3b: tab(2, 1), w2: flat(1), w3: flat(2) },
+    info: {
+      period: a.from + '〜' + a.to, races: per.map((p) => p.rows), loss: per.map((p) => p.fits.map((f) => f.loss)),
+      // まれな印として重みを 0 にした所: [組（0 = 展示あり・1 = 朝）][着（0 = 1 着…）] = [[コース 0〜5, 項目の名前]]
+      rare: per.map((p) => p.fits.map((f) => f.rare.map(([cc, k]) => [cc, names[k]]))),
+    },
+  };
+}
 
 function datesInRange(from, to) {
   const out = [];
@@ -522,6 +449,10 @@ function runFeatures(a) {
   ctx.pairwiseDB = {};
   ctx.oddsData = { odds: [] };
   ctx.resultData = {};
+  // 2026-12-01: 選手・モーター・場の成績の集計 (form)。a.form = 始める日の前の日までの集計（無ければ空から）。
+  //   毎晩、その日の結果を足す（scripts/form_update.js。アプリの本番では scripts/build_form.mjs が同じ関数で進める）。
+  const FU = require(path.join(__dirname, 'form_update.js'));
+  ctx.formDB = a.form ? JSON.parse(JSON.stringify(a.form)) : FU.formNew();
   if (a.weights) {
     if (!Array.isArray(a.weights) || a.weights.length !== ctx.L2_INIT_WEIGHTS.length) throw new Error('--weights の重みは ' + ctx.L2_INIT_WEIGHTS.length + ' 個');
     ctx.l2weights = a.weights.slice();
@@ -536,6 +467,10 @@ function runFeatures(a) {
   const RealDate = Date;
   const window = [];
   const out = a.out ? fs.openSync(a.out, 'w') : null;
+  const bin = a.bin ? fs.openSync(a.bin, 'w') : null;
+  const NB = ctx.L2_NB;
+  const formQueue = [];
+  const binBuf = new Float32Array(6 * NB);
   const rows = [];
   let days = 0, races = 0;
   for (const ymd of datesInRange(a.from, a.to)) {
@@ -570,10 +505,10 @@ function runFeatures(a) {
       const prog = ctx.programData[sid] && ctx.programData[sid][rno];
       if (!prog || !Array.isArray(prog.boats) || prog.boats.length !== 6) continue;
       const bets = ctx.predictRace(sid, rno);
-      if (!bets || !bets.marks || !bets.features6) continue;
+      if (!bets || !bets.marks || !bets.l2base) continue;
       const inRace = new Set(bets.marks.map((m) => m.boat));
       const order = prog.boats.map((b) => b.racer_boat_number).filter((bn) => inRace.has(bn)); // features6 の並び（出走する艇・番組表の順）
-      if (order.length !== bets.features6.length) continue;
+      if (order.length !== bets.l2base.length) continue;
       const by = {};
       bets.marks.forEach((m) => { by[m.boat] = m; });
       const o3 = (res.boats || []).filter((b) => b.racer_place_number >= 1 && b.racer_place_number <= 3)
@@ -582,9 +517,17 @@ function runFeatures(a) {
       const pay = ((res.payouts || {}).trifecta || [])[0];
       const exa = (bets.exacta || []).map((t) => t.combo);
       const payX = ((res.payouts || {}).exacta || [])[0];
+      // 特徴量: 1 艇ぶんは L2_DIM 個（その艇の組の所だけに値）。記録には、その組の項目（L2_NB 個）と、組（m = 0 展示あり / 1 朝）を残す。
+      const bases = bets.l2base;
+      if (bin != null) {
+        binBuf.fill(0);
+        bases.forEach((bs, i) => { if (i < 6) binBuf.set(bs.x, i * NB); });
+        fs.writeSync(bin, Buffer.from(binBuf.buffer, binBuf.byteOffset, binBuf.byteLength));
+      }
       const row = {
-        d: ymd, s: sid, r: rno, b: order, win: fin[0].racer_boat_number,
-        f: bets.features6.map((f) => Array.from(f).map((x) => Math.round(x * 1e4) / 1e4)),
+        d: ymd, s: sid, r: rno, b: order, win: fin[0].racer_boat_number, m: bases.length ? bases[0].mode : 0,
+        fc: bases.map((bs) => bs.course), fo: bets.formOk ? 1 : 0,
+        f: bin != null ? undefined : bases.map((bs) => bs.x.map((x) => Math.round(x * 1e4) / 1e4)),
         // その時のアプリの最終の予想（eval が使う）: 確率・進入・判定・◎・3 連単の買い目に実際の結果があるか・払戻
         p: order.map((bn) => Math.round(by[bn].prob * 1e5) / 1e5), c: order.map((bn) => by[bn].course),
         t: bets.raceType, top: bets.marks[0].boat,
@@ -597,30 +540,43 @@ function runFeatures(a) {
       else rows.push(row);
       races++;
     }
-    // 夜: その日の結果を、翌日からの入力に足す（その日の予想には入れない）
+    // 夜: その日の結果を、翌日からの入力に足す（その日の予想には入れない）。
+    //   formLag = 集計を何日遅らせるか（本番で集計の更新が遅れた時の影響を測る。既定 0 = その晩に足す）
+    formQueue.push([ymd, programs, (vj && vj.previews) || [], results]);
+    while (formQueue.length > (a.formLag || 0)) {
+      const q = formQueue.shift();
+      FU.formApplyDay(ctx.formDB, q[0], q[1], q[2], q[3]);
+    }
     pushRecentResults(ctx.racerDB, results);
     window.push(stadiumCountsOfDay(results));
     while (window.length > STADIUM_WINDOW_DAYS) window.shift();
   }
   if (out != null) fs.closeSync(out);
+  if (bin != null) fs.closeSync(bin);
+  if (a.formOut) fs.writeFileSync(a.formOut, JSON.stringify(FU.formSerialize(ctx.formDB)));
   return { days, races, rows, features: Array.from(ctx.FEATURE_PIPELINE).map((f) => f.name), courseWinRate: [1, 2, 3, 4, 5, 6].map((c) => ctx.COURSE_WIN_RATE[c]) };
 }
 
 // ---------- CLI ----------
 
 function parseArgs(argv) {
-  const a = { cmd: argv[0], handbooks: [], from: '20000101', to: '20991231', split: null };
+  const a = { cmd: argv[0], handbooks: [], from: '20000101', to: '20991231' };
   for (let i = 1; i < argv.length; i++) {
     const t = argv[i];
     if (t === '--up') a.up = argv[++i];
     else if (t === '--out') a.out = argv[++i];
     else if (t === '--in') a.in = argv[++i];
+    else if (t === '--in-morning') a.inMorning = argv[++i];
     else if (t === '--from') a.from = argv[++i];
     else if (t === '--to') a.to = argv[++i];
-    else if (t === '--split') a.split = argv[++i];
     else if (t === '--weights') a.weightsFile = argv[++i];
     else if (t === '--order') a.orderFile = argv[++i];
     else if (t === '--no-previews') a.noPreviews = true;
+    else if (t === '--model') a.modelFile = argv[++i];
+    else if (t === '--form') a.formFile = argv[++i];
+    else if (t === '--form-out') a.formOut = argv[++i];
+    else if (t === '--form-lag') a.formLag = +argv[++i];
+    else if (t === '--bin') a.bin = argv[++i];
     else if (t === '--no-order') a.noOrder = true;
     else if (t === '--bet-method') a.betMethod = argv[++i];
     else if (t === '--save') a.save = argv[++i];
@@ -645,28 +601,30 @@ function main(argv) {
     });
     if (a.weightsFile) a.weights = JSON.parse(fs.readFileSync(a.weightsFile, 'utf8')).weights;
     if (a.orderFile) a.order = JSON.parse(fs.readFileSync(a.orderFile, 'utf8')).order;
+    if (a.formFile) a.form = JSON.parse(fs.readFileSync(a.formFile, 'utf8'));
+    if (a.modelFile) {
+      const m = JSON.parse(fs.readFileSync(a.modelFile, 'utf8'));
+      a.weights = m.weights;
+      a.order = m.order;
+    }
     const r = runFeatures(a);
     console.log('days ' + r.days + ' / races ' + r.races + ' / 特徴量 ' + r.features.length + ' 個 → ' + a.out);
     fs.writeFileSync(a.out + '.names.json', JSON.stringify(r.features));
     return r;
   }
-  if (a.cmd === 'fit') {
-    if (!a.in) throw new Error('fit: --in が要る');
-    const namesFile = a.in + '.names.json';
-    if (fs.existsSync(namesFile)) a.names = JSON.parse(fs.readFileSync(namesFile, 'utf8'));
-    const r = runFit(a);
-    console.log('6 艇のレース ' + r.races + '（' + r.from + '〜' + r.to + '）');
-    if (r.holdout) {
-      const h = r.holdout;
-      console.log('前半 ' + h.trainRaces + ' レースで当てはめ → 後半 ' + h.testRaces + ' レース（' + h.split + '〜）の logloss ' + h.testLogLoss.toFixed(4)
-        + '（丸めて ' + h.testLogLossRounded.toFixed(4) + '。重みなし = コースの事前分布だけ ' + h.testLogLossPriorOnly.toFixed(4) + '）');
-    }
-    console.log('全期間の当てはめ: logloss ' + r.full.logLoss.toFixed(4) + '（丸めて ' + r.full.logLossRounded.toFixed(4) + '）');
-    r.full.beta.forEach((b, k) => {
-      console.log('  ' + String(k).padStart(2) + ' ' + ((r.names && r.names[k]) || '').padEnd(18) + ' ' + (b >= 0 ? '+' : '') + b.toFixed(3) + ' ± ' + r.full.se[k].toFixed(3)
-        + (r.dead.includes(k) ? '  （レース内で差が付かない → 0）' : ''));
-    });
-    console.log('L2_INIT_WEIGHTS = [' + r.full.weights.join(',') + ']');
+  if (a.cmd === 'emit') {
+    if (!a.modelFile || !a.out) throw new Error('emit: --model <json> と --out <src/analysis/l2_weights.js> が要る');
+    const m = JSON.parse(fs.readFileSync(a.modelFile, 'utf8'));
+    if (!Array.isArray(m.weights) || !isOrderModel(m.order, m.weights.length)) throw new Error('emit: model の形が違う');
+    fs.writeFileSync(a.out, emitWeightsModule(m));
+    console.log('重み ' + m.weights.length + ' 個 → ' + a.out);
+    return m;
+  }
+  if (a.cmd === 'fit-model') {
+    if (!a.in || !a.inMorning || !a.save) throw new Error('fit-model: --in <展示ありの記録,…> --in-morning <朝の記録,…> --save <model.json> が要る');
+    const r = runFitModel({ files: a.in.split(','), filesMorning: a.inMorning.split(','), from: a.from, to: a.to, log: console.log });
+    fs.writeFileSync(a.save, JSON.stringify(r));
+    console.log('重み ' + r.dim + ' 個（先頭 ' + r.head + ' + 12 組 × ' + r.nb + ' 項目）→ ' + a.save);
     return r;
   }
   if (a.cmd === 'eval') {
@@ -680,30 +638,7 @@ function main(argv) {
     console.log('判定: ' + Object.entries(r.raceTypes).map(([k, v]) => k + ' ' + (100 * v).toFixed(1) + '%').join(' / '));
     return r;
   }
-  if (a.cmd === 'fit-order') {
-    if (!a.in) throw new Error('fit-order: --in が要る');
-    const namesFile = a.in + '.names.json';
-    if (fs.existsSync(namesFile)) a.names = JSON.parse(fs.readFileSync(namesFile, 'utf8'));
-    const r = runFitOrder(a);
-    const f4 = (v) => (v == null ? '—' : v.toFixed(4));
-    console.log('着順の付いた 6 艇のレース ' + r.races + '（' + r.from + '〜' + r.to + '）');
-    if (r.holdout) {
-      const h = r.holdout;
-      console.log('前半 ' + h.trainRaces + ' レースで当てはめ → 後半 ' + h.testRaces + ' レース（' + h.split + '〜）。実際の艇に付けた確率の −log の平均:');
-      console.log('  2 着: ' + f4(h.second.model) + '（丸めて ' + f4(h.second.rounded) + '。今の計算 = Plackett–Luce は ' + f4(h.second.pl) + '）');
-      console.log('  3 着: ' + f4(h.third.model) + '（丸めて ' + f4(h.third.rounded) + '。今の計算は ' + f4(h.third.pl) + '）');
-    }
-    const fl = r.full;
-    console.log('全期間の当てはめ: 2 着 ' + f4(fl.second.model) + '（丸めて ' + f4(fl.second.rounded) + '・今の計算 ' + f4(fl.second.pl) + '） / 3 着 '
-      + f4(fl.third.model) + '（丸めて ' + f4(fl.third.rounded) + '・今の計算 ' + f4(fl.third.pl) + '）');
-    fl.model.w2.forEach((w, k) => {
-      console.log('  ' + String(k).padStart(2) + ' ' + ((r.names && r.names[k]) || '').padEnd(18) + ' 2 着 ' + (w >= 0 ? '+' : '') + w.toFixed(2) + ' ± ' + fl.se2[k].toFixed(2)
-        + '   3 着 ' + (fl.model.w3[k] >= 0 ? '+' : '') + fl.model.w3[k].toFixed(2) + ' ± ' + fl.se3[k].toFixed(2));
-    });
-    console.log(formatOrderModel(fl.model));
-    return r;
-  }
-  throw new Error('usage: node scripts/fit_l2_weights.mjs features|fit|eval|fit-order …（ファイルの先頭の説明を参照）');
+  throw new Error('usage: node scripts/fit_l2_weights.mjs features|fit-model|emit|eval …（ファイルの先頭の説明を参照）');
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -717,8 +652,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 }
 
 export {
-  COURSE_WIN_RATE, L2_REG, ORDER_REG, BET_METHODS, STADIUM_WINDOW_DAYS, RECENT_KEEP,
-  solve, softmax, fitConditionalLogit, logLoss, constantWithinRace, roundWeights, toRace, readRows, runFit, evalRows,
-  toOrderRaces, readOrderRows, orderModelFrom, orderBetas, runFitOrder, isOrderModel, formatOrderModel,
+  COURSE_WIN_RATE, FIT_L2, BET_METHODS, STADIUM_WINDOW_DAYS, RECENT_KEEP,
+  evalRows, isOrderModel, emitWeightsModule, eachLine, readModelRows, stageData, blockWeights, runFitModel,
   datesInRange, mergeHandbook, stadiumCountsOfDay, stadiumDbFromWindow, pushRecentResults, runFeatures, parseArgs, main,
 };

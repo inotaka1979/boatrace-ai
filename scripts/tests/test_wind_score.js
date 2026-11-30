@@ -295,20 +295,29 @@ t('1 着確率: 向かい風 5m・追い風 5m のどちらでも 1 号艇は下
 });
 // 2026-11-30: 最終の確率は L2 が 95%。風の表は L2 の特徴量 windTable にも入っているので、風の向きで確率が動く。
 //   L1 の採点だけに入っていた時は、L2 が主になると風の表がほとんど効かなくなる（L1 の 5% 分だけ）。
-t('風の表は L2 にも入っている: 表の値を 0 にした L2 では、風で確率がほとんど動かない', () => {
+t('風の表は L2 にも入っている: 表の値を 0 にした L2 では、風での確率の動きが小さくなる', () => {
   const p = (r, b) => r.by[b].prob;
   const noTable = (c) => { c.windLogRatio = () => 0; };
   const head = predictKonsen({ wind_speed: 5, wind_direction: 13, wave_height: 0 });
   const headL1only = predictKonsen({ wind_speed: 5, wind_direction: 13, wave_height: 0 }, noTable);
   const drop = p(NO_WX, 1) - p(head, 1), dropL1only = p(NO_WX, 1) - p(headL1only, 1);
   assert.ok(drop > 0.005, '向かい風 5m で 1 号艇が下がらない: ' + drop);
-  // L2 の風の表を外すと、残るのは L1 の 5% 分と、向かい風 × コース (windCourse) の分
-  assert.ok(dropL1only < drop * 0.6, 'L2 の風の表を外しても同じだけ下がる: ' + dropL1only + ' / ' + drop);
-  // 追い風は windCourse が効かない（向かい風だけの特徴量）ので、L2 の風の表を外すと、ほとんど動かなくなる
+  // L2 の風の表を外すと、残るのは L1 の 5% 分と、風の強さ・向きの項目（wind・windCourse など。重みは小さい）の分
+  assert.ok(dropL1only < drop * 0.7, 'L2 の風の表を外しても同じだけ下がる: ' + dropL1only + ' / ' + drop);
   const tail = predictKonsen({ wind_speed: 5, wind_direction: 5, wave_height: 0 });
   const tailL1only = predictKonsen({ wind_speed: 5, wind_direction: 5, wave_height: 0 }, noTable);
   const dT = p(NO_WX, 1) - p(tail, 1), dT0 = p(NO_WX, 1) - p(tailL1only, 1);
-  assert.ok(dT > 0.005 && dT0 < dT * 0.25, '追い風: ' + dT + ' / 表なし ' + dT0);
+  assert.ok(dT > 0.005 && dT0 < dT * 0.7, '追い風: ' + dT + ' / 表なし ' + dT0);
+  // 配った重み: 風の表 (windTable) は、展示ありの 6 コースとも正（表の値 = 1 着率の比の対数を、そのままの向きで使う）。
+  //   1 コースがいちばん大きい。朝（気象が届く前）の組では使わない
+  const c = makeCtx();
+  const k = Array.from(c.FEATURE_PIPELINE).map((f) => f.name).indexOf('windTable');
+  const w = (mode, cc) => c.L2_INIT_WEIGHTS[c.L2_HEAD + (mode * 6 + cc) * c.L2_NB + k];
+  for (let cc = 0; cc < 6; cc++) {
+    assert.ok(w(0, cc) > 0.05, '展示あり・コース ' + (cc + 1) + ' の重み ' + w(0, cc));
+    assert.strictEqual(w(1, cc), 0, '朝・コース ' + (cc + 1));
+  }
+  assert.ok(w(0, 0) > 0.5 && w(0, 0) === Math.max(...[0, 1, 2, 3, 4, 5].map((cc) => w(0, cc))), '1 コース ' + w(0, 0));
 });
 
 section('[理由・リスクの文: 動きの大きい所だけ]');
@@ -574,6 +583,9 @@ section('[学習 (learnFromResults): 予想と同じ順位を使う]');
 async function learnRanks() {
   const c = makeCtx();
   c.console = QUIET;
+  // 2026-12-01: 端末の学習は止めてある（L2_LR0 = 0）。学習のコードは残してあるので、学習率を戻して確かめる
+  assert.strictEqual(c.L2_LR0, 0);
+  c.L2_LR0 = 0.0024;
   c.programData = c.indexByStadiumRace({ programs: liveRows('programs') }, 'programs');
   c.previewData = c.indexPreviews({ previews: liveRows('previews') });
   const resultData = {};

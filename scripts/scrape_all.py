@@ -63,6 +63,28 @@ def _run_subprocess(script: str, args: list[str] | None = None, timeout_sec: int
         return 1
 
 
+def _run_node(script: str, args: list[str] | None = None, timeout_sec: int = 300) -> int:
+    """scripts/*.mjs を node で実行し、exit code を返す（node が無ければ 127）。"""
+    cmd = ["node", os.path.join(ROOT, "scripts", script)]
+    if args:
+        cmd.extend(args)
+    log.info("  exec: node %s (timeout %ds)", " ".join(cmd[1:]), timeout_sec)
+    started = time.monotonic()
+    try:
+        result = subprocess.run(cmd, cwd=ROOT, timeout=timeout_sec, check=False)
+        log.info("  exit %d in %.1fs", result.returncode, time.monotonic() - started)
+        return result.returncode
+    except FileNotFoundError:
+        log.warning("  node が見つからない（workflow の setup-node を確認）")
+        return 127
+    except subprocess.TimeoutExpired:
+        log.warning("  TIMEOUT after %.1fs (limit %ds)", time.monotonic() - started, timeout_sec)
+        return 124
+    except Exception as e:  # noqa: BLE001
+        log.error("  subprocess error: %s", e)
+        return 1
+
+
 def _scrape_odds() -> int:
     # 2026-11-11: スクリプト側に内部期限 ODDS_BUDGET_SEC (既定 240s) があり、
     #   この timeout に掛かる前に必ず書き出す。timeout は kill の最終保険。
@@ -254,6 +276,11 @@ BACKFILL_TIMEOUT_SEC = 1320
 BACKFILL_MARGIN_SEC = 120
 # 残りがこれより短い run では行わない（1 レース = 最大 3 ページ = 約 30 秒。1 レースも終わらない長さで始めない）
 BACKFILL_MIN_BUDGET_SEC = 60
+
+
+# 集計 (form) の更新の時間切れ。ふだんは数秒（取得 3〜6 件 + 計算。取得 1 件の時間切れは 12 秒）。何日ぶんも溜まった時でも、
+#   ここで止める（止まっても前のファイルが残り、次の run が続きから進める）。job の残り時間（予算 42 分の後ろの 8 分）に収める。
+FORM_TIMEOUT_SEC = 120
 
 
 def _backfill_archive() -> int:
@@ -594,6 +621,18 @@ def main() -> int:
             log.warning("  build_racer_log exit=%d (non-fatal)", rlog)
     except Exception as e:  # noqa: BLE001
         log.warning("  build_racer_log error: %s (non-fatal)", e)
+
+    # 2026-12-01: 選手・モーター・場の成績の集計（data/db/form.json）を進める。予想の特徴量が読む
+    #   （src/utils/features.js）。当日ぶんは 21 時（JST）以降の run で足し、あとから届いた結果は足し直す
+    #   （scripts/build_form.mjs。取得は上流 3 件 + 当日なら Worker 3 件）。archive_daily の後に置く
+    #   （リポジトリの data/{programs,results}/YYYYMMDD.json も読むため）。補助タスクなので失敗は数えない
+    #   （失敗した時は、前のファイルがそのまま残る）。
+    try:
+        frm = _run_node("build_form.mjs", ["--update"], timeout_sec=FORM_TIMEOUT_SEC)
+        if frm != 0:
+            log.warning("  build_form exit=%d (non-fatal)", frm)
+    except Exception as e:  # noqa: BLE001
+        log.warning("  build_form error: %s (non-fatal)", e)
 
     elapsed = time.monotonic() - overall_started
     log.info("=== scrape_all done in %.1fs, failures=%d ===", elapsed, len(failures))

@@ -43,8 +43,18 @@ function boat(bn, cls, nat) {
   };
 }
 
-/** worker context を組み立て、送信したメッセージへの応答配列を返すハンドルを作る */
-function makeWorker() {
+// 中身が空の集計（_vm_harness.js の emptyForm と同じ形。main のハーネスは、これを既定で持つ）
+const EMPTY_FORM = () => ({ v: 1, asof: '20000101', day: 2451545, r: {}, m: {}, vc: {} });
+// 端末の学習は止めてある（L2_LR0 = 0）。学習のコードを確かめるテストでは、この学習率に戻して動かす
+const LEARN_LR = 0.0024;
+
+/**
+ * worker context を組み立て、送信したメッセージへの応答配列を返すハンドルを作る。
+ *   opts.form  … 集計 (formDB)。既定は空の集計（main のハーネスと同じ）。null = 集計なし（sync_state で届く前）
+ *   opts.learn … true で学習率を LEARN_LR にする（既定は配った値 = 0 = 学習しない）
+ */
+function makeWorker(opts) {
+  const o = opts || {};
   const posted = [];
   const listeners = [];
   const store = {};
@@ -70,6 +80,8 @@ function makeWorker() {
   // worker.js は importScripts('worker_predictor.js') で読むので、先に評価しておく
   vm.runInContext(PREDICTOR, ctx, { filename: 'worker_predictor.js' });
   vm.runInContext(WORKER, ctx, { filename: 'worker.js' });
+  vm.runInContext('formDB = ' + JSON.stringify('form' in o ? o.form : EMPTY_FORM()) + ';', ctx);
+  if (o.learn) vm.runInContext('L2_LR0 = ' + LEARN_LR + ';', ctx);
   return {
     ctx,
     posted,
@@ -258,6 +270,125 @@ for (const label of Object.keys(CALIB_CASES)) {
   });
 }
 
+// 2026-12-01: 選手・モーター・場の成績の集計 (formDB = data/db/form.json)。特徴量の半分は、この集計から作る。
+//   main は読み込んだ集計を sync_state で worker に渡す（約 1.5MB なので、替わった時だけ）。届く前の worker は、
+//   main の「集計なし」と同じく L1 だけで予想する。
+console.log('[worker ≡ main: 集計 (formDB) は sync_state で届く]');
+// race_konsen の 6 人 (4101〜4106) に、違う成績を持たせた集計。day = 最後に足した日（通日）
+function formFor(day, shift) {
+  const F = makeCtx().FORM;
+  const PW = [0.42, 0.14, 0.12, 0.1, 0.06, 0.03];
+  const st = { v: 1, asof: 'x', day: day, r: {}, m: { 12: { e: day - 200, t: {} } }, vc: { 12: [day - 1].concat(new Array(24).fill(0)) } };
+  [4101, 4102, 4103, 4104, 4105, 4106].forEach((rid, i) => {
+    const a = new Array(F.R_LEN).fill(0);
+    a[F.R_LD] = day - 1; a[F.R_SER] = 12; a[F.R_SER + 1] = day - 1; a[F.R_SER + 2] = 3; a[F.R_SER + 3] = (i - 2) * 0.4 + (shift || 0);
+    a[F.R_JR] = (2.5 - i) * 0.3 + (shift || 0);
+    [[F.R_S, 50], [F.R_L, 180]].forEach(([q, k]) => { a[q] = k; a[q + 1] = (i - 2.5) * 0.2 * k; a[q + 2] = (0.14 + i * 0.01) * k; a[q + 3] = k; });
+    for (let c = 0; c < 6; c++) {
+      const q = F.R_C + c * F.R_CN, k = 30;
+      a[q] = k; a[q + 1] = k * PW[c] * (1.5 - i * 0.2); a[q + 2] = a[q + 1] * 1.5; a[q + 3] = a[q + 1] * 1.9; a[q + 4] = (0.14 + i * 0.01) * k; a[q + 5] = k; a[q + 6] = k * F.EXPFIN[c];
+    }
+    st.r[rid] = a;
+  });
+  return st;
+}
+function konsenInputs() {
+  const fx = loadFx('race_konsen');
+  const program = Object.assign(JSON.parse(JSON.stringify(fx.program)), { race_date: '2026-11-30' });
+  return { fx, programData: { [fx.sid]: { [fx.rno]: program } }, previewData: { [fx.sid]: { [fx.rno]: fx.preview } }, oddsData: { odds: [fx.odds] } };
+}
+const RACE_DAY = makeCtx().formDayNum('20261130');
+function mainWith(form, inputs) {
+  const m = makeCtx({ form: form });
+  Object.assign(m, { programData: inputs.programData, previewData: inputs.previewData, oddsData: inputs.oddsData, racerDB: {}, stadiumDB: {}, l2trainStep: 0, settings: SETTINGS });
+  m.escText = domEscText;
+  return m;
+}
+const predictOf = (m, fx) => JSON.parse(JSON.stringify(m.predictRace(fx.sid, fx.rno)));
+function workerPredict(w, fx, reqId) {
+  w.send({ type: 'predict', reqId: reqId, input: { sid: fx.sid, raceNum: fx.rno } });
+  const err = w.posted.find((p) => p && p.type === 'error');
+  assert.ok(!err, 'worker error: ' + (err && err.error));
+  return JSON.parse(JSON.stringify(w.posted.find((p) => p.type === 'predict_done' && p.reqId === reqId).result));
+}
+t('集計のある main が送る sync_state を受けた worker の予想が、main と完全一致（集計が空の時とは違う予想）', () => {
+  const inputs = konsenInputs();
+  const form = formFor(RACE_DAY - 1);
+  const expected = predictOf(mainWith(form, inputs), inputs.fx);
+  assert.strictEqual(expected.formOk, true);
+  assert.notDeepStrictEqual(expected.marks, predictOf(mainWith(EMPTY_FORM(), inputs), inputs.fx).marks, '集計が効いていない（テストの前提が崩れている）');
+  const m = mainWith(form, inputs);
+  const sent = [];
+  m._getAppWorker = () => ({ postMessage: (msg) => sent.push(structuredClone(msg)) });
+  m._syncWorkerState();
+  assert.deepStrictEqual(sent[0].state.formDB, form, 'sync_state に集計が入っていない');
+  const w = makeWorker({ form: null });
+  w.send(sent[0]);
+  assert.deepStrictEqual(workerPredict(w, inputs.fx, 1), expected);
+});
+t('集計が届く前の worker は、main の「集計なし」と同じ予想（L1 だけ）。届いたら main と同じ', () => {
+  const inputs = konsenInputs();
+  const none = predictOf(mainWith(null, inputs), inputs.fx);
+  assert.strictEqual(none.formOk, false);
+  const w = makeWorker({ form: null });
+  w.send({ type: 'sync_state', state: { programData: inputs.programData, previewData: inputs.previewData, oddsData: inputs.oddsData, racerDB: {}, stadiumDB: {}, trainStep: 0, settings: SETTINGS } });
+  assert.deepStrictEqual(workerPredict(w, inputs.fx, 1), none);
+  const form = formFor(RACE_DAY - 1);
+  w.send({ type: 'sync_state', state: { formDB: form } });
+  assert.deepStrictEqual(workerPredict(w, inputs.fx, 2), predictOf(mainWith(form, inputs), inputs.fx));
+});
+t('その日の結果がもう入っている集計（当日ぶんを夜に足した後）: 前の値 (p) で予想し、worker も同じ', () => {
+  const inputs = konsenInputs();
+  // 当日 (11/30) まで足した集計。前の値 = 前の日までの集計（shift = 0）、今の値 = 当日の結果で動いた後（shift = 0.5）
+  const prev = formFor(RACE_DAY - 1);
+  const form = formFor(RACE_DAY, 0.5);
+  form.p = { asof: '20261129', day: RACE_DAY - 1, r: prev.r, m: {}, vc: {} };
+  const expected = predictOf(mainWith(form, inputs), inputs.fx);
+  assert.strictEqual(expected.formOk, true);
+  // 前の日までの集計での予想と同じ（当日の結果は混ざらない）
+  const prevDay = Object.assign(formFor(RACE_DAY - 1), { m: form.m, vc: form.vc });
+  assert.deepStrictEqual(expected.marks.map((x) => [x.boat, x.prob]), predictOf(mainWith(prevDay, inputs), inputs.fx).marks.map((x) => [x.boat, x.prob]));
+  const w = makeWorker({ form: null });
+  w.send({ type: 'sync_state', state: { programData: inputs.programData, previewData: inputs.previewData, oddsData: inputs.oddsData, racerDB: {}, stadiumDB: {}, trainStep: 0, settings: SETTINGS, formDB: form } });
+  assert.deepStrictEqual(workerPredict(w, inputs.fx, 1), expected);
+});
+t('集計は、替わった時だけ送る（同じ集計は送り直さない・別の worker には送る・worker は届いた集計を持ち続ける）', () => {
+  const inputs = konsenInputs();
+  const form = formFor(RACE_DAY - 1);
+  const m = mainWith(form, inputs);
+  const sentA = [];
+  const workerA = { postMessage: (msg) => sentA.push(msg) };
+  m._getAppWorker = () => workerA;
+  m._syncWorkerState();
+  m._syncWorkerState();
+  assert.strictEqual(sentA[0].state.formDB, form, '1 回目');
+  assert.ok('formDB' in sentA[1].state && sentA[1].state.formDB === undefined, '2 回目は送らない（欄は undefined）');
+  // 集計が新しいものに替わったら送る
+  const form2 = formFor(RACE_DAY - 1, 0.3);
+  m.formDB = form2;
+  m._syncWorkerState();
+  assert.strictEqual(sentA[2].state.formDB, form2);
+  // 別の worker（作り直した時）には、同じ集計でも送る
+  const sentB = [];
+  const workerB = { postMessage: (msg) => sentB.push(msg) };
+  m._getAppWorker = () => workerB;
+  m._syncWorkerState();
+  assert.strictEqual(sentB[0].state.formDB, form2);
+  // 集計がまだ無い時（null）も、そのまま送る（worker は「集計なし」になる）
+  const m0 = mainWith(null, inputs);
+  const sent0 = [];
+  m0._getAppWorker = () => ({ postMessage: (msg) => sent0.push(msg) });
+  m0._syncWorkerState();
+  assert.strictEqual(sent0[0].state.formDB, null);
+  // worker: formDB の欄が undefined の sync_state では、前の集計を持ち続ける（structuredClone でも undefined のまま届く）
+  const w = makeWorker({ form: null });
+  w.send(structuredClone({ type: 'sync_state', state: { programData: inputs.programData, previewData: inputs.previewData, oddsData: inputs.oddsData, racerDB: {}, stadiumDB: {}, trainStep: 0, settings: SETTINGS, formDB: form } }));
+  const first = workerPredict(w, inputs.fx, 1);
+  w.send(structuredClone({ type: 'sync_state', state: { settings: SETTINGS, formDB: undefined } }));
+  assert.deepStrictEqual(workerPredict(w, inputs.fx, 2), first);
+  assert.strictEqual(first.formOk, true);
+});
+
 // 2026-11-29: 欠場の艇を外した予想（出走する 5 艇だけで採点）。本番の応答 3 レース（absent_races.json）。
 //   欠場の見分け・枠（内から何番目か）・5 艇の特徴量は score_helpers.js / l2_features.js にあり、worker には
 //   同じソースが入る。worker に結果は送っていないので、予想は結果（着順コード 16）を見ない。
@@ -338,10 +469,49 @@ t('escText が document 無しで実 DOM と同じ結果を返す', () => {
 });
 
 // learnFromResults は async なので最後にまとめて await する
-// 特徴量の統計の初期値（次元は FEATURE_DIM。2026-11-30 に 24 → 26）
+// 2026-12-01: 端末の学習は止めてある（L2_LR0 = 0。main の learnFromResults も worker の batchLearnFromResults も何もしない）。
+//   学習のコードは残してあるので、下の等価性のテストは、学習率を LEARN_LR に戻した main (learnCtx) と worker
+//   (makeWorker({ learn: true })) で動かす（戻す時に、main と worker が食い違っていないことを確かめておく）。
+// 特徴量の統計の初期値（次元は FEATURE_DIM。2026-12-01 に 26 → 1,144）
 const FEATURE_DIM_NOW = makeCtx().FEATURE_DIM;
 const freshStats = () => ({ mean: new Array(FEATURE_DIM_NOW).fill(0), m2: new Array(FEATURE_DIM_NOW).fill(0), n: 0 });
-console.log('[worker ≡ main: 学習 (batch_learn ≡ learnFromResults)]');
+function learnCtx() {
+  const c = makeCtx();
+  c.L2_LR0 = LEARN_LR;
+  return c;
+}
+console.log('[端末の学習は止めてある: main も worker も、結果を渡しても何もしない]');
+async function learningIsOff() {
+  const programData = {}, previewData = {}, resultData = {};
+  const fx = loadFx('race_honmei');
+  programData[fx.sid] = { [fx.rno]: fx.program };
+  previewData[fx.sid] = { [fx.rno]: fx.preview };
+  resultData[fx.sid] = { [fx.rno]: { isFinished: true, results: [1, 2, 3, 4, 5, 6].map((b, i) => ({ place: i + 1, racer_boat_number: b })) } };
+  // worker: batch_learn の答えは result なし（main は「worker では学習しなかった」と扱う）。重みも学習回数も変わらない
+  const w = makeWorker();
+  assert.strictEqual(vm.runInContext('L2_LR0', w.ctx), 0, 'worker の学習率');
+  const before = JSON.stringify(vm.runInContext('l2weights', w.ctx));
+  w.send({ type: 'batch_learn', reqId: 1, input: { resultData, programData, previewData,
+    state: { l2weights: new Array(FEATURE_DIM_NOW).fill(0.5), featureStats: freshStats(), trainStep: 7, learnedKeys: {} } } });
+  const done = w.posted.find((p) => p.type === 'batch_learn_done');
+  assert.ok(done, 'batch_learn_done が無い: ' + JSON.stringify(w.posted.find((p) => p.type === 'error') || {}));
+  assert.strictEqual(done.result, null, 'worker が学習した');
+  assert.strictEqual(JSON.stringify(vm.runInContext('l2weights', w.ctx)), before, 'worker の重みが、渡された値に替わった');
+  assert.strictEqual(vm.runInContext('l2trainStep', w.ctx), 0);
+  // main: worker へ何も送らない
+  const m = makeCtx();
+  assert.strictEqual(m.L2_LR0, 0, 'main の学習率');
+  Object.assign(m, { programData, previewData, resultData, l2trainStep: 0, l2learnedKeys: {} });
+  const sent = [];
+  m._getAppWorker = () => ({ postMessage: (msg) => sent.push(msg.type) });
+  const w0 = Array.from(m.l2weights);
+  await m.learnFromResults();
+  assert.deepStrictEqual(sent, []);
+  assert.deepStrictEqual(Array.from(m.l2weights), w0);
+  assert.strictEqual(m.l2trainStep, 0);
+}
+
+console.log('[worker ≡ main: 学習 (batch_learn ≡ learnFromResults)。学習率を戻して確かめる]');
 async function learnEquivalence() {
   const programData = {}, previewData = {}, resultData = {};
   const winners = { race_honmei: 1, race_konsen: 3, race_arare: 5 };
@@ -355,12 +525,12 @@ async function learnEquivalence() {
     };
   }
 
-  const m = makeCtx();
+  const m = learnCtx();
   const init = vm.runInContext('L2_INIT_WEIGHTS.slice()', m);
   Object.assign(m, { programData, previewData, resultData, l2weights: init.slice(), l2trainStep: 0, l2learnedKeys: {}, _featureStats: freshStats() });
   await m.learnFromResults();
 
-  const w = makeWorker();
+  const w = makeWorker({ learn: true });
   w.send({ type: 'batch_learn', reqId: 1, input: { resultData, programData, previewData,
     state: { l2weights: init.slice(), featureStats: freshStats(), trainStep: 0, learnedKeys: {} } } });
   const done = w.posted.find((p) => p.type === 'batch_learn_done');
@@ -388,14 +558,14 @@ async function learnEquivalenceWithoutExhibition() {
     const order = [win].concat([1, 2, 3, 4, 5, 6].filter((b) => b !== win));
     (resultData[sid] = resultData[sid] || {})[rn] = { isFinished: true, results: order.map((b, i) => ({ place: i + 1, racer_boat_number: b })) };
   }
-  const m = makeCtx();
+  const m = learnCtx();
   const init = vm.runInContext('L2_INIT_WEIGHTS.slice()', m);
   Object.assign(m, { programData, previewData, resultData, l2weights: init.slice(), l2trainStep: 0, l2learnedKeys: {}, _featureStats: freshStats() });
   m._getAppWorker = () => null;
   await m.learnFromResults();
   assert.strictEqual(m.l2trainStep, 4, 'main が 4 レース学習していない: ' + m.l2trainStep);
 
-  const w = makeWorker();
+  const w = makeWorker({ learn: true });
   w.send({ type: 'batch_learn', reqId: 1, input: { resultData, programData, previewData,
     state: { l2weights: init.slice(), featureStats: freshStats(), trainStep: 0, learnedKeys: {} } } });
   const done = w.posted.find((p) => p.type === 'batch_learn_done');
@@ -414,7 +584,7 @@ async function learnEquivalenceAbsent(withPreviews) {
   const today = TODAY_ISO();
   const idx = makeCtx();
   const resultData = JSON.parse(JSON.stringify(idx.indexResults({ results: ABSENT_FX.results.map((r) => Object.assign(JSON.parse(JSON.stringify(r)), { race_date: today })) })));
-  const m = makeCtx();
+  const m = learnCtx();
   const init = vm.runInContext('L2_INIT_WEIGHTS.slice()', m);
   Object.assign(m, { programData, previewData, resultData, l2weights: init.slice(), l2trainStep: 0, l2learnedKeys: {}, _featureStats: freshStats() });
   m._getAppWorker = () => null;
@@ -428,7 +598,7 @@ async function learnEquivalenceAbsent(withPreviews) {
   assert.strictEqual(m.l2trainStep, 3, 'main が 3 レース学習していない: ' + m.l2trainStep);
   assert.deepStrictEqual(sizes.slice().sort(), withPreviews ? [5, 5, 5] : [5, 5, 6], '学習した艇の数');
 
-  const w = makeWorker();
+  const w = makeWorker({ learn: true });
   w.send({ type: 'batch_learn', reqId: 1, input: { resultData, programData, previewData,
     state: { l2weights: init.slice(), featureStats: freshStats(), trainStep: 0, learnedKeys: {} } } });
   const done = w.posted.find((p) => p.type === 'batch_learn_done');
@@ -471,7 +641,7 @@ async function learnViaWorkerWithDb() {
     }
   };
   const fresh = () => {
-    const c = makeCtx();
+    const c = learnCtx();
     const init = vm.runInContext('L2_INIT_WEIGHTS.slice()', c);
     Object.assign(c, { programData, previewData, resultData, l2weights: init.slice(), l2trainStep: 0, l2learnedKeys: {}, _featureStats: freshStats() });
     seedDb(c);
@@ -485,7 +655,7 @@ async function learnViaWorkerWithDb() {
 
   // (2) アプリの流れのまま worker で学習（postMessage は構造化複製の代わりに JSON で複製して worker.js へ渡す）
   const b = fresh();
-  const w = makeWorker();
+  const w = makeWorker({ learn: true });
   const types = [];
   b._getAppWorker = () => ({
     postMessage(msg) {
@@ -510,7 +680,7 @@ async function learnViaWorkerWithDb() {
   assert.deepStrictEqual(Object.keys(b.l2learnedKeys).sort(), Object.keys(a.l2learnedKeys).sort(), '学習済みキー不一致');
 
   // (3) このテストが DB の有無を見分けること: DB が届いていない worker（直す前の状態）だと、重みが違う
-  const w2 = makeWorker();
+  const w2 = makeWorker({ learn: true });
   const init = vm.runInContext('L2_INIT_WEIGHTS.slice()', a);
   w2.send({ type: 'batch_learn', reqId: 1, input: { resultData, programData, previewData,
     state: { l2weights: init.slice(), featureStats: freshStats(), trainStep: 0, learnedKeys: {} } } });
@@ -524,7 +694,10 @@ async function learnViaWorkerWithDb() {
   assert.deepStrictEqual(types, [], '学習済みなのに worker へ送った: ' + types.join(','));
 }
 
-learnEquivalence().then(
+learningIsOff().then(
+  () => { console.log('  PASS: 配った学習率 (0) では、worker の batch_learn は result なし・main は何も送らない'); pass++; },
+  (e) => { console.log('  FAIL: 端末の学習は止めてある\n    ', e.message); fail++; }
+).then(learnEquivalence).then(
   () => { console.log('  PASS: 3 レース分の学習で重み・学習回数・学習済みキー・featureStats が main と完全一致'); pass++; },
   (e) => { console.log('  FAIL: 学習の等価性\n    ', e.message); fail++; }
 ).then(learnEquivalenceWithoutExhibition).then(

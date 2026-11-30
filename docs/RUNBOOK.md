@@ -1021,3 +1021,82 @@ UPDATE_SNAPSHOTS=1 node scripts/tests/test_golden_races.js    # 差を見てか�
   直前情報は、展示の後のページ 3 つで確かめた）。
 - 欠場の艇を含む舟券の返還は、成績・検証の回収率に入れていない（外れとして数える）。
 - 直す前に保存した履歴の予想には、欠場の艇が入ったまま残る。
+
+---
+
+## 20. 予想用の集計（`data/db/form.json`）が進まない / 作り直す（2026-12-01）
+
+選手・モーター・場の成績の集計。予想の特徴量の半分が、ここから作られる。経過は `docs/history/2026-12.md`
+「全データで的中率を上げる」、中身と検証の数字は `docs/BACKTEST.md`「全データの集計 (form)」。
+
+### 20.1 どこから来るか
+
+```
+scrape-all.yml（node を用意）→ scripts/scrape_all.py の最後 → node scripts/build_form.mjs --update（時間切れ 120 秒）
+  その日のデータ = 上流の日別ファイル 3 件 + Worker /api/{programs,previews,results}（当日だけ）+ リポジトリの data/
+  └─ data/db/form.json を書き直す（進んだ時・足し直した時だけ）→ workflow が commit → Pages
+アプリ: 起動の後の読み込みで data/db/form.json を取る（_loadFormDB）→ formDB → 予想の特徴量（features.js）
+        → Web Worker へ送る（_syncWorkerState。替わった時だけ）
+```
+
+- 当日ぶんは 21 時（JST）以降の run で足す。足す前の値を控え（ファイルの `p`）に残すので、その日のレースの予想は
+  控えの値で行う（`formAsOf`）。最後に足した日は、結果が増えたら足し直す。全部そろっている日は、取りに行かない。
+- 集計が読めていない間、アプリの予想は L1 だけ（2 着・3 着は Plackett–Luce）。画面の上の帯に
+  「⚠ 選手・モーターの成績 のデータが未取得です。これらを除いたスコアで予想しています。」と出る。
+  その間に履歴へ入った予想には `noform: true` の印が付き、校正の当てはめには使わない。
+- アプリの取り直し（90 秒ごとの更新から）: 集計がまだ無い時は 5 分後から（続けて読めない時は 10・20・40・60 分と延ばす）。
+  集計はあるが、きのうまでの分が入っていない時は 60 分に 1 回。届いたら、開いている画面を描き直し、帯を消す。
+- 起動の直後（集計の最初の読み込みが終わる前）の L1 だけの予想は、履歴に入れない（`savePrediction` の先頭。印は `_formTried`）。
+
+### 20.2 確かめる順番
+
+1. ファイル: `python3 -c "import json;d=json.load(open('data/db/form.json'));print(d['asof'],d['cov'],d['updated_at'])"`。
+   `asof` = 最後に足した日（きのうか今日のはず）、`cov` = その日の {番組表のレース数, 結果のあるレース数, 展示のあるレース数}。
+2. 取得のログ（Actions の scrape-all → 「Run unified scrape」の終わり）: `exec: node …build_form.mjs --update` の後の行。
+   - `集計を進めた: 足した日 1・足し直し なし（〜20261201）` … 進んだ。
+   - `進めた日は無い（asof 20261201）` … 足す日が無い（当日ぶんは 21 時から）。
+   - `止まった所: 20261201 はまだ結果が少ない（60 / 144）` … 待っている（下の表）。
+   - `node が見つからない` … workflow の `actions/setup-node` の手順が無い。`TIMEOUT` … 120 秒で止めた（次の run が続きから）。
+3. アプリ（開発者ツール）: `formDB && formDB.asof` が、その日付か。`predictRace(12, 5).formOk` が true か。
+   false の時: `formDB` が null（読めていない。`_formFails` = 続けて読めなかった回数）か、
+   `formAsOf(formDB, formDayNum('20261201'))` が null（集計の日付がレースの日より後で、控えも無い）。
+   履歴の印: `safeParse('boatrace_history', []).filter(function(h){return h.noform}).length`。
+4. 手元で 1 回動かす（取得は 1 日あたり 上流 3 件 + 当日なら Worker 3 件）:
+   `cp data/db/form.json /tmp/f.json && node scripts/build_form.mjs --update --file /tmp/f.json`
+
+### 20.3 待つ条件（`--update`）
+
+| その日の状態 | どうするか |
+|---|---|
+| 今日で、まだ 21 時（JST）前 | 足さない |
+| 結果のあるレースが半分に満たない | 翌日の 6 時まで待つ。過ぎたら、ある分で足して進む（台風の日など） |
+| 結果が 1 レースも無い | 翌々日まで待つ |
+| 番組表がどこからも取れない | 7 日待ってから、その日を飛ばす（取得元が止まっているだけの時に、捨てないため） |
+| 1 回で 40 日ぶんを超える | 40 日で止める（次の run が続きから） |
+
+集計が 1 日遅れると、的中率の上がり幅の 1 割ほどを失う（◎ −0.04〜−0.12 ポイント）。予想が出なくなることは無い。
+
+### 20.4 作り直す
+
+ファイルが壊れた・形 (`FORM_VERSION`) を変えた時は、上流の日別ファイルから作り直す。
+
+```bash
+# 1) 上流の日別ファイルを置く: <up>/{programs,previews,results}/YYYYMMDD.json（2016-10-01 から。約 11,000 件・4GB）
+#    1 件ずつ取る: https://boatraceopenapi.github.io/{programs,previews,results}/v2/YYYY/YYYYMMDD.json
+# 2) 最初から作る（約 2 分）
+node scripts/build_form.mjs --bootstrap --up <up> --to <きのうの日付> --out data/db/form.json
+# 3) 続きを進める（本番の取得元から）
+node scripts/build_form.mjs --update
+```
+
+- 1,100 日より前から出ていない選手は、書き出す時に落とす。小数は 4 桁。
+- 壊れたファイルを消すだけでは、戻らない（`--update` は「集計のファイルが無い」で止まる）。git の前の版に戻すか、作り直す。
+  前の版に戻した時は、次の `--update` が、その日付の次の日から足し直す。
+- 重みを当てはめ直す時は、`docs/BACKTEST.md`「全データの集計 (form)」の「道具」。
+
+### 20.5 限界
+
+- 本番で毎晩の更新が何日も続けて動くことは、まだ見ていない（2026-12-01 の時点）。
+- 当日の前のレースの結果は、予想に入らない（集計は 1 日単位）。
+- 集計に居ない選手（新人・3 年出ていない選手）は、平均の値になる。
+- workflow が毎晩 1.3MB のファイルを commit する。リポジトリの増え方は測っていない。

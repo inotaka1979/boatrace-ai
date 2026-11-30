@@ -14,7 +14,7 @@
 
 'use strict';
 
-const FEATURE_DIM = 26; // v2 (2026-05-24): 12 → 24 拡張 / v3 (2026-11-30): 平均 ST と風の表を足して 26
+const FEATURE_DIM = 1144; // v2 (2026-05-24): 12 → 24 / v3 (2026-11-30): 26 / v4 (2026-12-01): 1,144（= features.js の L2_DIM）
 const ERROR_BUF_MAX = 100;
 
 // P1-C3: localStorage キー正規一覧（参照用カタログ）
@@ -317,7 +317,7 @@ function _lsRemoveAll(keys) {
     } catch (_) {}
   });
 }
-const CURRENT_SCHEMA = 7;
+const CURRENT_SCHEMA = 8;
 const MIGRATIONS = {
   // v1→v2: P0-3 で追加した kpiMode のデフォルト値を settings に流し込む
   2: function () {
@@ -411,6 +411,12 @@ const MIGRATIONS = {
   7: function () {
     MIGRATIONS[5]();
     _lsRemoveAll(['boatrace_weights', 'boatrace_trainstep', 'boatrace_featurestats']);
+  },
+  // v7→v8 (2026-12-01): 特徴量と重みの形を変えた (MODEL_VERSION 5。重み 26 → 1,144 個)。端末の学習は止めたので、
+  //   保存してある重み・学習回数・特徴量の統計は使わない（消す）。校正も、前の確率に当てはめたものなので消す。
+  //   履歴・設定・お気に入り・学習済みのレースの控えは残す。
+  8: function () {
+    MIGRATIONS[7]();
   },
 };
 function _runMigrations() {

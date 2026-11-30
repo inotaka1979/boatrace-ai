@@ -25,3 +25,7 @@ test-results/
 # 2026-11-11: 診断用 HTML ダンプ (probe-venue*.yml が書く)。7.3MB/105 ファイルが main に
 #   残っていたので追跡停止。probe workflow は確認用に git add -f で一時 commit する。
 data/_debug/
+
+# 2026-12-01: 集計 (data/db/form.json) の書き出しの途中のファイル（scripts/build_form.mjs の writeState は、
+#   form.json.tmp に書き終えてから名前を替える）。途中で止められた時に、workflow の git add data/ で commit しないように。
+data/db/*.tmp

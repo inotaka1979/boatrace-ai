@@ -274,7 +274,7 @@ step "Post-deploy check of /racer-proxy (scripts/verify_racer_proxy.sh)" \
 # 選手ページのテストを別の日時でも走らせる（書いた日にだけ通るテストを残さない）。
 #   級の適用開始（1/1・7/1）の後、日付が変わる直前、過去の日付。
 step "Racer tests under other dates (no real-clock dependence)" \
-     "( for w in 2027-01-05T09:00:00+09:00 2027-07-02T23:55:00+09:00 2025-03-01T00:10:00+09:00; do for f in test_racer_fav.js test_racer_page.js test_racer_log.js test_tomorrow.js test_fav_notify.js test_fav_push.js test_push_worker.mjs test_push_crypto.mjs test_preview_weather.mjs test_preview_weather_app.js test_worker_serve_stale.mjs test_worker_programs_eve.mjs test_stadium_waiting.js test_race_name.js test_origin_guard.js test_venue_traits.js test_wind_score.js test_worker_protocol.js test_absent_boats.js test_absent_worker.mjs test_l2_pretrained.js test_order_model.js; do FAKE_NOW=\$w node -r ./scripts/tests/_fake_clock.js scripts/tests/\$f >/dev/null 2>&1 || { echo \"FAIL: \$f at \$w\"; exit 1; }; done; done )"
+     "( for w in 2027-01-05T09:00:00+09:00 2027-07-02T23:55:00+09:00 2025-03-01T00:10:00+09:00; do for f in test_racer_fav.js test_racer_page.js test_racer_log.js test_tomorrow.js test_fav_notify.js test_fav_push.js test_push_worker.mjs test_push_crypto.mjs test_preview_weather.mjs test_preview_weather_app.js test_worker_serve_stale.mjs test_worker_programs_eve.mjs test_stadium_waiting.js test_race_name.js test_origin_guard.js test_venue_traits.js test_wind_score.js test_worker_protocol.js test_absent_boats.js test_absent_worker.mjs test_l2_pretrained.js test_order_model.js test_form_state.js test_form_loader.js test_build_form.mjs test_features_pipeline.js; do FAKE_NOW=\$w node -r ./scripts/tests/_fake_clock.js scripts/tests/\$f >/dev/null 2>&1 || { echo \"FAIL: \$f at \$w\"; exit 1; }; done; done )"
 # 2026-11-25: 意図した見た目の変更の申告（tests/e2e/vrt-baseline-request → VRT の baseline を自動で差し替える）
 step "VRT baseline request (scripts/vrt_request.sh)" \
      "python3 -m unittest scripts.tests.test_vrt_request -v"
@@ -305,7 +305,7 @@ step "Worker: the stale-KV path never drops exhibitions or finished results" \
 #   （この日の朝、番組表がどの経路からも当日分に切り替わらず、開催中の 14 場すべてが「次節」と表示された）
 step "Programs ahead of the day: scrape tomorrow's racelist the evening before (scripts/scrape_programs_tomorrow.py)" \
      "python3 -m unittest scripts.tests.test_scrape_programs_tomorrow"
-step "scrape-all workflow: starts from the branch tip / once-a-day cron lines / time left for the commit" \
+step "scrape-all workflow: starts from the branch tip / once-a-day cron lines / time left for the commit / form update step" \
      "python3 -m unittest scripts.tests.test_scrape_all_workflow"
 step "Worker: programs from the evening before / rows of another day never mix into today's" \
      "node scripts/tests/test_worker_programs_eve.mjs"
@@ -363,12 +363,29 @@ step "Absent boats: scrapers (racelist / beforeinfo / archive)" \
 
 # 2026-11-30: 学習の層 (L2) の最初の重みを当てはめた値に / 平均 ST・風の表を特徴量に / L1 との混ぜ方を固定 /
 #   L1 の確率の式を 1 か所に / 端末の学習（学習率・worker への同期・対戦成績の順番）/ 保存の移行 v7
-step "L2 pretrained weights / avg ST + wind table features / blend / on-device learning / schema v7" \
+#   2026-12-01 (MODEL_VERSION 5): 全データの集計を特徴量に / 重みは「展示あり・朝」×「コース 1〜6」の 12 組 /
+#   集計が無い時は L1 だけ / 端末の学習は止めた / 保存の移行 v8
+step "L2 weights (12 blocks x 95 features) / blend / no statistics -> L1 only / on-device learning off / schema v8" \
      "node scripts/tests/test_l2_pretrained.js"
-#   その重みを当てはめる道具（scripts/fit_l2_weights.mjs: 特徴量を作る → 条件付きロジット → 記録からの集計。
-#   2026-11-30: 2 着・3 着の表と重みの当てはめ fit-order も）
-step "L2 weight fitting tool (features / conditional logit / eval / fit-order)" \
+#   その重みを当てはめる道具（scripts/fit_l2_weights.mjs: アプリの実物を過去日に流す features → 当てはめ fit-model →
+#   アプリのソースにする emit → 記録からの集計 eval）
+step "Weight fitting tool (features / fit-model / emit / eval)" \
      "node scripts/tests/test_fit_l2_weights.mjs"
+#   当てはめの解き方（scripts/clogit_bc.mjs: L-BFGS・コースごとの重み・まれな印は重み 0）
+step "Conditional logit with per-course weights (scripts/clogit_bc.mjs)" \
+     "node scripts/tests/test_clogit_bc.mjs"
+
+# 2026-12-01: 全データ（10 年ぶん）の集計を予想に使う
+#   （利用者の依頼「時間がかかってもいいので今わかるデータは全て活用して分析しまずは的中率を上げてください」）
+#   - 集計 (data/db/form.json) の読み方（アプリ）と足し方: 並び・半減期・その日の結果を混ぜない・足し直し・取得元の違い
+#   - 毎晩の更新 (scripts/build_form.mjs): 取得元を合わせる・当日ぶんは 21 時から・待つ条件・足し直し・コマンド
+#   - アプリの読み込み: 版の違う・古いファイルを読まない / 届いたら描き直す / 開いたままの端末の取り直し
+step "Statistics (form): reader in the app / day updater / no same-day leak / re-apply / source differences" \
+     "node scripts/tests/test_form_state.js"
+step "Statistics (form): nightly update (merge sources / evening rule / waiting / re-apply / CLI)" \
+     "node scripts/tests/test_build_form.mjs"
+step "Statistics (form): app loader (version / older file / re-render / refresh on a device left open)" \
+     "node scripts/tests/test_form_loader.js"
 
 # 2026-11-30: 2 着・3 着の計算（Plackett–Luce → コースの表 + 2 着用・3 着用の重み）/ 「自動」の買い方は確率順
 step "Order model: 2nd/3rd place (course tables + place weights) / auto bet method = by probability" \

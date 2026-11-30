@@ -344,14 +344,23 @@ var DEFAULT_COURSE_TECHNIQUE={
 //   予想を悪くしていた。入れたばかりの端末と長く使った端末の差を無くすのが目的（docs/BACKTEST.md「学習の層の最初の重み」）。
 //   並びは src/utils/features.js の FEATURE_PIPELINE（末尾の 2 つ = 平均 ST・風の表）。0 の 3 つ = 潮 × コース
 //   （値が届いていない）・対戦成績（端末ごとの値）・級のばらつき（レース内で同じ値）。小数 2 桁（標準誤差は 0.02〜0.14）。
-var L2_INIT_WEIGHTS=[2.69,0.55,-0.59,0.35,-0.46,0.03,0.64,-0.09,0.01,0.25,0.04,-0.22,-0.08,0.54,0.01,-0.51,0.04,0.24,0.32,0,0,0,-0.17,0.38,0.59,0.48];
+// 2026-12-01: 重みは 1,144 個（特徴量の並びは src/utils/features.js の L2_DIM = 先頭 4 個 + 12 組 × 95 項目）。
+//   値は src/analysis/l2_weights.js（自動生成。scripts/fit_l2_weights.mjs fit-model の出力）が、読み込まれた時にこの配列へ入れる
+//   （起動時に要る分 (critical) を重くしないため。予想は rest が読まれてから走る）。それまでは空。
+//   当てはめ: 上流の 2018-01〜2026-11 の全レース（docs/BACKTEST.md「全データの集計 (form)」）。
+var L2_INIT_WEIGHTS=[];
 var L2_BIAS=0;
 
 // PB-2: 学習則ハイパーパラメータ（LR decay + L2 正則化）
 // 2026-11-30: 学習率を 0.05 / (1 + t/5000) → 0.0024 / (1 + t/100000) に下げた。配った重みは約 2 万レースで当てはめた値で、
 //   端末の学習（t = その端末が学習したレース数。0 から）はその続き。それまでの速さ（0.01 前後）で学習を続けると、
 //   検証期間の logloss は学習しない時より 0.0007 悪く、この速さなら 0.0002 良い（どちらも誤差の範囲。docs/BACKTEST.md）。
-var L2_LR0       = 0.0024;   // 学習率の初めの値
+// 2026-12-01: 端末の学習は止めた（L2_LR0 = 0。learnFromResults は何もしない）。理由:
+//   - 配った重みは、上流の約 9 年分・約 48 万レースで当てはめた値で、端末が数百レース学習しても良くならない
+//     （2026-11-30 の検証でも、端末で学習した重みは、配った重みより少し悪かった）。
+//   - 特徴量の半分は、毎晩配る集計 (data/db/form.json) から作る。端末が昨日のレースを学習する時には、集計にもう
+//     そのレースの結果が入っているので、学習の特徴量に結果が混ざる（予想の時とは違う値になる）。
+var L2_LR0       = 0;        // 学習率の初めの値（0 = 学習しない）
 var L2_LR_TAU    = 100000;   // lr = LR0 / (1 + t/TAU)
 var L2_LAMBDA    = 1e-4;     // L2 正則化係数（重み暴走防止）
 var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨て）
@@ -360,7 +369,7 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
 "use strict";
 (() => {
   // ../src/utils/safe_storage.js
-  var FEATURE_DIM = 26;
+  var FEATURE_DIM = 1144;
   var ERROR_BUF_MAX = 100;
   var STORAGE_KEYS = Object.freeze({
     SCHEMA_VERSION: "boatrace_schema_version",
@@ -653,7 +662,7 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
       }
     });
   }
-  var CURRENT_SCHEMA = 7;
+  var CURRENT_SCHEMA = 8;
   var MIGRATIONS = {
     // v1→v2: P0-3 で追加した kpiMode のデフォルト値を settings に流し込む
     2: function() {
@@ -746,6 +755,12 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
     7: function() {
       MIGRATIONS[5]();
       _lsRemoveAll(["boatrace_weights", "boatrace_trainstep", "boatrace_featurestats"]);
+    },
+    // v7→v8 (2026-12-01): 特徴量と重みの形を変えた (MODEL_VERSION 5。重み 26 → 1,144 個)。端末の学習は止めたので、
+    //   保存してある重み・学習回数・特徴量の統計は使わない（消す）。校正も、前の確率に当てはめたものなので消す。
+    //   履歴・設定・お気に入り・学習済みのレースの控えは残す。
+    8: function() {
+      MIGRATIONS[7]();
     }
   };
   function _runMigrations() {
@@ -1282,12 +1297,15 @@ var L1_COURSE_PRIOR_WEIGHT = 0.3;
 //       展示の加点が付いていたのを直した（score_helpers.js の previewRanks）。保存済みの校正は schema v6 で消す。
 //   4 = 2026-11-30: 学習の層 (L2) の最初の重みを当てはめた値に替え、平均 ST と風の表を足し（26 次元）、L1 との混ぜ方を固定し、
 //       コースの事前分布の重みを 0.3 にした。保存済みの重み・校正は schema v7 で消す。
-var MODEL_VERSION = 4;
+//   5 = 2026-12-01: 全データの集計 (data/db/form.json) を特徴量に足し、重みを「展示あり / 朝」×「コース」の 12 組で持つ形にした
+//       （重み 1,144 個。上流の約 9 年分で当てはめ）。2 着・3 着の計算も同じ形。端末の学習は止めた。
+//       保存済みの重み・校正は schema v8 で消す。
+var MODEL_VERSION = 5;
 
 // PB-7: 特徴量 z-score 正規化用 rolling 統計（Welford's online algorithm）
 //   既定: mean=0, var=1 → z(x) ≈ x（identity）。学習が進むと真の z-score へ収束。
 //   ENABLE_ZSCORE が true で初めて適用される（既存重みとの整合性のため既定 OFF）
-var FEATURE_DIM = 26;
+var FEATURE_DIM = 1144;   // = L2_DIM（src/utils/features.js。先頭 4 個 + 12 組 × 95 項目）。test_l2_pretrained.js が同じ値か確かめる
 // PJ Phase 致命バグ修正 (commit 55a3046) と同等の対処を再適用 (Epic 12 で再発したため)。
 //   _initFeatureStats() は split_app.py により rest bundle 側へ MOVE されるため、
 //   critical bundle の boot 時点 (rest 未 load) では ReferenceError → silent halt する。
@@ -1399,6 +1417,9 @@ var currentStadium=null,currentRace=null;
 var settings=_bootParseLS('boatrace_settings', {betCount3:10, betCount2:5, betCountAna:3, betMethod:'auto'});
 var racerDB=_bootParseLS('boatrace_racerDB', {});
 var stadiumDB=_bootParseLS('boatrace_stadiumDB', {});
+// 2026-12-01: 選手・モーター・場の成績の集計（data/db/form.json。毎晩 scripts/build_form.mjs が進める）。
+//   特徴量 (src/utils/features.js) が読む。届くまでは null（その間の予想は、ルールの採点 L1 だけで出す）。
+var formDB=null;
 // X2: 場別正規化用統計（モーター / 展示タイム）
 var stadiumMotorStats=_bootParseLS('boatrace_motorStats', {});
 var stadiumExhibitionStats=_bootParseLS('boatrace_exhibitionStats', {});
@@ -1509,7 +1530,7 @@ var _pvLiveLastAt={};
 /* MOVED: function _sweepMissing */
 // X6: 対戦相性 DB
 var pairwiseDB=_bootParseLS('boatrace_pairwiseDB', {});
-var l2weights=_bootParseLS('boatrace_weights', null) || L2_INIT_WEIGHTS.slice();
+var l2weights=L2_INIT_WEIGHTS;   // 2026-12-01: 配った重みをそのまま使う（端末の学習は止めた。保存してある重みは読まない）
 // PB-1: 学習済レースキーセット（同レース二重学習を防ぐ）。Set ではなく
 //       JSON 互換の object 形式 { "20260504_22_1": 1, ... } で永続化
 var l2learnedKeys=_bootParseLS('boatrace_learned', {});
@@ -3054,6 +3075,8 @@ var _appWorkerCallbacks = new Map();
 //   重量 DB (racerDB ~5MB, stadiumDB ~50KB) は Worker 自前 fetch、
 //   軽量項目のみ postMessage で送信
 //   呼出契機: l2Update / 学習完了 / DB 読込完了
+// 集計 (formDB) を最後に送った Worker と、その時の集計（同じものは送り直さない）
+var _formSyncedTo = null, _formSynced = null;
 /* MOVED: function _syncWorkerState */
 
 // PG-4: 予測を Worker に委譲する async 版
@@ -3186,6 +3209,27 @@ var _autoSaveBusy = false;
 // PE-8: 非クリティカル DB / 学習を idle time に逐次ロード
 //   呼出: loadAllData() 内の Phase 2 から
 //   引数: Phase 1 で取得済の raw データ（学習関数用）
+// 2026-12-01: 選手・モーター・場の成績の集計 (data/db/form.json) を読む。新しい集計に替わったら true。
+//   版 (v) が違うファイルは読まない（特徴量の式と合わない）。読めなかった時は、前の formDB をそのまま使う。
+//   手元より古いファイル（通信できない時に service worker の控えから返った分など）・同じファイルでは、置き換えない。
+//   _formTried = 最初の読み込みが（成否を問わず）終わったか。終わるまでの予想は仮のもの（L1 だけ）なので、履歴に入れない
+//   （savePrediction）。_formFails = 集計が無いまま、続けて読めなかった回数（取り直しの間隔を延ばす。_formRetryMin）。
+var _formLoadAt=0;
+var _formTried=false;
+var _formFails=0;
+/* MOVED: function _loadFormDB */
+// 集計が届く前に描いたレース一覧・レース詳細は、L1 だけの予想になっている → 届いたら描き直す（TOP は呼ぶ側が描き直す）
+/* MOVED: function _rerenderAfterForm */
+// 開いたままの端末のため: 集計がまだ無い・昨日までの分が入っていない時は、取り直す（90 秒 poll から呼ぶ）。
+//   ふだん（前の晩に更新された集計を朝に読んだ端末）は、その日のうちは取り直さない。
+//   間隔: 集計がある時（古くなった分）は 60 分に 1 回まで。集計がまだ無い時（起動の時に読めなかった = 予想が L1 だけ）は
+//   5 分後から。読めないことが続いたら 2 倍ずつ延ばす（5・10・20・40・60 分。版の合わないファイルを何度も取らないため）。
+var FORM_REFRESH_MIN=60;
+var FORM_RETRY_MIN=5;
+/* MOVED: function _formIsStale */
+/* MOVED: function _formRetryMin */
+/* MOVED: function _refreshFormDBIfStale */
+
 /* MOVED: function loadDeferredData */
 
 // PF-3: backfill を lazy 起動（成績タブ open or 起動処理が落ち着いた直後）
@@ -4065,6 +4109,8 @@ setManagedInterval(async function(){
         }
       }
     }catch(e){}
+    // 2026-12-01: 集計 (formDB) が古い・まだ無い時は取り直す（古い時は 60 分に 1 回まで、無い時は 5 分後から。開いたままの端末のため）
+    try{ if(typeof _refreshFormDBIfStale==='function') _refreshFormDBIfStale(); }catch(e){}
     // 2026-11-20: 全場の締切間近のレースの予想を締切前に保存（事後生成を減らす）
     try{ if(typeof _autoSavePreClosePredictions==='function') _autoSavePreClosePredictions(); }catch(e){}
     // rt-fix3 P0-1 (2026-06-27): 一覧/詳細を閲覧中は、締切が近づくレースの live オッズを
