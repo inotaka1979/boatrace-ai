@@ -120,6 +120,9 @@ export default [
         isHeadWind: 'readonly',
         isTailWind: 'readonly',
         L1_TEMPERATURE: 'readonly',
+        // 2026-11-30: L1 の点数 → 確率の式 (l1ProbsFromScores) を score_helpers.js に移した。その式が読む app.js の定数
+        L1_COURSE_PRIOR_WEIGHT: 'readonly',
+        COURSE_LOG_PRIOR: 'readonly',
         WIND_SCORE_BUCKETS: 'readonly',
         WIND_SCORE_TABLE: 'readonly',
         WIND_SCORE_UNIT: 'readonly',

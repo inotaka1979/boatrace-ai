@@ -9,10 +9,10 @@
 // 依存 (globalThis): racerDB / stadiumDB / tideData / getRacerCourseStyle /
 //   getRacerCourseStats / COURSE_WIN_RATE 等 (score_boat.js と同じ globals)。
 //
-// Public: seriesAdjustmentScore / tideScore / windBucketKey / windScoreDelta / windBucketLabel /
+// Public: seriesAdjustmentScore / tideScore / windBucketKey / windScoreDelta / windLogRatio / windBucketLabel /
 //   previewRanks / exhibitionTimeOf / exhibitionStOf / stDivergenceScore / selfStyleScore /
 //   raceAbsentBoats / absentBoatList / raceRunners / raceFrames / frameOfBoat / previewWithoutBoats /
-//   previewBoatWithFrame
+//   previewBoatWithFrame / l1ProbsFromScores / blendL1L2
 
 'use strict';
 
@@ -77,19 +77,63 @@ function windBucketKey(ws, wd) {
   return dir ? dir + (s <= 4 ? '34' : '5') : null;
 }
 
-// その場・その風で、そのコースの score に足す値。
-//   表の値は 100 × ln(その風の時の 1 着率 ÷ その場の平均の 1 着率)。score/温度 が logit なので、温度を掛けて足すと
-//   1 着率がちょうどその比で動く。場の番号が 1〜24 でなければ全国の行。
-function windScoreDelta(sid, ws, wd, course) {
+// その場・その風の区分・そのコースの、表の値（100 × ln(その風の時の 1 着率 ÷ その場の平均の 1 着率)）。
+//   場の番号が 1〜24 でなければ全国の行。区分なし（気象が届いていない）・表に無い場・コース（1〜6 以外）・数値でない値は 0。
+function _windTableValue(sid, ws, wd, course) {
   var bi = WIND_SCORE_BUCKETS.indexOf(windBucketKey(ws, wd));
   var id = parseInt(sid, 10);
   var rows = WIND_SCORE_TABLE[id >= 1 && id <= 24 ? id : 0];
-  // 区分なし（気象が届いていない。bi = −1）・表に無い場・コース（1〜6 以外）は undefined になり、下の「数値でなければ 0」に落ちる
+  // 区分なし（bi = −1）・表に無い場・コースは undefined になり、下の「数値でなければ 0」に落ちる
   var v = rows && rows[bi] ? rows[bi][course - 1] : 0;
-  if (typeof v !== 'number' || !Number.isFinite(v)) return 0;
-  // 温度の既定値は predict_race.js と同じ（score を確率にする所と、同じ温度でなければ比がずれる）
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
+// その場・その風で、そのコースの score に足す値。
+//   score/温度 が logit なので、表の値に温度を掛けて足すと、1 着率がちょうど表の比で動く。
+function windScoreDelta(sid, ws, wd, course) {
+  var v = _windTableValue(sid, ws, wd, course);
+  // 温度の既定値は下の l1ProbsFromScores と同じ（score を確率にする所と、同じ温度でなければ比がずれる）
   var temp = typeof L1_TEMPERATURE === 'number' && L1_TEMPERATURE > 0 ? L1_TEMPERATURE : 15;
   return (temp * v) / WIND_SCORE_UNIT;
+}
+
+// 2026-11-30: 同じ表の値を logit のまま返す（ln(その風の時の 1 着率 ÷ その場の平均の 1 着率)）。L2 の特徴量 windTable が使う
+//   （src/utils/features.js）。L1 が 5% になったので、風の表を L2 にも入れないと、最終の確率にほとんど効かなくなる。
+function windLogRatio(sid, ws, wd, course) {
+  return _windTableValue(sid, ws, wd, course) / WIND_SCORE_UNIT;
+}
+
+// 2026-11-30: L1（ルールの採点）の点数 → 確率。予想 (predict_race.js) と番組表だけの予想 (predict_program.js) が同じ式を使う
+//   （それまで番組表だけの予想は exp(score / 15) で、コースの事前分布が無かった）。
+//     p_i ∝ exp(score_i / L1_TEMPERATURE + L1_COURSE_PRIOR_WEIGHT × COURSE_LOG_PRIOR[コース])
+//   l1scores = scoreBoatV2 の返り値の配列（score・course・boat）。コースが 1〜6 でなければ艇番で引く。
+function l1ProbsFromScores(l1scores) {
+  var temp = typeof L1_TEMPERATURE === 'number' && L1_TEMPERATURE > 0 ? L1_TEMPERATURE : 15;
+  var w = typeof L1_COURSE_PRIOR_WEIGHT === 'number' ? L1_COURSE_PRIOR_WEIGHT : 0;
+  var logits = l1scores.map(function (s) {
+    var c = s.course >= 1 && s.course <= 6 ? s.course : s.boat;
+    return s.score / temp + (w ? w * (COURSE_LOG_PRIOR[c - 1] || 0) : 0);
+  });
+  var mx = Math.max.apply(null, logits);
+  var total = logits.reduce(function (a, z) {
+    return a + Math.exp(z - mx);
+  }, 0);
+  return logits.map(function (z) {
+    return Math.exp(z - mx) / total;
+  });
+}
+
+// 2026-11-30: L1 と L2 の混ぜ方（配列の同じ位置どうし）。最終の確率 = L1_BLEND_WEIGHT × L1 + (1 − L1_BLEND_WEIGHT) × L2。
+//   それまでは α = 300 / (300 + 端末の学習回数)（下限 0.05。番組表だけの予想は 600）で、入れたばかりの端末は L1 だけ、
+//   長く使うと L2 が 95% だった。L2 の最初の重みを当てはめた値にしたので（assets/app.js の L2_INIT_WEIGHTS）、
+//   初めから 0.05 に固定する。検証期間 (2026-10-01〜11-28) の logloss: 0 → 1.2045 / 0.05 → 1.2038 / 0.1 → 1.2038 /
+//   0.2 → 1.2052 / 1（L1 だけ）→ 1.3096。
+//   定数をここに置くのは、起動時に読む分 (critical) を増やさないため。worker の写しにも、このファイルごと入る。
+var L1_BLEND_WEIGHT = 0.05;
+function blendL1L2(l1probs, l2probs) {
+  return l1probs.map(function (p, i) {
+    return L1_BLEND_WEIGHT * p + (1 - L1_BLEND_WEIGHT) * l2probs[i];
+  });
 }
 
 // 風の区分 → 「向かい風」などの言葉（calm・不明は ''）
@@ -382,6 +426,7 @@ globalThis.seriesAdjustmentScore = seriesAdjustmentScore;
 globalThis.tideScore = tideScore;
 globalThis.windBucketKey = windBucketKey;
 globalThis.windScoreDelta = windScoreDelta;
+globalThis.windLogRatio = windLogRatio;
 globalThis.windBucketLabel = windBucketLabel;
 globalThis.previewRanks = previewRanks;
 globalThis.exhibitionTimeOf = exhibitionTimeOf;
@@ -395,3 +440,6 @@ globalThis.raceRunners = raceRunners;
 globalThis.raceFrames = raceFrames;
 globalThis.frameOfBoat = frameOfBoat;
 globalThis.previewWithoutBoats = previewWithoutBoats;
+globalThis.l1ProbsFromScores = l1ProbsFromScores;
+globalThis.blendL1L2 = blendL1L2;
+globalThis.L1_BLEND_WEIGHT = L1_BLEND_WEIGHT;

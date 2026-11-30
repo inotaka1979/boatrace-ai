@@ -17,7 +17,7 @@
 //   抜本対策 (共有 ESM import 化) は次次 PR の課題 (docs/architecture.md § 9)。
 //
 // 依存 (canonical / 他 bundle の globals):
-//   _getAppWorker / _appWorkerReqId / _appWorkerCallbacks (worker registration)
+//   _getAppWorker / _appWorkerReqId / _appWorkerCallbacks / _syncWorkerState (worker registration)
 //   resultData / programData / previewData / l2weights / _featureStats /
 //     l2trainStep / l2learnedKeys (state)
 //   L2_KEY_LIMIT (定数)
@@ -29,9 +29,49 @@
 
 'use strict';
 
+// 学習のキー（日付_場_R）に使う日付。programData の race_date、無ければ今日 (JST)。
+//   worker_predictor.js の batchLearnFromResults も同じ決め方（手書きの写し）。
+function _learnDateKey() {
+  try {
+    for (var s in programData) {
+      var stadiums = programData[s];
+      for (var r in stadiums) {
+        var pgm = stadiums[r];
+        if (pgm && pgm.race_date) return String(pgm.race_date).replace(/-/g, '');
+      }
+    }
+  } catch (_) {}
+  return jstYmd(0);
+}
+
+// まだ学習していない確定レースがあるか（下の学習のループと同じ条件で、最初の 1 件を探す）。
+function _hasUnlearnedResult(dateKey) {
+  for (var sid in resultData) {
+    var races = resultData[sid];
+    for (var rn in races) {
+      var race = races[rn];
+      if (!race || !race.isFinished || !race.results || !race.results.length) continue;
+      var prog = programData[sid] && programData[sid][rn];
+      if (!prog || !prog.boats || !Array.isArray(prog.boats)) continue;
+      var key = dateKey + '_' + sid + '_' + rn;
+      if (l2learnedKeys[key]) continue;
+      if (globalThis._dbAppliedKeys && globalThis._dbAppliedKeys[key]) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
 async function learnFromResultsViaWorker() {
   var w = _getAppWorker();
   if (!w || !resultData || !programData || !previewData) return null;
+  // 2026-11-30: 学習の前に、main の今の状態（選手 DB・場 DB・対戦成績など）を worker に送る。
+  //   worker が特徴量を作る時に使う DB は、sync_state で届いた分だけ。その回の最初の学習は、どの sync_state よりも
+  //   先に走るので（同期は、予想の保存・後追いの直前だけだった）、worker の DB は空のままで、選手のコース別成績・
+  //   直近の着順・場のコース別成績が「無い」特徴量で重みを動かしていた。予想の時は DB があるので、学習と予想で
+  //   特徴量の意味が食い違い、1 コースの艇を高く見すぎる重みになる（再生: 検証期間の logloss 1.21 → 1.37、
+  //   1 コースの確率 0.56 → 0.72。docs/history/2026-11-5.md）。
+  _syncWorkerState();
   return new Promise(function (resolve) {
     var reqId = ++_appWorkerReqId;
     _appWorkerCallbacks.set(reqId, function (msg) {
@@ -82,25 +122,17 @@ async function learnFromResultsViaWorker() {
 
 async function learnFromResults() {
   if (!resultData || !programData || !previewData) return;
+  // PB-1: 当日（programData の race_date）を学習キーの一部に採用
+  var dateKey = _learnDateKey();
+  // 2026-11-30: 新しく学習するレースが無ければ、何もしない。それまでは、画面を更新するたびに結果・番組表・展示を
+  //   まるごと worker へ送っていた（学習の前の状態の同期も足したので、要る時だけにする）。
+  if (!_hasUnlearnedResult(dateKey)) return;
   // PG-9: Worker 利用可能なら Worker 経由
   if (_getAppWorker()) {
     var workerResult = await learnFromResultsViaWorker();
     if (workerResult) return;
     // Worker 失敗時は main thread fallback (下に続く)
   }
-  // PB-1: 当日（programData の race_date）を学習キーの一部に採用
-  var dateKey = (function () {
-    try {
-      for (var s in programData) {
-        var stadiums = programData[s];
-        for (var r in stadiums) {
-          var pgm = stadiums[r];
-          if (pgm && pgm.race_date) return String(pgm.race_date).replace(/-/g, '');
-        }
-      }
-    } catch (_) {}
-    return jstYmd(0);
-  })();
   var learnedThisCall = 0;
   var iterCount = 0; // PE-9: yield カウンタ
   for (var sid in resultData) {

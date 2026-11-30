@@ -274,7 +274,7 @@ step "Post-deploy check of /racer-proxy (scripts/verify_racer_proxy.sh)" \
 # 選手ページのテストを別の日時でも走らせる（書いた日にだけ通るテストを残さない）。
 #   級の適用開始（1/1・7/1）の後、日付が変わる直前、過去の日付。
 step "Racer tests under other dates (no real-clock dependence)" \
-     "( for w in 2027-01-05T09:00:00+09:00 2027-07-02T23:55:00+09:00 2025-03-01T00:10:00+09:00; do for f in test_racer_fav.js test_racer_page.js test_racer_log.js test_tomorrow.js test_fav_notify.js test_fav_push.js test_push_worker.mjs test_push_crypto.mjs test_preview_weather.mjs test_preview_weather_app.js test_worker_serve_stale.mjs test_worker_programs_eve.mjs test_stadium_waiting.js test_race_name.js test_origin_guard.js test_venue_traits.js test_wind_score.js test_worker_protocol.js test_absent_boats.js test_absent_worker.mjs; do FAKE_NOW=\$w node -r ./scripts/tests/_fake_clock.js scripts/tests/\$f >/dev/null 2>&1 || { echo \"FAIL: \$f at \$w\"; exit 1; }; done; done )"
+     "( for w in 2027-01-05T09:00:00+09:00 2027-07-02T23:55:00+09:00 2025-03-01T00:10:00+09:00; do for f in test_racer_fav.js test_racer_page.js test_racer_log.js test_tomorrow.js test_fav_notify.js test_fav_push.js test_push_worker.mjs test_push_crypto.mjs test_preview_weather.mjs test_preview_weather_app.js test_worker_serve_stale.mjs test_worker_programs_eve.mjs test_stadium_waiting.js test_race_name.js test_origin_guard.js test_venue_traits.js test_wind_score.js test_worker_protocol.js test_absent_boats.js test_absent_worker.mjs test_l2_pretrained.js; do FAKE_NOW=\$w node -r ./scripts/tests/_fake_clock.js scripts/tests/\$f >/dev/null 2>&1 || { echo \"FAIL: \$f at \$w\"; exit 1; }; done; done )"
 # 2026-11-25: 意図した見た目の変更の申告（tests/e2e/vrt-baseline-request → VRT の baseline を自動で差し替える）
 step "VRT baseline request (scripts/vrt_request.sh)" \
      "python3 -m unittest scripts.tests.test_vrt_request -v"
@@ -360,6 +360,14 @@ step "Absent boats: worker (is-miss on the official page -> racer_absent)" \
      "node scripts/tests/test_absent_worker.mjs"
 step "Absent boats: scrapers (racelist / beforeinfo / archive)" \
      "python3 -m unittest scripts.tests.test_absent_scrapers"
+
+# 2026-11-30: 学習の層 (L2) の最初の重みを当てはめた値に / 平均 ST・風の表を特徴量に / L1 との混ぜ方を固定 /
+#   L1 の確率の式を 1 か所に / 端末の学習（学習率・worker への同期・対戦成績の順番）/ 保存の移行 v7
+step "L2 pretrained weights / avg ST + wind table features / blend / on-device learning / schema v7" \
+     "node scripts/tests/test_l2_pretrained.js"
+#   その重みを当てはめる道具（scripts/fit_l2_weights.mjs: 特徴量を作る → 条件付きロジット → 記録からの集計）
+step "L2 weight fitting tool (features / conditional logit / eval)" \
+     "node scripts/tests/test_fit_l2_weights.mjs"
 
 # 9g2x) 今節成績(racedata)が空のまま一日ロックされない
 step "racedata empty lock-in guard (今節成績)" \

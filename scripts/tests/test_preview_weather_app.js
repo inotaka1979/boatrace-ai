@@ -266,12 +266,21 @@ t('学習の特徴量（向かい風 × コース）も同じ範囲', () => {
   const boat = { racer_boat_number: 1, racer_number: 4444, racer_class_number: 1, racer_national_top_1_percent: 5.5, racer_assigned_motor_top_2_percent: 38 };
   const pvb = { racer_course_number: 1, racer_start_timing: 0.13, racer_tilt_adjustment: -0.5 };
   const base = ctx.getL2Features(boat, pvb, { wind_speed: 10, wind_direction: 0 }, 0, 0, '01');
-  assert.strictEqual(base.length, 24);
+  assert.strictEqual(base.length, 26);
+  const iWC = ctx.FEATURE_PIPELINE.findIndex((f) => f.name === 'windCourse');
+  const iWT = ctx.FEATURE_PIPELINE.findIndex((f) => f.name === 'windTable');
+  assert.strictEqual(iWC, 5); assert.strictEqual(iWT, 25);
   for (let n = 0; n <= 18; n++) {
     const f = ctx.getL2Features(boat, pvb, { wind_speed: 10, wind_direction: n }, 0, 0, '01');
-    const changed = f.some((v, i) => v !== base[i]);
-    assert.strictEqual(changed, ctx.isHeadWind(n), '番号 ' + n);
-    if (changed) assert.strictEqual(f[5], -1, '1 コース・向かい風 10m の特徴量');
+    // 向かい風 × コース（windCourse）は、向かい風の番号の時だけ変わる
+    assert.strictEqual(f[iWC] !== base[iWC], ctx.isHeadWind(n), '番号 ' + n);
+    if (ctx.isHeadWind(n)) assert.strictEqual(f[iWC], -1, '1 コース・向かい風 10m の特徴量');
+    // 2026-11-30: 風の表（windTable）は、採点と同じ区分で引く（番号 1〜17 のうち区分のある向き。0・18 は気象なしの扱い）
+    const key = ctx.windBucketKey(10, n);
+    assert.strictEqual(f[iWT], key ? ctx.windLogRatio('01', 10, n, 1) : 0, '風の表 番号 ' + n);
+    assert.strictEqual(f[iWT] !== 0, !!key, '風の表 番号 ' + n + '（区分 ' + key + '）');
+    // この 2 つのほかは、風向では変わらない
+    f.forEach((v, i) => { if (i !== iWC && i !== iWT) assert.strictEqual(v, base[i], '番号 ' + n + ' で特徴量 ' + i + ' が変わった'); });
   }
 });
 t('worker が持つ判定は、アプリのものと同じ（番号 0〜18）', () => {
@@ -444,7 +453,11 @@ t('採点: どちらの欄名でも同じ予想になる。1.0kg 以上で減点
   assert.deepStrictEqual(plain(u.marks), plain(w.marks), '欄の名前で予想が変わる');
   assert.strictEqual(markOf(none, 5).course, 5);
   for (const r of [w, u]) {
-    assert.ok(markOf(r, 5).prob < markOf(none, 5).prob, '5 号艇が減点されていない');
+    // 減点は採点 (L1) の点数に付く。2026-11-30 から最終の確率は L2 が 95% で、L2 の調整重量の重みは当てはめた結果
+    //   ほぼ 0（+0.04 ± 0.10）なので、確率の上げ下げは見ない（それまでは L1 だけだったので、確率が下がっていた）。
+    assert.ok(markOf(r, 5).score < markOf(none, 5).score, '5 号艇が減点されていない');
+    assert.ok(markOf(r, 2).score < markOf(none, 2).score, '2 号艇が減点されていない');
+    assert.strictEqual(markOf(r, 1).score, markOf(none, 1).score, '調整重量の無い 1 号艇の点数が変わった');
     assert.ok(markOf(r, 5).risks.some((x) => x === '調整重量+1.5kg(アウト不利)'), JSON.stringify(markOf(r, 5).risks));
     assert.ok(markOf(r, 2).risks.some((x) => x === '調整重量+1.0kg'), JSON.stringify(markOf(r, 2).risks));
   }

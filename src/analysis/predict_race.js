@@ -148,19 +148,8 @@ function predictRace(sid, raceNum) {
   });
 
   // 2026-11-20: 温度とコース事前分布の重みを定数化（L1_TEMPERATURE の説明を参照）。
-  var _l1T = typeof L1_TEMPERATURE === 'number' && L1_TEMPERATURE > 0 ? L1_TEMPERATURE : 15;
-  var _l1B = typeof L1_COURSE_PRIOR_WEIGHT === 'number' ? L1_COURSE_PRIOR_WEIGHT : 0;
-  var l1logits = l1scores.map(function (s) {
-    var c = s.course >= 1 && s.course <= 6 ? s.course : s.boat;
-    return s.score / _l1T + (_l1B ? _l1B * (COURSE_LOG_PRIOR[c - 1] || 0) : 0);
-  });
-  var _l1max = Math.max.apply(null, l1logits);
-  var l1total = l1logits.reduce(function (a, z) {
-    return a + Math.exp(z - _l1max);
-  }, 0);
-  var l1probs = l1logits.map(function (z) {
-    return Math.exp(z - _l1max) / l1total;
-  });
+  // 2026-11-30: 式は score_helpers.js の l1ProbsFromScores（番組表だけの予想 predict_program.js と同じ関数）。
+  var l1probs = l1ProbsFromScores(l1scores);
 
   // 2026-11-29: 展示 ST の順位は previewRanks（score_helpers.js）で決める。4 艇分そろっていない時は順位なし
   //   （全艇 5 = 番組表だけの予想と同じ扱い）。展示が届く前のレースで、1 号艇が毎回「ST 1 位」になっていた。
@@ -225,32 +214,18 @@ function predictRace(sid, raceNum) {
     }
   }
 
-  // PB-8 / S-01 FIX (2026-07-26): Bayesian shrinkage で L1/L2 融合比を連続化。
-  //   α = N0 / (N0 + n)  ─ n=0 なら α=1（L1 のみ）、n→∞ で α→0（L2 のみ）。
-  //   旧実装は分母に racerDB のキー数（登録選手数 ≈1,625）を使っており、L2 の
-  //   学習量と無関係な定数（α≈0.156）に貼り付いていた → L1 (435 行) の寄与が
-  //   16% に固定。Bayesian shrinkage の n は「L2 が何サンプル学習したか」=
-  //   l2trainStep が正しい。新規ユーザーは n=0 → α=1 (L1 のみ) から始まり、
-  //   学習が進むほど L2 に寄る（PB-8 の当初設計意図）。
-  //   定数は critical bundle 予算（TUNING は critical 側で満杯）を守るため rest
-  //   側の本モジュールに置く。将来 TUNING.BLEND が定義されればそれを優先する。
-  var _BLEND =
-    typeof TUNING !== 'undefined' && TUNING.BLEND ? TUNING.BLEND : { N0_PRERACE: 300, ALPHA_MIN: 0.05, ALPHA_MAX: 1.0 };
-  var _n = typeof l2trainStep === 'number' && Number.isFinite(l2trainStep) && l2trainStep > 0 ? l2trainStep : 0;
-  var alpha = _BLEND.N0_PRERACE / (_BLEND.N0_PRERACE + _n);
-  if (alpha < _BLEND.ALPHA_MIN) alpha = _BLEND.ALPHA_MIN;
-  if (alpha > _BLEND.ALPHA_MAX) alpha = _BLEND.ALPHA_MAX;
-  var beta = 1 - alpha;
+  // 2026-11-30: L1 と L2 を混ぜる（score_helpers.js の blendL1L2。割合は定数 L1_BLEND_WEIGHT = 0.05）。
+  //   それまでは α = 300 / (300 + l2trainStep)（下限 0.05）で、端末の学習回数が少ないうちは L1 が主だった
+  //   （入れたばかり = L1 だけ）。L2 の最初の重みを当てはめた値にしたので、学習回数に依らず同じ割合にする。
+  var mixed = blendL1L2(l1probs, l2probs);
 
   var finalProbs = boats.map(function (b) {
     var l1s = l1scores.find(function (s) {
       return s.boat === b.racer_boat_number;
     });
-    var idx = boats.indexOf(b);
-    var fp = alpha * l1probs[idx] + beta * l2probs[idx];
     return {
       boat: b.racer_boat_number,
-      prob: fp,
+      prob: mixed[boats.indexOf(b)],
       score: l1s.score,
       course: l1s.course,
       etRank: l1s.etRank,

@@ -107,9 +107,12 @@ t('温度に比例する（score ÷ 温度 が logit なので、1 着率の動�
   near(c.windScoreDelta(12, 5, 13, 1), d25 * 2);
   assert.ok(d25 !== 0);
 });
-t('温度が読めない時の既定値は 15（score を確率にする predict_race.js と同じ値）', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'src', 'analysis', 'predict_race.js'), 'utf8');
-  assert.ok(src.includes("typeof L1_TEMPERATURE === 'number' && L1_TEMPERATURE > 0 ? L1_TEMPERATURE : 15;"), 'predict_race.js の既定値が変わった');
+t('温度が読めない時の既定値は 15（score を確率にする l1ProbsFromScores と同じ値）', () => {
+  // 2026-11-30: score → 確率の式は score_helpers.js の l1ProbsFromScores に移った（予想と、番組表だけの予想が同じ関数を使う）。
+  //   同じファイルの windScoreDelta と、同じ既定値の式が 2 か所にある。
+  const src = fs.readFileSync(path.join(ROOT, 'src', 'analysis', 'score_helpers.js'), 'utf8');
+  const expr = "typeof L1_TEMPERATURE === 'number' && L1_TEMPERATURE > 0 ? L1_TEMPERATURE : 15;";
+  assert.strictEqual(src.split(expr).length - 1, 2, 'score_helpers.js の既定値の式（windScoreDelta と l1ProbsFromScores）が変わった');
   const v = TABLE[12][BUCKETS.indexOf('head5')][0];
   for (const bad of [0, -5, undefined, null, '25', NaN]) {
     const c = makeCtx();
@@ -277,16 +280,35 @@ t('気象が届いていない（weather が無い / 風向の番号 0）: 風�
   }
 });
 t('1 着確率: 向かい風 5m・追い風 5m のどちらでも 1 号艇は下がる。追い風は 2 号艇、向かい風は 4〜6 号艇が上がる', () => {
-  const head = predictKonsen({ wind_speed: 5, wind_direction: 13 });
-  const tail = predictKonsen({ wind_speed: 5, wind_direction: 5 });
+  // 波高は NO_WX と同じ 0 にそろえる（2026-11-30 から最終の確率は L2 が主で、L2 には波 × コースの特徴量がある。
+  //   波高が違うと、風だけの比べ方にならない）。
+  const head = predictKonsen({ wind_speed: 5, wind_direction: 13, wave_height: 0 });
+  const tail = predictKonsen({ wind_speed: 5, wind_direction: 5, wave_height: 0 });
   const p = (r, b) => r.by[b].prob;
   assert.ok(p(head, 1) < p(NO_WX, 1) - 0.005, 'head ' + p(head, 1) + ' / none ' + p(NO_WX, 1));
   assert.ok(p(tail, 1) < p(NO_WX, 1) - 0.005, 'tail ' + p(tail, 1) + ' / none ' + p(NO_WX, 1));
   assert.ok(p(tail, 2) > p(NO_WX, 2), '追い風の 2 号艇');
   for (const b of [4, 5, 6]) assert.ok(p(head, b) > p(NO_WX, b), '向かい風の ' + b + ' 号艇');
   // 風の弱い日は、気象が届く前（場の平均）より 1 号艇が少し上がる
-  const calm = predictKonsen({ wind_speed: 1, wind_direction: 17 });
-  assert.ok(p(calm, 1) > p(NO_WX, 1) && p(calm, 1) < p(NO_WX, 1) + 0.03, 'calm ' + p(calm, 1));
+  const calm = predictKonsen({ wind_speed: 1, wind_direction: 17, wave_height: 0 });
+  assert.ok(p(calm, 1) > p(NO_WX, 1) && p(calm, 1) < p(NO_WX, 1) + 0.03, 'calm ' + p(calm, 1) + ' / none ' + p(NO_WX, 1));
+});
+// 2026-11-30: 最終の確率は L2 が 95%。風の表は L2 の特徴量 windTable にも入っているので、風の向きで確率が動く。
+//   L1 の採点だけに入っていた時は、L2 が主になると風の表がほとんど効かなくなる（L1 の 5% 分だけ）。
+t('風の表は L2 にも入っている: 表の値を 0 にした L2 では、風で確率がほとんど動かない', () => {
+  const p = (r, b) => r.by[b].prob;
+  const noTable = (c) => { c.windLogRatio = () => 0; };
+  const head = predictKonsen({ wind_speed: 5, wind_direction: 13, wave_height: 0 });
+  const headL1only = predictKonsen({ wind_speed: 5, wind_direction: 13, wave_height: 0 }, noTable);
+  const drop = p(NO_WX, 1) - p(head, 1), dropL1only = p(NO_WX, 1) - p(headL1only, 1);
+  assert.ok(drop > 0.005, '向かい風 5m で 1 号艇が下がらない: ' + drop);
+  // L2 の風の表を外すと、残るのは L1 の 5% 分と、向かい風 × コース (windCourse) の分
+  assert.ok(dropL1only < drop * 0.6, 'L2 の風の表を外しても同じだけ下がる: ' + dropL1only + ' / ' + drop);
+  // 追い風は windCourse が効かない（向かい風だけの特徴量）ので、L2 の風の表を外すと、ほとんど動かなくなる
+  const tail = predictKonsen({ wind_speed: 5, wind_direction: 5, wave_height: 0 });
+  const tailL1only = predictKonsen({ wind_speed: 5, wind_direction: 5, wave_height: 0 }, noTable);
+  const dT = p(NO_WX, 1) - p(tail, 1), dT0 = p(NO_WX, 1) - p(tailL1only, 1);
+  assert.ok(dT > 0.005 && dT0 < dT * 0.25, '追い風: ' + dT + ' / 表なし ' + dT0);
 });
 
 section('[理由・リスクの文: 動きの大きい所だけ]');
@@ -564,7 +586,7 @@ async function learnRanks() {
   c.l2weights = Array.from(c.L2_INIT_WEIGHTS);
   c.l2trainStep = 0;
   c.l2learnedKeys = {};
-  c._featureStats = { mean: new Array(24).fill(0), m2: new Array(24).fill(0), n: 0 };
+  c._featureStats = { mean: new Array(c.FEATURE_DIM).fill(0), m2: new Array(c.FEATURE_DIM).fill(0), n: 0 };
   c._getAppWorker = () => null;
   const calls = [];
   const orig = c.getL2Features;

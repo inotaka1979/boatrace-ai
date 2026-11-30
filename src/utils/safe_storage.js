@@ -14,7 +14,7 @@
 
 'use strict';
 
-const FEATURE_DIM = 24; // v2 (2026-05-24): 12 → 24 拡張
+const FEATURE_DIM = 26; // v2 (2026-05-24): 12 → 24 拡張 / v3 (2026-11-30): 平均 ST と風の表を足して 26
 const ERROR_BUF_MAX = 100;
 
 // P1-C3: localStorage キー正規一覧（参照用カタログ）
@@ -309,7 +309,15 @@ function reportError(payload) {
 //   起動時に boot から `_runMigrations()` を呼び、CURRENT_SCHEMA まで段階適用する。
 //   各 migration は idempotent（多重実行しても無害）に書くこと。
 const SCHEMA_KEY = 'boatrace_schema_version';
-const CURRENT_SCHEMA = 6;
+// 保存してある値を、キーごと消す（1 つ失敗しても残りは消す）
+function _lsRemoveAll(keys) {
+  keys.forEach(function (k) {
+    try {
+      localStorage.removeItem(k);
+    } catch (_) {}
+  });
+}
+const CURRENT_SCHEMA = 7;
 const MIGRATIONS = {
   // v1→v2: P0-3 で追加した kpiMode のデフォルト値を settings に流し込む
   2: function () {
@@ -387,16 +395,22 @@ const MIGRATIONS = {
   //   保存済みの校正 (Platt / 場別 Platt / isotonic) は旧 L1 の確率に当てはめたもので、新しい確率に
   //   掛けるとかえって歪む。identity に戻し、新モデルの予想 (model_v=2) が溜まってから当てはめ直す。
   5: function () {
-    ['boatrace_platt', 'boatrace_platt_perstadium', 'boatrace_isotonic', 'boatrace_calib_method'].forEach(function (k) {
-      try {
-        localStorage.removeItem(k);
-      } catch (_) {}
-    });
+    _lsRemoveAll(['boatrace_platt', 'boatrace_platt_perstadium', 'boatrace_isotonic', 'boatrace_calib_method']);
   },
   // v5→v6 (2026-11-29): 風の採点を表に置き換え、展示が届く前の 1 号艇への加点を直した (MODEL_VERSION 3)。
   //   保存済みの校正は、直す前の確率に当てはめたものなので、v5 と同じく消す（model_v=3 の予想が溜まってから当てはめ直す）。
   6: function () {
     MIGRATIONS[5]();
+  },
+  // v6→v7 (2026-11-30): 学習の層 (L2) の最初の重みを、過去のレースで当てはめた値に替えた (MODEL_VERSION 4)。
+  //   端末に保存してある重みは消し、配った重みから学習をやり直す（学習回数・特徴量の統計も 0 から）。理由:
+  //     - 特徴量が 24 → 26 個になった（平均 ST・風の表）。
+  //     - それまでの端末の学習は、Web Worker に選手 DB が届く前に走ることがあり、その時は選手のコース別成績などが
+  //       空のまま重みを動かしていた（1 コースの艇を高く見すぎる重みになる。docs/history/2026-11-5.md）。
+  //   校正も、直す前の確率に当てはめたものなので消す（v5 と同じ）。学習済みのレースの控え (boatrace_learned) は残す。
+  7: function () {
+    MIGRATIONS[5]();
+    _lsRemoveAll(['boatrace_weights', 'boatrace_trainstep', 'boatrace_featurestats']);
   },
 };
 function _runMigrations() {

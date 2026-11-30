@@ -37,7 +37,9 @@ function l1Probs(ctx) {
     oddsData: { odds: [] }, racerDB: {}, stadiumDB: {}, l2trainStep: 0,
     settings: { betCount3: '10', betCount2: '5', betMethod: 'prob' },
   });
-  // L2 を無効化して L1 だけを見る（α=1）
+  // L1 だけを見る。2026-11-30 から L1 と L2 の割合は定数（0.05 : 0.95。score_helpers.js の blendL1L2）なので、
+  //   混ぜる関数を「L1 をそのまま返す」に差し替える（それまでは l2trainStep = 0 で α = 1 だった）。
+  ctx.blendL1L2 = (l1) => l1.slice();
   let captured = null;
   const origSoft = ctx.l2Predict;
   ctx.l2Predict = (f) => origSoft(f);
@@ -51,10 +53,12 @@ function l1Probs(ctx) {
 }
 
 console.log('[L1 確率変換]');
-t('既定値は当てはめ結果 (T=25, 重み 0.6)', () => {
+// 2026-11-30: 重みは 0.6 → 0.3。0.6 は選手のコース別成績が空の状態での当てはめで、本番（期別成績が入る）では
+//   1 コースの艇を 0.69 と見ていた（実際 0.55）。本番と同じ DB で当てはめ直した値（docs/BACKTEST.md）。
+t('既定値は当てはめ結果 (T=25, 重み 0.3)', () => {
   const ctx = makeCtx();
   assert.strictEqual(ctx.L1_TEMPERATURE, 25);
-  assert.strictEqual(ctx.L1_COURSE_PRIOR_WEIGHT, 0.6);
+  assert.strictEqual(ctx.L1_COURSE_PRIOR_WEIGHT, 0.3);
 });
 t('温度・重みを変えると L1 の確率が式どおりに変わる（重み 0・T=15 で従来の exp(score/15)）', () => {
   const ctx = makeCtx();
@@ -63,10 +67,20 @@ t('温度・重みを変えると L1 の確率が式どおりに変わる（重�
   const a = l1Probs(ctx);
   const z = a.scores.map((s) => Math.exp(s.score / 15));
   const tot = z.reduce((x, y) => x + y, 0);
-  // predictRace の marks は L1/L2 融合 + 校正後なので、L1 の式は予測の中間値で直接確認する
-  const src = fs.readFileSync(path.join(ROOT, 'src', 'analysis', 'predict_race.js'), 'utf8');
-  assert.ok(/s\.score \/ _l1T \+ \(_l1B \? _l1B \* \(COURSE_LOG_PRIOR\[c - 1\]/.test(src), '式が変わっている');
+  // L1 だけの確率（F/L 持ちのいないレース・校正なし）が、従来の式 exp(score/15) と一致する
   assert.ok(tot > 0 && a.scores.length === 6);
+  a.scores.forEach((sc, i) => {
+    const m = a.marks.find((x) => x.boat === sc.boat);
+    assert.ok(Math.abs(m.prob - z[i] / tot) < 1e-9, sc.boat + ' 号艇: ' + m.prob + ' / ' + z[i] / tot);
+  });
+  // 式は score_helpers.js の l1ProbsFromScores の 1 か所（予想と、番組表だけの予想が同じ関数を使う）
+  const src = fs.readFileSync(path.join(ROOT, 'src', 'analysis', 'score_helpers.js'), 'utf8');
+  assert.ok(/s\.score \/ temp \+ \(w \? w \* \(COURSE_LOG_PRIOR\[c - 1\]/.test(src), '式が変わっている');
+  for (const f of ['predict_race.js', 'predict_program.js']) {
+    const ps = fs.readFileSync(path.join(ROOT, 'src', 'analysis', f), 'utf8');
+    assert.ok(ps.includes('var l1probs = l1ProbsFromScores(l1scores);'), f + ' が l1ProbsFromScores を使っていない');
+    assert.ok(!/Math\.exp\(s\.score \/ 15\)/.test(ps), f + ' に以前の式が残っている');
+  }
 });
 t('コース事前分布の重みを上げると 1 コースの確率が上がる', () => {
   const lo = makeCtx(); lo.L1_COURSE_PRIOR_WEIGHT = 0;
@@ -77,17 +91,18 @@ t('コース事前分布の重みを上げると 1 コースの確率が上が�
 t('worker にも同じ値が転記される', () => {
   const w = fs.readFileSync(path.join(ROOT, 'assets', 'worker_predictor.js'), 'utf8');
   assert.ok(/^var L1_TEMPERATURE = 25;/m.test(w));
-  assert.ok(/^var L1_COURSE_PRIOR_WEIGHT = 0\.6;/m.test(w));
-  assert.ok(/^var MODEL_VERSION = 3;/m.test(w));
+  assert.ok(/^var L1_COURSE_PRIOR_WEIGHT = 0\.3;/m.test(w));
+  assert.ok(/^var MODEL_VERSION = 4;/m.test(w));
 });
 
 console.log('[l2Predict のコース事前分布]');
 t('進入が枠番と違うとき、事前分布はコースで引く', () => {
   const ctx = makeCtx();
-  ctx.l2weights = new Array(24).fill(0);
-  ctx._featureStats = { n: 0, mean: new Array(24).fill(0), m2: new Array(24).fill(1) };
+  const DIM = ctx.FEATURE_DIM;
+  ctx.l2weights = new Array(DIM).fill(0);
+  ctx._featureStats = { n: 0, mean: new Array(DIM).fill(0), m2: new Array(DIM).fill(1) };
   // 枠番 1..6 の艇が、2 号艇 = 1 コース / 1 号艇 = 2 コースに入れ替わった
-  const f = (course) => { const v = new Array(24).fill(0); v[3] = course / 6; return v; };
+  const f = (course) => { const v = new Array(DIM).fill(0); v[3] = course / 6; return v; };
   const p = ctx.l2Predict([f(2), f(1), f(3), f(4), f(5), f(6)]);
   assert.ok(p[1] > p[0] * 2, '1 コース (2 号艇) が最上位になっていない: ' + p.map((x) => x.toFixed(3)).join(','));
 });
@@ -97,46 +112,49 @@ t('backfilled と旧モデルの予想は校正に使わない', () => {
   const ctx = makeCtx();
   const mk = (extra) => Object.assign({ actual: [1, 2, 3], raw_probs: [1, 2, 3, 4, 5, 6].map((b) => ({ boat: b, prob: b === 1 ? 0.5 : 0.1 })) }, extra);
   const n = Math.max(ctx.TUNING.PREDICTION.PLATT_MIN_SAMPLES, 50);
-  const cur = Array.from({ length: n }, () => mk({ model_v: 3 }));
+  const cur = Array.from({ length: n }, () => mk({ model_v: 4 }));
   assert.ok(ctx._extractPlattPairs(cur).length > 0, '現行モデルの予想が使われない');
   assert.strictEqual(ctx._extractPlattPairs(cur.map((h) => Object.assign({}, h, { backfilled: true }))).length, 0, 'backfilled を使った');
   assert.strictEqual(ctx._extractPlattPairs(cur.map((h) => Object.assign({}, h, { model_v: undefined }))).length, 0, '旧モデルを使った');
   // 2026-11-29: 風の採点と、展示が届く前の加点を直す前の予想 (model_v = 2) も使わない
   assert.strictEqual(ctx._extractPlattPairs(cur.map((h) => Object.assign({}, h, { model_v: 2 }))).length, 0, 'model_v = 2 を使った');
+  // 2026-11-30: L2 の重み・混ぜ方を直す前の予想 (model_v = 3) も使わない
+  assert.strictEqual(ctx._extractPlattPairs(cur.map((h) => Object.assign({}, h, { model_v: 3 }))).length, 0, 'model_v = 3 を使った');
 });
 t('履歴の予想に model_v が記録される', () => {
   const ctx = makeCtx();
   const f = ctx._predFields({ marks: [{ boat: 1, prob: 0.5, probRaw: 0.5 }], trifecta: [], exacta: [] });
-  assert.strictEqual(f.model_v, 3);
-  assert.strictEqual(ctx.MODEL_VERSION, 3);
+  assert.strictEqual(f.model_v, 4);
+  assert.strictEqual(ctx.MODEL_VERSION, 4);
 });
 const CALIB_KEYS = ['boatrace_platt', 'boatrace_platt_perstadium', 'boatrace_isotonic', 'boatrace_calib_method'];
-t('schema v5 migration で旧校正をリセット（v4 の端末は v6 まで進む）', () => {
+t('schema v5 migration で旧校正をリセット（v4 の端末は v7 まで進む）', () => {
   const ctx = makeCtx();
-  assert.strictEqual(ctx.CURRENT_SCHEMA, 6);
+  assert.strictEqual(ctx.CURRENT_SCHEMA, 7);
   CALIB_KEYS.forEach((k) => ctx.localStorage.setItem(k, '{"a":1}'));
   ctx.localStorage.setItem('boatrace_schema_version', '4');
   ctx._runMigrations();
   CALIB_KEYS.forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), null, k));
-  assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '6');
+  assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '7');
 });
 // 2026-11-29 (MODEL_VERSION 3): 保存済みの校正は、直す前の確率（展示が届く前のレースで 1 号艇が高く出ていた）に
-//   当てはめたものなので、v5 の端末でも消す。学習済みの重み・履歴・設定は消さない。
-t('schema v6 migration: v5 の端末の校正を消す。ほかの保存は残す', () => {
+//   当てはめたものなので、v5 の端末でも消す。履歴・設定は消さない。
+// 2026-11-30 (MODEL_VERSION 4): v7 で、学習済みの重みも消す（test_l2_pretrained.js）。校正も、もう一度消す。
+t('schema v6・v7 migration: v5 の端末の校正を消す。履歴・設定・お気に入りは残す', () => {
   const ctx = makeCtx();
-  const keep = { boatrace_weights: '[1,2,3]', boatrace_history: '[{"a":1}]', boatrace_settings: '{"betCount3":4}', boatrace_fav_racers: '[4444]' };
+  const keep = { boatrace_history: '[{"a":1}]', boatrace_settings: '{"betCount3":4}', boatrace_fav_racers: '[4444]' };
   CALIB_KEYS.forEach((k) => ctx.localStorage.setItem(k, '{"a":1}'));
   Object.keys(keep).forEach((k) => ctx.localStorage.setItem(k, keep[k]));
   ctx.localStorage.setItem('boatrace_schema_version', '5');
   ctx._runMigrations();
   CALIB_KEYS.forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), null, k));
   Object.keys(keep).forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), keep[k], k));
-  assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '6');
+  assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '7');
 });
-t('schema v6 の端末では、もう消さない（当てはめ直した校正を起動のたびに消さない）', () => {
+t('schema v7 の端末では、もう消さない（当てはめ直した校正を起動のたびに消さない）', () => {
   const ctx = makeCtx();
   CALIB_KEYS.forEach((k) => ctx.localStorage.setItem(k, '{"a":1}'));
-  ctx.localStorage.setItem('boatrace_schema_version', '6');
+  ctx.localStorage.setItem('boatrace_schema_version', '7');
   ctx._runMigrations();
   CALIB_KEYS.forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), '{"a":1}', k));
 });

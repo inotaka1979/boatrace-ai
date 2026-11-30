@@ -4,7 +4,9 @@
 // 朝段階の予想。直前予想 (src/analysis/predict_race.js の predictRace) と
 // 分離されている理由:
 //   - 番組予想は preview / weather / 展示タイム / ST を持たない
-//   - スコア構成が異なる (L1 のみ、L2 はスタート展示を要求するため未使用)
+//   - 採点 (L1) に展示・気象を渡さない。L2 は、展示の無い特徴量（順位なし）で同じ重みを使う
+//   - 2026-11-30: 点数 → 確率の式と、L1・L2 の混ぜ方は predict_race.js と同じ（score_helpers.js の
+//     l1ProbsFromScores / blendL1L2）。それまでは exp(score / 15)（コースの事前分布なし）と、別の混ぜ方だった。
 //   - レース時刻が近づくと predictRace が上書きする
 //
 // build/build.mjs が IIFE bundle して assets/app.js の
@@ -56,12 +58,7 @@ function predictRaceProgram(sid, raceNum) {
     l1scores.push(s);
   });
 
-  var l1total = l1scores.reduce(function (a, s) {
-    return a + Math.exp(s.score / 15);
-  }, 0);
-  var l1probs = l1scores.map(function (s) {
-    return Math.exp(s.score / 15) / l1total;
-  });
+  var l1probs = l1ProbsFromScores(l1scores);
 
   // Layer2（展示なしの特徴量）
   var features6 = boats.map(function (b) {
@@ -70,34 +67,23 @@ function predictRaceProgram(sid, raceNum) {
     });
     // 欠場のあるレースは、枠を進入として渡す（predict_race.js と同じ）
     var pvL2 = frames ? previewBoatWithFrame(null, b.racer_boat_number, frames[b.racer_boat_number]) : null;
-    return getL2Features(b, pvL2, null, l1s ? l1s.etRank : 5, 5, sid);
+    // 2026-11-30: extras（レース内の相対の特徴量 = モーターの順位など）を、予想 predict_race.js・学習 learning.js と
+    //   同じく渡す。渡さないと、その項目が定数になり、当てはめた重みと合わない。
+    return getL2Features(b, pvL2, null, l1s ? l1s.etRank : 5, 5, sid, { allBoats: boats });
   });
   var l2probs = l2Predict(features6);
 
-  // PB-8 / S-01 FIX (2026-07-26): Bayesian shrinkage。番組予想は展示情報なしの
-  //   ため L1 比率高め (N0=600)。旧実装は分母に racerDB のキー数を使っており
-  //   L2 学習量と無関係な定数に固定されていた。n = l2trainStep（L2 の実学習量）
-  //   を分母にするのが正しい。詳細は predict_race.js の同修正コメント参照。
-  var _BLEND =
-    typeof TUNING !== 'undefined' && TUNING.BLEND ? TUNING.BLEND : { N0_PROGRAM: 600, ALPHA_MIN: 0.05, ALPHA_MAX: 1.0 };
-  var _n0 = _BLEND.N0_PROGRAM != null ? _BLEND.N0_PROGRAM : 600;
-  var _n = typeof l2trainStep === 'number' && Number.isFinite(l2trainStep) && l2trainStep > 0 ? l2trainStep : 0;
-  var alpha = _n0 / (_n0 + _n);
-  var _amin = _BLEND.ALPHA_MIN != null ? _BLEND.ALPHA_MIN : 0.05;
-  var _amax = _BLEND.ALPHA_MAX != null ? _BLEND.ALPHA_MAX : 1.0;
-  if (alpha < _amin) alpha = _amin;
-  if (alpha > _amax) alpha = _amax;
-  var beta = 1 - alpha;
+  // 2026-11-30: L1 と L2 の混ぜ方は predict_race.js と同じ（score_helpers.js の blendL1L2）。
+  //   それまでは α = 600 / (600 + l2trainStep)（下限 0.05）。
+  var mixed = blendL1L2(l1probs, l2probs);
 
   var finalProbs = boats.map(function (b) {
     var l1s = l1scores.find(function (s) {
       return s.boat === b.racer_boat_number;
     });
-    var idx = boats.indexOf(b);
-    var fp = alpha * l1probs[idx] + beta * l2probs[idx];
     return {
       boat: b.racer_boat_number,
-      prob: fp,
+      prob: mixed[boats.indexOf(b)],
       score: l1s.score,
       course: l1s.course,
       reasons: l1s.reasons,

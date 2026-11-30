@@ -338,6 +338,9 @@ t('escText が document 無しで実 DOM と同じ結果を返す', () => {
 });
 
 // learnFromResults は async なので最後にまとめて await する
+// 特徴量の統計の初期値（次元は FEATURE_DIM。2026-11-30 に 24 → 26）
+const FEATURE_DIM_NOW = makeCtx().FEATURE_DIM;
+const freshStats = () => ({ mean: new Array(FEATURE_DIM_NOW).fill(0), m2: new Array(FEATURE_DIM_NOW).fill(0), n: 0 });
 console.log('[worker ≡ main: 学習 (batch_learn ≡ learnFromResults)]');
 async function learnEquivalence() {
   const programData = {}, previewData = {}, resultData = {};
@@ -351,7 +354,6 @@ async function learnEquivalence() {
       isFinished: true, results: order.map((b, i) => ({ place: i + 1, racer_boat_number: b })),
     };
   }
-  const freshStats = () => ({ mean: new Array(24).fill(0), m2: new Array(24).fill(0), n: 0 });
 
   const m = makeCtx();
   const init = vm.runInContext('L2_INIT_WEIGHTS.slice()', m);
@@ -386,7 +388,6 @@ async function learnEquivalenceWithoutExhibition() {
     const order = [win].concat([1, 2, 3, 4, 5, 6].filter((b) => b !== win));
     (resultData[sid] = resultData[sid] || {})[rn] = { isFinished: true, results: order.map((b, i) => ({ place: i + 1, racer_boat_number: b })) };
   }
-  const freshStats = () => ({ mean: new Array(24).fill(0), m2: new Array(24).fill(0), n: 0 });
   const m = makeCtx();
   const init = vm.runInContext('L2_INIT_WEIGHTS.slice()', m);
   Object.assign(m, { programData, previewData, resultData, l2weights: init.slice(), l2trainStep: 0, l2learnedKeys: {}, _featureStats: freshStats() });
@@ -413,7 +414,6 @@ async function learnEquivalenceAbsent(withPreviews) {
   const today = TODAY_ISO();
   const idx = makeCtx();
   const resultData = JSON.parse(JSON.stringify(idx.indexResults({ results: ABSENT_FX.results.map((r) => Object.assign(JSON.parse(JSON.stringify(r)), { race_date: today })) })));
-  const freshStats = () => ({ mean: new Array(24).fill(0), m2: new Array(24).fill(0), n: 0 });
   const m = makeCtx();
   const init = vm.runInContext('L2_INIT_WEIGHTS.slice()', m);
   Object.assign(m, { programData, previewData, resultData, l2weights: init.slice(), l2trainStep: 0, l2learnedKeys: {}, _featureStats: freshStats() });
@@ -440,6 +440,90 @@ async function learnEquivalenceAbsent(withPreviews) {
   assert.notDeepStrictEqual(done.result.l2weights, init, '重みが動いていない（学習していない）');
 }
 
+// 2026-11-30: アプリの実物の流れ（main の learnFromResults → worker の batch_learn）で、選手 DB・場 DB が入っている時の学習。
+//   main は、batch_learn の前に sync_state を送る。worker が特徴量を作る時の DB は、それで届いた分だけだから。
+//   それまでは、その回の最初の学習がどの sync_state よりも先に走り、worker の DB は空のままだった
+//   （選手のコース別成績・直近の着順・場のコース別成績が「無い」特徴量で重みを動かしていた）。
+//   上の 4 つの等価性のテストは、main も worker も DB が空なので、この食い違いを踏めなかった。
+async function learnViaWorkerWithDb() {
+  const programData = {}, previewData = {}, resultData = {};
+  const winners = { race_honmei: 1, race_konsen: 3, race_arare: 5 };
+  for (const name of GOLDEN) {
+    const fx = loadFx(name);
+    (programData[fx.sid] = programData[fx.sid] || {})[fx.rno] = fx.program;
+    (previewData[fx.sid] = previewData[fx.sid] || {})[fx.rno] = fx.preview;
+    const order = [winners[name]].concat([1, 2, 3, 4, 5, 6].filter((b) => b !== winners[name]));
+    (resultData[fx.sid] = resultData[fx.sid] || {})[fx.rno] = {
+      isFinished: true, results: order.map((b, i) => ({ place: i + 1, racer_boat_number: b })),
+    };
+  }
+  // 出走する全選手にコース別成績と直近の着順、開催場にコース別成績を入れる（本番の起動時の読み込みと同じ形）
+  const seedDb = (c) => {
+    c.racerDB = {}; c.stadiumDB = {}; c.pairwiseDB = {};
+    for (const sid in programData) {
+      c.stadiumDB[sid] = { courseWinRate: {}, techniqueRate: {}, courseTechnique: {} };
+      [0.62, 0.13, 0.11, 0.09, 0.04, 0.01].forEach((r, i) => { c.stadiumDB[sid].courseWinRate[i + 1] = { races: 400, win: Math.round(400 * r) }; });
+      for (const rn in programData[sid]) programData[sid][rn].boats.forEach((b, k) => {
+        const cs = {};
+        [0.5, 0.2, 0.15, 0.12, 0.06, 0.03].forEach((r, i) => { const n = 30 + k; cs[i + 1] = { races: n, win: Math.round(n * r), top2: Math.round(n * r * 1.6), top3: Math.round(n * r * 2) }; });
+        c.racerDB[b.racer_number] = { courseStats: cs, courseStyle: {}, recentResults: [1, 2, 3, 1, 4, 2, 1, 5, 3, 1].map((p) => ((p + k - 1) % 6) + 1), lastUpdated: '' };
+      });
+    }
+  };
+  const fresh = () => {
+    const c = makeCtx();
+    const init = vm.runInContext('L2_INIT_WEIGHTS.slice()', c);
+    Object.assign(c, { programData, previewData, resultData, l2weights: init.slice(), l2trainStep: 0, l2learnedKeys: {}, _featureStats: freshStats() });
+    seedDb(c);
+    return c;
+  };
+  // (1) main で学習（DB あり）
+  const a = fresh();
+  a._getAppWorker = () => null;
+  await a.learnFromResults();
+  assert.strictEqual(a.l2trainStep, 3, 'main が 3 レース学習していない: ' + a.l2trainStep);
+
+  // (2) アプリの流れのまま worker で学習（postMessage は構造化複製の代わりに JSON で複製して worker.js へ渡す）
+  const b = fresh();
+  const w = makeWorker();
+  const types = [];
+  b._getAppWorker = () => ({
+    postMessage(msg) {
+      types.push(msg.type);
+      const before = w.posted.length;
+      w.send(JSON.parse(JSON.stringify(msg)));
+      w.posted.slice(before).forEach((res) => {
+        if (res && res.reqId != null && b._appWorkerCallbacks.has(res.reqId)) {
+          const cb = b._appWorkerCallbacks.get(res.reqId);
+          b._appWorkerCallbacks.delete(res.reqId);
+          cb(res);
+        }
+      });
+    },
+  });
+  await b.learnFromResults();
+  assert.deepStrictEqual(types, ['sync_state', 'batch_learn'], 'worker へ送った順');
+  assert.ok(!w.posted.some((p) => p.type === 'error'), 'worker error: ' + JSON.stringify(w.posted.find((p) => p.type === 'error') || {}));
+  assert.strictEqual(b.l2trainStep, 3, 'worker 経由で 3 レース学習していない: ' + b.l2trainStep);
+  assert.deepStrictEqual(Array.from(b.l2weights), Array.from(a.l2weights), 'worker 経由の学習後の重みが、main の学習と違う');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(b._featureStats)), JSON.parse(JSON.stringify(a._featureStats)), 'featureStats 不一致');
+  assert.deepStrictEqual(Object.keys(b.l2learnedKeys).sort(), Object.keys(a.l2learnedKeys).sort(), '学習済みキー不一致');
+
+  // (3) このテストが DB の有無を見分けること: DB が届いていない worker（直す前の状態）だと、重みが違う
+  const w2 = makeWorker();
+  const init = vm.runInContext('L2_INIT_WEIGHTS.slice()', a);
+  w2.send({ type: 'batch_learn', reqId: 1, input: { resultData, programData, previewData,
+    state: { l2weights: init.slice(), featureStats: freshStats(), trainStep: 0, learnedKeys: {} } } });
+  const bare = w2.posted.find((p) => p.type === 'batch_learn_done');
+  assert.ok(bare && bare.result && bare.result.trainStep === 3);
+  assert.notDeepStrictEqual(bare.result.l2weights, Array.from(a.l2weights), 'DB が空でも同じ重みになる（このテストでは食い違いを見分けられない）');
+
+  // (4) 同じ結果をもう一度渡しても、何も送らない（学習するレースが無い）
+  types.length = 0;
+  await b.learnFromResults();
+  assert.deepStrictEqual(types, [], '学習済みなのに worker へ送った: ' + types.join(','));
+}
+
 learnEquivalence().then(
   () => { console.log('  PASS: 3 レース分の学習で重み・学習回数・学習済みキー・featureStats が main と完全一致'); pass++; },
   (e) => { console.log('  FAIL: 学習の等価性\n    ', e.message); fail++; }
@@ -452,6 +536,9 @@ learnEquivalence().then(
 ).then(() => learnEquivalenceAbsent(false)).then(
   () => { console.log('  PASS: 展示が無く、結果の着順コード 16 だけで欠場が分かる場合も、重みが main と完全一致'); pass++; },
   (e) => { console.log('  FAIL: 学習の等価性（結果のコードだけ）\n    ', e.message); fail++; }
+).then(learnViaWorkerWithDb).then(
+  () => { console.log('  PASS: 選手 DB・場 DB が入っている時、アプリの流れ（sync_state → batch_learn）で学習した重みが main と完全一致'); pass++; },
+  (e) => { console.log('  FAIL: worker 経由の学習（DB あり）\n    ', e.message); fail++; }
 ).then(() => {
   console.log(`\n=== Result: ${pass} passed, ${fail} failed ===`);
   process.exit(fail);

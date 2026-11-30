@@ -8,7 +8,8 @@
  *   UPDATE_SNAPSHOTS=1 node scripts/tests/test_golden_races.js   # 期待更新
  *
  * fixture は racerDB / stadiumDB を空にして自己完結させる（日次 DB 更新で
- * snapshot が壊れないように）。l2trainStep=0 なので融合比 α=1（L1 単独）。
+ * snapshot が壊れないように）。確率 = 0.05 × L1 + 0.95 × L2（L2 は配った重み L2_INIT_WEIGHTS のまま。
+ * 2026-11-30 より前は、l2trainStep = 0 なので L1 だけだった）。
  */
 
 'use strict';
