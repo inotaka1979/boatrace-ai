@@ -3749,6 +3749,12 @@ var _backfillTimer = null;
 //   許可: ユーザが明示的に「許可リクエスト」ボタンを押した時のみ requestPermission
 /* MOVED: function _enableNotifyPermission */
 /* MOVED: function _refreshNotifyStatus */
+// 2026-12-01: 知らせた注目レースを、その日の分だけ覚える（1 レースにつき 1 日 1 回）。
+//   前は覚えていなかった（最後に知らせた時刻を書くだけで、読んでいなかった）。起動のたび = 画面の上の「更新」
+//   （読み込み直し）を押すたびに、確定している注目レースをすべて知らせていた
+//   （利用者の報告「更新を押すたびに琵琶湖の12R確定通知が届く」）。
+//   boatrace_notify_seen = { d: 'YYYYMMDD', k: ['11-12', …] }
+//   （鍵の名前は関数の中に置く。トップレベルの var は、起動に要る分 (critical) に入る）
 /* MOVED: function _maybeNotifyNewResults */
 
 // P2-2: 注目レースの管理（注目したいレースを localStorage に記録）。
@@ -3756,6 +3762,10 @@ var _backfillTimer = null;
 //   key: boatrace_watched = [{sid, race, ts}]、上限 100 件のリングバッファ
 var _WATCHED_KEY = 'boatrace_watched';
 var _WATCHED_MAX = 100;
+// その時刻の日付（JST の 'YYYYMMDD'）。数でない時は ''
+/* MOVED: function _watchDay */
+// 2026-12-01: 注目レースの印は、付けた日のレースのもの（別の日の、同じ場・同じ R には引き継がない）。
+//   前は日付を見ていなかった: 前の日までに付けた印が残り、その場の同じ R が確定するたびに「注目レースの結果が確定」が出た。
 /* MOVED: function _loadWatched */
 /* MOVED: function _isRaceWatched */
 /* MOVED: function _toggleRaceWatched */
