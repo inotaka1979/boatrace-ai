@@ -15222,19 +15222,38 @@ function _refreshNotifyStatus(){
                  : '未設定';
   el.style.color = (p === 'granted') ? 'var(--success)' : 'var(--text-sub)';
 }
-function _maybeNotifyNewResults(){
+// 2026-12-01: 知らせた注目レースを、その日の分だけ覚える（1 レースにつき 1 日 1 回）。
+//   前は覚えていなかった（最後に知らせた時刻を書くだけで、読んでいなかった）。起動のたび = 画面の上の「更新」
+//   （読み込み直し）を押すたびに、確定している注目レースをすべて知らせていた
+//   （利用者の報告「更新を押すたびに琵琶湖の12R確定通知が届く」）。
+//   boatrace_notify_seen = { d: 'YYYYMMDD', k: ['11-12', …] }
+//   （鍵の名前は関数の中に置く。トップレベルの var は、起動に要る分 (critical) に入る）
+function _maybeNotifyNewResults(nowMs){
+  var SEEN_KEY = 'boatrace_notify_seen';
   if(!capabilities.has('notification') || Notification.permission !== 'granted') return;
   if(!resultData || typeof resultData !== 'object') return;
-  var watched = (typeof _loadWatched === 'function') ? _loadWatched() : [];
+  var now = nowMs == null ? Date.now() : nowMs;
+  var today = _watchDay(now);
+  var watched = _loadWatched(now);
   if(watched.length === 0) return;
-  var now = Date.now();
+  var seen = safeParse(SEEN_KEY, null);
+  var known = (seen && seen.d === today && Array.isArray(seen.k)) ? seen.k : [];
+  // 前の版が今日すでに知らせていた時（最後に知らせた時刻が今日）は、いま確定している分を「知らせ済み」として覚えるだけ
+  //   （版が替わった最初の起動で、同じ通知をもう 1 度出さない）
+  var legacy = !seen && _watchDay(Number(safeParse('boatrace_notify_last_seen', 0))) === today;
+  var before = known.length;
   var newlyFinished = [];
   watched.forEach(function(w){
-    var sd = resultData[w.sid];
-    if(!sd) return;
-    var rd = sd[w.race];
-    if(rd && rd.isFinished) newlyFinished.push({sid:w.sid, race:w.race});
+    var rd = resultData[w.sid] && resultData[w.sid][w.race];
+    if(!rd || !rd.isFinished) return;
+    var rdate = String(rd.race_date || '').replace(/-/g, '');
+    if(rdate && rdate !== today) return;   // 前の日の結果（朝、今日の分に切り替わる前）
+    var key = w.sid + '-' + w.race;
+    if(known.indexOf(key) >= 0) return;
+    known.push(key);
+    if(!legacy) newlyFinished.push({sid:w.sid, race:w.race});
   });
+  if(!seen || seen.d !== today || known.length > before) safeSet(SEEN_KEY, { d: today, k: known });
   if(newlyFinished.length === 0) return;
   var sample = newlyFinished.slice(0, 3).map(function(it){
     var name = (typeof STADIUMS !== 'undefined' && STADIUMS[parseInt(it.sid)]) || ('場'+it.sid);
@@ -15257,7 +15276,6 @@ function _maybeNotifyNewResults(){
   } catch(e){
     console.warn('[notify] failed:', e);
   }
-  try { localStorage.setItem('boatrace_notify_last_seen', String(now)); } catch(_){}
 }
 
 // P2-2: 注目レースの管理（注目したいレースを localStorage に記録）。
@@ -15265,8 +15283,19 @@ function _maybeNotifyNewResults(){
 //   key: boatrace_watched = [{sid, race, ts}]、上限 100 件のリングバッファ
 var _WATCHED_KEY = 'boatrace_watched';
 var _WATCHED_MAX = 100;
-function _loadWatched(){
-  try { return safeParse(_WATCHED_KEY, []); } catch(_) { return []; }
+// その時刻の日付（JST の 'YYYYMMDD'）。数でない時は ''
+function _watchDay(ms){
+  if(typeof ms !== 'number' || !isFinite(ms) || ms <= 0) return '';
+  return new Date(ms + 9*3600000).toISOString().slice(0,10).replace(/-/g,'');
+}
+// 2026-12-01: 注目レースの印は、付けた日のレースのもの（別の日の、同じ場・同じ R には引き継がない）。
+//   前は日付を見ていなかった: 前の日までに付けた印が残り、その場の同じ R が確定するたびに「注目レースの結果が確定」が出た。
+function _loadWatched(nowMs){
+  var all;
+  try { all = safeParse(_WATCHED_KEY, []); } catch(_) { all = []; }
+  if(!Array.isArray(all)) return [];
+  var today = _watchDay(nowMs == null ? Date.now() : nowMs);
+  return all.filter(function(w){ return !!w && _watchDay(w.ts) === today; });
 }
 function _isRaceWatched(sid, rn){
   var arr = _loadWatched();

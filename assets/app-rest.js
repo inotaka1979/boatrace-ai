@@ -10834,19 +10834,32 @@ function _refreshNotifyStatus(){
   el.style.color = (p === 'granted') ? 'var(--success)' : 'var(--text-sub)';
 }
 
-function _maybeNotifyNewResults(){
+function _maybeNotifyNewResults(nowMs){
+  var SEEN_KEY = 'boatrace_notify_seen';
   if(!capabilities.has('notification') || Notification.permission !== 'granted') return;
   if(!resultData || typeof resultData !== 'object') return;
-  var watched = (typeof _loadWatched === 'function') ? _loadWatched() : [];
+  var now = nowMs == null ? Date.now() : nowMs;
+  var today = _watchDay(now);
+  var watched = _loadWatched(now);
   if(watched.length === 0) return;
-  var now = Date.now();
+  var seen = safeParse(SEEN_KEY, null);
+  var known = (seen && seen.d === today && Array.isArray(seen.k)) ? seen.k : [];
+  // 前の版が今日すでに知らせていた時（最後に知らせた時刻が今日）は、いま確定している分を「知らせ済み」として覚えるだけ
+  //   （版が替わった最初の起動で、同じ通知をもう 1 度出さない）
+  var legacy = !seen && _watchDay(Number(safeParse('boatrace_notify_last_seen', 0))) === today;
+  var before = known.length;
   var newlyFinished = [];
   watched.forEach(function(w){
-    var sd = resultData[w.sid];
-    if(!sd) return;
-    var rd = sd[w.race];
-    if(rd && rd.isFinished) newlyFinished.push({sid:w.sid, race:w.race});
+    var rd = resultData[w.sid] && resultData[w.sid][w.race];
+    if(!rd || !rd.isFinished) return;
+    var rdate = String(rd.race_date || '').replace(/-/g, '');
+    if(rdate && rdate !== today) return;   // 前の日の結果（朝、今日の分に切り替わる前）
+    var key = w.sid + '-' + w.race;
+    if(known.indexOf(key) >= 0) return;
+    known.push(key);
+    if(!legacy) newlyFinished.push({sid:w.sid, race:w.race});
   });
+  if(!seen || seen.d !== today || known.length > before) safeSet(SEEN_KEY, { d: today, k: known });
   if(newlyFinished.length === 0) return;
   var sample = newlyFinished.slice(0, 3).map(function(it){
     var name = (typeof STADIUMS !== 'undefined' && STADIUMS[parseInt(it.sid)]) || ('場'+it.sid);
@@ -10869,11 +10882,19 @@ function _maybeNotifyNewResults(){
   } catch(e){
     console.warn('[notify] failed:', e);
   }
-  try { localStorage.setItem('boatrace_notify_last_seen', String(now)); } catch(_){}
 }
 
-function _loadWatched(){
-  try { return safeParse(_WATCHED_KEY, []); } catch(_) { return []; }
+function _watchDay(ms){
+  if(typeof ms !== 'number' || !isFinite(ms) || ms <= 0) return '';
+  return new Date(ms + 9*3600000).toISOString().slice(0,10).replace(/-/g,'');
+}
+
+function _loadWatched(nowMs){
+  var all;
+  try { all = safeParse(_WATCHED_KEY, []); } catch(_) { all = []; }
+  if(!Array.isArray(all)) return [];
+  var today = _watchDay(nowMs == null ? Date.now() : nowMs);
+  return all.filter(function(w){ return !!w && _watchDay(w.ts) === today; });
 }
 
 function _isRaceWatched(sid, rn){
