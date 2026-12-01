@@ -274,7 +274,7 @@ step "Post-deploy check of /racer-proxy (scripts/verify_racer_proxy.sh)" \
 # 選手ページのテストを別の日時でも走らせる（書いた日にだけ通るテストを残さない）。
 #   級の適用開始（1/1・7/1）の後、日付が変わる直前、過去の日付。
 step "Racer tests under other dates (no real-clock dependence)" \
-     "( for w in 2027-01-05T09:00:00+09:00 2027-07-02T23:55:00+09:00 2025-03-01T00:10:00+09:00; do for f in test_racer_fav.js test_racer_page.js test_racer_log.js test_tomorrow.js test_fav_notify.js test_fav_push.js test_push_worker.mjs test_push_crypto.mjs test_preview_weather.mjs test_preview_weather_app.js test_worker_serve_stale.mjs test_worker_payout_carry.mjs test_worker_programs_eve.mjs test_stadium_waiting.js test_race_name.js test_origin_guard.js test_venue_traits.js test_wind_score.js test_worker_protocol.js test_absent_boats.js test_absent_worker.mjs test_l2_pretrained.js test_order_model.js test_form_state.js test_form_loader.js test_build_form.mjs test_features_pipeline.js; do FAKE_NOW=\$w node -r ./scripts/tests/_fake_clock.js scripts/tests/\$f >/dev/null 2>&1 || { echo \"FAIL: \$f at \$w\"; exit 1; }; done; done )"
+     "( for w in 2027-01-05T09:00:00+09:00 2027-07-02T23:55:00+09:00 2025-03-01T00:10:00+09:00; do for f in test_racer_fav.js test_racer_page.js test_racer_log.js test_tomorrow.js test_fav_notify.js test_fav_push.js test_push_worker.mjs test_push_crypto.mjs test_preview_weather.mjs test_preview_weather_app.js test_worker_serve_stale.mjs test_worker_payout_carry.mjs test_worker_late_payouts.mjs test_worker_programs_eve.mjs test_stadium_waiting.js test_race_name.js test_origin_guard.js test_venue_traits.js test_wind_score.js test_worker_protocol.js test_absent_boats.js test_absent_worker.mjs test_l2_pretrained.js test_order_model.js test_form_state.js test_form_loader.js test_build_form.mjs test_features_pipeline.js; do FAKE_NOW=\$w node -r ./scripts/tests/_fake_clock.js scripts/tests/\$f >/dev/null 2>&1 || { echo \"FAIL: \$f at \$w\"; exit 1; }; done; done )"
 # 2026-11-25: 意図した見た目の変更の申告（tests/e2e/vrt-baseline-request → VRT の baseline を自動で差し替える）
 step "VRT baseline request (scripts/vrt_request.sh)" \
      "python3 -m unittest scripts.tests.test_vrt_request -v"
@@ -305,6 +305,10 @@ step "Worker: the stale-KV path never drops exhibitions or finished results" \
 #   （上流が「着順あり・払戻が空」の行を配った日、結果の窓を過ぎたレースの払戻が /api/results から消えた）
 step "Worker: payouts are never dropped when the upstream row and the KV row are merged" \
      "node scripts/tests/test_worker_payout_carry.mjs"
+# 2026-12-01: 確定済みなのに払戻が 1 種別も無いレースを、結果の窓（締切 + 6 時間）を過ぎた後も取り直す
+#   （消えた払戻が、その日のうちは戻らなかった。15 分に 1 回・余った枠の中で・1 回 6 ページまで）
+step "Worker: finished races without any payout are re-fetched after the result window (late backfill)" \
+     "node scripts/tests/test_worker_late_payouts.mjs"
 # 2026-11-28: 朝、上流 (openapi) が当日分に切り替わる前でも、今日の番組表を出す
 #   （この日の朝、番組表がどの経路からも当日分に切り替わらず、開催中の 14 場すべてが「次節」と表示された）
 step "Programs ahead of the day: scrape tomorrow's racelist the evening before (scripts/scrape_programs_tomorrow.py)" \

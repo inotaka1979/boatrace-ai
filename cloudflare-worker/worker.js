@@ -910,6 +910,30 @@ function isInResultWindow(closedAtStr, nowMs) {
   return nowMs >= startMs && nowMs <= endMs;
 }
 
+// 2026-12-01: 遅れての補完（結果の窓を過ぎたレースの払戻）。
+//   確定済み（決まり手あり）なのに払戻が 1 種別も無い行は、公式ページを読めていれば起きない形（1 着がいれば単勝の
+//   払戻がある）。窓の間に払戻を取れなかった日・取った払戻を失った日は、窓を過ぎると取り直さないので、その日のうちは
+//   戻らなかった（2026-12-01 の江戸川 1〜9R。利用者の報告「江戸川また消えています」）。
+//   窓を過ぎた後も、公式ページの負荷を増やさない範囲で取り直す:
+//     - 1 回の上限 (maxScrapes) は増やさない。窓の中の取り直しで余った枠の中で、1 回 LATE_PAYOUT_MAX_PER_RUN ページまで
+//     - 15 分に 1 回（5 分の区切り LATE_PAYOUT_EVERY 個に 1 つ。夜間の 30 分おきの cron は毎回当たる）
+//     - 締切から LATE_PAYOUT_MAX_MS（24 時間）まで
+//   取れた払戻は、次の回から mergeKVOverOpenapi が引き継ぐ（取り直しは 1 度で終わる）。
+const LATE_PAYOUT_MAX_PER_RUN = 6;
+const LATE_PAYOUT_EVERY = 3;
+const LATE_PAYOUT_MAX_MS = 24 * 3600 * 1000;
+function isAfterResultWindow(closedAtStr, nowMs) {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(closedAtStr);
+  if (!m) return false;
+  const closeJstMs = Date.UTC(+m[1], +m[2]-1, +m[3], +m[4]-9, +m[5], +m[6]);
+  return nowMs > closeJstMs + 360 * 60_000 && nowMs <= closeJstMs + LATE_PAYOUT_MAX_MS;
+}
+// 結果の行に、払戻が 1 種別でもあるか
+function hasAnyPayout(r) {
+  const p = r.payouts;
+  return !!p && PAYOUT_TYPES.some((k) => Array.isArray(p[k]) && p[k].length > 0);
+}
+
 // 全角数字 → 半角数字 ("１" → 1)
 function toHalfWidthInt(s) {
   if (s == null) return NaN;
@@ -1104,9 +1128,11 @@ async function mergeBoatraceJpResults(programs, results, nowMs, maxScrapes = MAX
   //   で **sort が事実上 noop** (FIFO が機能していなかった)。programs から取った
   //   race_closed_at を target に直接 attach して sort する。
   const scrapeTargets = [];
+  const lateTargets = []; // 2026-12-01: 窓を過ぎた、確定済みで払戻が 1 種別も無いレース（遅れての補完）
   for (const p of (programs.programs || [])) {
     const sid = p.race_stadium_number, rno = p.race_number;
-    if (!isInResultWindow(p.race_closed_at, nowMs)) continue;
+    const inWindow = isInResultWindow(p.race_closed_at, nowMs);
+    if (!inWindow && !isAfterResultWindow(p.race_closed_at, nowMs)) continue;
     const hd = String(p.race_date || '').replace(/-/g, '');
     if (!hd) continue;
     // 該当 result entry を確認
@@ -1122,17 +1148,25 @@ async function mergeBoatraceJpResults(programs, results, nowMs, maxScrapes = MAX
     const hasPayouts = r && r.payouts
       && Array.isArray(r.payouts.trifecta) && r.payouts.trifecta.length > 0;
     if ((hasTechnique && hasPayouts) || (r && r.race_cancelled)) continue;
-    scrapeTargets.push({ sid, rno, hd, raceDate: p.race_date, rPtr: r, closedAt: p.race_closed_at });
+    const target = { sid, rno, hd, raceDate: p.race_date, rPtr: r, closedAt: p.race_closed_at };
+    if (inWindow) scrapeTargets.push(target);
+    else if (hasTechnique && !hasAnyPayout(r)) lateTargets.push(target);
   }
   // FIFO (古い順): 古いレースほど結果が確定している確率が高く + backlog drain 保証
-  scrapeTargets.sort((a, b) => {
+  const byClose = (a, b) => {
     const ca = a.closedAt || '';
     const cb = b.closedAt || '';
     if (ca < cb) return -1;
     if (ca > cb) return 1;
     return 0;
-  });
+  };
+  scrapeTargets.sort(byClose);
   const picks = scrapeTargets.slice(0, maxScrapes);
+  // 遅れての補完: 15 分に 1 回、余った枠の中で、古い順に
+  const lateRoom = Math.floor(nowMs / 300_000) % LATE_PAYOUT_EVERY === 0
+    ? Math.min(LATE_PAYOUT_MAX_PER_RUN, maxScrapes - picks.length) : 0;
+  const latePicks = lateTargets.sort(byClose).slice(0, lateRoom);
+  for (const t of latePicks) picks.push(t);
   let mergedCount = 0;
   const settled = await Promise.allSettled(
     picks.map(t => scrapeRaceresult(t.sid, t.rno, t.hd, t.raceDate).then(parsed => ({ t, parsed })))
@@ -1175,7 +1209,11 @@ async function mergeBoatraceJpResults(programs, results, nowMs, maxScrapes = MAX
     }
     mergedCount++;
   }
-  return { targets: scrapeTargets.length, scraped: picks.length, merged: mergedCount };
+  // late = 遅れての補完の対象の数（その回に取りに行った数は late_scraped。scraped に含む）
+  return {
+    targets: scrapeTargets.length, scraped: picks.length, merged: mergedCount,
+    late: lateTargets.length, late_scraped: latePicks.length,
+  };
 }
 
 // 展示窓内かつ openapi が boats 空のレースを抽出し、boatrace.jp 直スクレイプ
