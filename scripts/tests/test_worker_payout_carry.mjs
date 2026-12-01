@@ -329,18 +329,23 @@ await t('結果の窓を過ぎた後（20:40）: 9R の払戻は KV に残る（
   assert.deepStrictEqual(rowOf(after.results, 9).payouts, kv(9).payouts);
   assert.deepStrictEqual(officialHits.filter((h) => h.startsWith('raceresult')), []);
 }));
-await t('払戻がどこにも無いレース（8R。窓は 20:06 まで）: 窓の中なら取りに行き、窓を過ぎたら取りに行かない', quiet(async () => {
+await t('払戻がどこにも無いレース（8R。窓は 20:06 まで）: 窓の中なら毎回取りに行く。窓を過ぎたら、15 分に 1 回の回だけ', quiet(async () => {
   // 20:00: 8R は窓の中 → 公式ページを取りに行く（前からの動き。ここでは 404 なので埋まらない）
   let store = scene('20:00');
   let worker = await load();
   await cron(worker, store, makeCtx());
   assert.deepStrictEqual(officialHits.filter((h) => h.startsWith('raceresult')), ['raceresult:8']);
-  // 20:27: 8R は窓の外
+  // 20:27: 8R は窓の外。20:25〜20:29 は「取り直す回」ではない → 取りに行かない
   store = scene('20:27');
   worker = await load();
   await cron(worker, store, makeCtx());
   assert.deepStrictEqual(officialHits.filter((h) => h.startsWith('raceresult')), []);
   assert.deepStrictEqual(tri(doc(store, 'results:today').data, 8), []);
+  // 20:30: 「取り直す回」→ 8R だけを取りに行く（遅れての補完。test_worker_late_payouts.mjs）
+  store = scene('20:30');
+  worker = await load();
+  await cron(worker, store, makeCtx());
+  assert.deepStrictEqual(officialHits.filter((h) => h.startsWith('raceresult')), ['raceresult:8']);
 }));
 await t('KV の 10R に着順はあるが払戻が無い時: 上流の払戻が KV に入り、公式ページを取り直さない（窓の中 20:27・窓の後 21:10）', quiet(async () => {
   for (const hhmm of ['20:27', '21:10']) {
