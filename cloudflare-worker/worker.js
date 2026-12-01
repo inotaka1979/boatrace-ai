@@ -1265,6 +1265,33 @@ async function mergeBoatraceJpExhibition(programs, previews, nowMs, maxScrapes =
 //   openapi が NEW 情報 (KV に無いレース、または KV では null だが
 //   openapi で finished) を持っていれば取り込む。
 // -----------------------------------------------------------------------
+// 2026-12-01: 上流の行と KV の行を重ねる時、払戻は種別ごとに「ある方」を残す。
+//   上流は「着順あり・払戻が空」の行を配ることがある（2026-12-01 の江戸川 1〜9R。10R は逆に「払戻あり・着順なし」）。
+//   行をまるごとどちらかに置き換えると、もう一方にだけあった払戻が消える。結果の窓（締切 + 6 時間）の間は毎回の cron が
+//   公式ページを取り直して埋めるが（同じページを 5 分おきに取り続ける）、窓を過ぎると空のまま残る
+//   （利用者の報告: 江戸川の結果一覧の 5〜8R に払戻が出ない）。
+const PAYOUT_TYPES = ['trifecta', 'trio', 'exacta', 'quinella', 'quinella_place', 'win', 'place'];
+// payouts に無い種別を from のもので埋めた、新しい payouts を返す。埋める種別が無ければ null（どちらも書き換えない）
+function fillPayouts(payouts, from) {
+  const has = (p, k) => !!p && Array.isArray(p[k]) && p[k].length > 0;
+  let out = null;
+  for (const k of PAYOUT_TYPES) {
+    if (has(payouts, k) || !has(from, k)) continue;
+    if (!out) out = typeof payouts === 'object' ? { ...payouts } : {}; // null は {} になる
+    out[k] = from[k];
+  }
+  return out;
+}
+// 3 着までの着順（艇の並び順に依らず、同着でも比べられる形: "1|2|3"・1 着が同着なら "1,2||3"）
+function _top3Key(r) {
+  const at = [[], [], []];
+  for (const b of (Array.isArray(r.boats) ? r.boats : [])) {
+    const p = b && b.racer_place_number;
+    if (p === 1 || p === 2 || p === 3) at[p - 1].push(b.racer_boat_number);
+  }
+  return at.map((a) => a.sort((x, y) => x - y).join(',')).join('|');
+}
+
 function mergeKVOverOpenapi(openapiResults, kvResults, expectDate) {
   if (!kvResults || !Array.isArray(kvResults.results)) return openapiResults;
   if (!openapiResults || !Array.isArray(openapiResults.results)) {
@@ -1285,7 +1312,7 @@ function mergeKVOverOpenapi(openapiResults, kvResults, expectDate) {
   //   （朝、上流が前日のままで、その行を落とした後）は、上流の行から日付を読めないので、これで確かめる。
   const openDate = expectDate || (openapiResults.results.find((r) => r && r.race_date) || {}).race_date || null;
   // KV の finished entries を openapi 側に上書き / 追加
-  let preserved = 0, added = 0, rejected = 0;
+  let preserved = 0, added = 0, rejected = 0, payouts = 0;
   for (const kvr of kvResults.results) {
     if (!kvr || kvr.race_stadium_number == null || kvr.race_number == null) continue;
     if (openDate && kvr.race_date && kvr.race_date !== openDate) {
@@ -1319,18 +1346,28 @@ function mergeKVOverOpenapi(openapiResults, kvResults, expectDate) {
     const open = openapiByKey.get(key);
     if (open) {
       // openapi にも entry あり: KV が finished で openapi が unfinished なら KV 優先
+      let filled = null;
       if (open.race_technique_number == null) {
+        const upPayouts = open.payouts;
         Object.assign(open, kvr);
+        filled = fillPayouts(open.payouts, upPayouts); // KV の行に無い払戻は、上流の行のものを残す
         preserved++;
+      } else if (_top3Key(open) === _top3Key(kvr)) {
+        // openapi も finished の場合は openapi 側を尊重 (より新しい上流データ)。ただし、上流に無い払戻は KV から引き継ぐ。
+        //   3 着までの着順が同じ時だけ（上流が着順を訂正した時に、前の着順の払戻を残さない）
+        filled = fillPayouts(open.payouts, kvr.payouts);
       }
-      // openapi も finished の場合は openapi 側を尊重 (より新しい上流データ)
+      if (filled) {
+        open.payouts = filled;
+        payouts++;
+      }
     } else {
       // openapi に entry 無し: KV の finished を保持
       openapiResults.results.push(kvr);
       added++;
     }
   }
-  openapiResults._kv_merge = { preserved, added, rejected };
+  openapiResults._kv_merge = { preserved, added, rejected, payouts };
   return openapiResults;
 }
 
