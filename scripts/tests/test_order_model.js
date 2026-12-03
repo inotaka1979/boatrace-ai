@@ -15,7 +15,7 @@
  *     6. 配った表と重み（scripts/fit_l2_weights.mjs fit-model → emit の出力。src/analysis/l2_weights.js）
  *     7. 設定の「自動」は確率順（それまでは 混戦 = フォーメーション・穴 = BOX）。選んだ方式はそのまま
  *   2026-12-01: 表は「展示あり / 朝」の 2 組（印の fm で選ぶ）。表を引くコースは、特徴量と同じコース（印の fc。
- *     展示ありは展示の進入、朝は枠。無ければ印の course）。重みは特徴量と同じ 1,144 個（src/utils/features.js）。
+ *     展示ありは展示の進入、朝は枠。無ければ印の course）。重みは特徴量と同じ 1,468 個（src/utils/features.js）。
  *
  *   node scripts/tests/test_order_model.js
  */
@@ -97,7 +97,7 @@ function pl(marks) {
   }
   return { tri, exa };
 }
-const DIM = makeCtx().FEATURE_DIM; // 1,144
+const DIM = makeCtx().FEATURE_DIM; // 1,468
 const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
 function sameDist(got, want, label, eps) {
   assert.deepStrictEqual(Object.keys(got).sort(), Object.keys(want).sort(), label + ': 組の一覧が違う');

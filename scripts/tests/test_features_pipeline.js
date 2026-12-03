@@ -78,13 +78,19 @@ console.log('[FEATURE_PIPELINE 構造]');
 // v2 (2026-05-24): 12 → 24 拡張 / v3 (2026-11-30): 平均 ST と風の表を足して 26 /
 // v4 (2026-12-01): 全データの集計と隣の艇との比べを足して 1 組 95 項目。重みは「展示あり / 朝」×「コース 1〜6」の 12 組
 //   → 1 艇ぶんの特徴量は 先頭 4 + 12 組 × 95 = 1,144 個（その艇の組の所だけに値が入る）
-t('FEATURE_PIPELINE.length === 95（1 組ぶんの項目）', ctx.FEATURE_PIPELINE.length === 95 && ctx.L2_NB === 95);
-t('L2_HEAD === 4 / L2_DIM === 4 + 12 × 95 === 1144', ctx.L2_HEAD === 4 && ctx.L2_DIM === 1144 && ctx.FEATURE_DIM_FEATURES === 1144);
-t('FEATURE_VERSION === 4', ctx.FEATURE_VERSION === 4);
+// v5 (2026-12-03): 進入の動き 3 項目と場の印 24 項目を後ろに足して 1 組 122 項目 → 先頭 4 + 12 組 × 122 = 1,468 個
+t('FEATURE_PIPELINE.length === 122（1 組ぶんの項目）', ctx.FEATURE_PIPELINE.length === 122 && ctx.L2_NB === 122);
+t('L2_HEAD === 4 / L2_DIM === 4 + 12 × 122 === 1468', ctx.L2_HEAD === 4 && ctx.L2_DIM === 1468 && ctx.FEATURE_DIM_FEATURES === 1468);
+t('FEATURE_VERSION === 5', ctx.FEATURE_VERSION === 5);
+// v4 までの 95 個の名前と並びは変えない（重みの並びと対になっている）。96 個目から = 進入の動き 3 + 場の印 24
+t("v4 の最後 = spec[94] 'nInSlow' / v5 = spec[95..97] 'mvAny'・'mvN'・'mvDir' / spec[98..121] = 'venue01'〜'venue24'",
+  ctx.FEATURE_PIPELINE[94].name === 'nInSlow' &&
+  ['mvAny', 'mvN', 'mvDir'].every((n, i) => ctx.FEATURE_PIPELINE[95 + i].name === n) &&
+  Array.from({ length: 24 }, (_, i) => 'venue' + String(i + 1).padStart(2, '0')).every((n, i) => ctx.FEATURE_PIPELINE[98 + i].name === n));
 // v3 までの 26 個（index 0..25）の名前と並びは変えない。27 個目は、いつも 1 の項目（コースごとの定数項を入れる所）
 t("spec[24].name === 'avgStAdv' / spec[25].name === 'windTable' / spec[26].name === 'one'",
   ctx.FEATURE_PIPELINE[24].name === 'avgStAdv' && ctx.FEATURE_PIPELINE[25].name === 'windTable' && ctx.FEATURE_PIPELINE[26].name === 'one');
-t('項目の名前に重なりが無い', new Set(Array.from(ctx.FEATURE_PIPELINE).map((f) => f.name)).size === 95);
+t('項目の名前に重なりが無い', new Set(Array.from(ctx.FEATURE_PIPELINE).map((f) => f.name)).size === 122);
 t('v2 の名前（index 12..23）が保たれている',
   ['localWinPct', 'localTop2Pct', 'weightZ', 'ageNorm', 'weightAdjust', 'tiltRaw', 'waveCourse', 'tidePhaseCourse',
     'pairwiseH2H', 'classFieldSpread', 'motorFieldRank', 'recentWinRate'].every((n, i) => ctx.FEATURE_PIPELINE[12 + i].name === n));
@@ -130,7 +136,7 @@ const samples = [
   ],
 ];
 
-// v4: 1 組ぶんの項目 (getL2Base の x) は 95 個。旧 12 要素実装 (l2_features.js inline) との比較は先頭 12 要素（v1 互換）。
+// v5: 1 組ぶんの項目 (getL2Base の x) は 122 個。旧 12 要素実装 (l2_features.js inline) との比較は先頭 12 要素（v1 互換）。
 //   展示あり = 出走する艇のうち 4 艇以上に展示タイムがある。ここでは 6 艇ぶんの展示タイムを付けて「展示あり」にする。
 function raceOf(args) {
   const me = args[0];
@@ -148,7 +154,7 @@ samples.forEach((args, i) => {
   const base = ctx.getL2Base.apply(null, args.concat([extras]));
   const newOut = base.x;
   const oldOut = ctx.getL2Features_OLD.apply(null, args);
-  t(`sample ${i+1}: 1 組ぶんの項目は 95 個・展示あり (mode 0)`, newOut.length === 95 && base.mode === 0);
+  t(`sample ${i+1}: 1 組ぶんの項目は 122 個・展示あり (mode 0)`, newOut.length === 122 && base.mode === 0);
   t(`sample ${i+1}: 旧出力 length === 12`, oldOut.length === 12);
   // v1 互換: 先頭 12 要素は旧と完全一致
   const eq = arraysEqual(Array.from(newOut.slice(0, 12)), oldOut);
@@ -157,11 +163,11 @@ samples.forEach((args, i) => {
   t(`sample ${i+1}: 全要素 finite`, Array.from(newOut).every(v => Number.isFinite(v)));
   // 1 艇ぶんの特徴量 (getL2Features): 先頭 [1, 組, 0, コース / 6]、その艇の組（展示あり × コース）の所だけに値
   const full = ctx.getL2Features.apply(null, args.concat([raceOf(args)]));
-  const off = 4 + (base.course - 1) * 95;
-  t(`sample ${i+1}: 1 艇ぶんは 1144 個・先頭 4 個・自分の組の所に 95 個`,
-    full.length === 1144 && full[0] === 1 && full[1] === 0 && full[2] === 0 && near(full[3], base.course / 6) &&
-    arraysEqual(Array.from(full.slice(off, off + 95)), Array.from(newOut)).ok);
-  t(`sample ${i+1}: ほかの組の所は 0`, Array.from(full).every((v, k) => k < 4 || (k >= off && k < off + 95) || v === 0));
+  const off = 4 + (base.course - 1) * 122;
+  t(`sample ${i+1}: 1 艇ぶんは 1468 個・先頭 4 個・自分の組の所に 122 個`,
+    full.length === 1468 && full[0] === 1 && full[1] === 0 && full[2] === 0 && near(full[3], base.course / 6) &&
+    arraysEqual(Array.from(full.slice(off, off + 122)), Array.from(newOut)).ok);
+  t(`sample ${i+1}: ほかの組の所は 0`, Array.from(full).every((v, k) => k < 4 || (k >= off && k < off + 122) || v === 0));
   t(`sample ${i+1}: l2BaseOf で元に戻る`, (() => {
     const back = ctx.l2BaseOf(full);
     return back.mode === 0 && back.course === base.course && arraysEqual(Array.from(back.x), Array.from(newOut)).ok;
@@ -179,10 +185,10 @@ samples.forEach((args, i) => {
   t(`sample ${i+1}: 先頭 12 要素は、展示・気象なしの旧実装と同じ`,
     eq.ok || (console.log(`  diff at idx=${eq.idx}: new=${eq.a} old=${eq.b}`), false));
   const full = ctx.getL2Features.apply(null, args);
-  const off = 4 + (6 + base.course - 1) * 95;
+  const off = 4 + (6 + base.course - 1) * 122;
   t(`sample ${i+1}: 朝の組（後ろの 6 組）の所に入る`,
-    full[1] === 1 && arraysEqual(Array.from(full.slice(off, off + 95)), Array.from(base.x)).ok &&
-    Array.from(full).every((v, k) => k < 4 || (k >= off && k < off + 95) || v === 0));
+    full[1] === 1 && arraysEqual(Array.from(full.slice(off, off + 122)), Array.from(base.x)).ok &&
+    Array.from(full).every((v, k) => k < 4 || (k >= off && k < off + 122) || v === 0));
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -295,6 +301,71 @@ const X = (base, name) => base.x[NAME_IDX[name]];
   t('展示あり: 内隣は、進入で 1 つ内の艇（2 コースの 1 号艇の内隣 = 1 コースの 2 号艇）', near(X(f1, 'inRating'), 0.2 + 0.02 + 0.52));
 }
 {
+  // v5 (2026-12-03): 進入の動き（展示ありの時だけ）。mvAny = 枠と違うコースに入った艇がいる / mvN = その艇の数 ÷ 6 /
+  //   mvDir = この艇が何コース内へ動いたか ÷ 3（内へ = 正）
+  const MV = ['mvAny', 'mvN', 'mvDir'];
+  const still = formRace();
+  t('枠なり（どの艇も枠どおり）: 進入の動きの 3 項目は、どの艇も 0',
+    [1, 2, 3, 4, 5, 6].every((n) => MV.every((k) => X(baseOf(still, n, formHelpers()), k) === 0)));
+  t('枠なり: 下ごしらえの mvN は 0', [1, 2, 3, 4, 5, 6].every((n) => still.extras._l2race.rows[n].mvN === 0));
+  // 1 号艇と 2 号艇が入れ替わる（2 艇が動く）
+  const swap = formRace({ courses: [2, 1, 3, 4, 5, 6] });
+  const sb = [1, 2, 3, 4, 5, 6].map((n) => baseOf(swap, n, formHelpers()));
+  t('2 艇が入れ替わる: mvAny は 6 艇とも 1（動いていない艇にも付く = レースの印）', sb.every((b) => X(b, 'mvAny') === 1));
+  t('2 艇が入れ替わる: mvN = 2 ÷ 6（6 艇とも同じ値）', sb.every((b) => near(X(b, 'mvN'), 2 / 6)));
+  t('mvDir: 外へ出た 1 号艇（1 → 2 コース）は −1/3・内へ入った 2 号艇（2 → 1 コース）は +1/3・ほかは 0',
+    near(X(sb[0], 'mvDir'), -1 / 3) && near(X(sb[1], 'mvDir'), 1 / 3) && [2, 3, 4, 5].every((i) => X(sb[i], 'mvDir') === 0));
+  t('courseMoved（この艇が動いたか）は動いた 2 艇だけ・mvAny とは別', X(sb[0], 'courseMoved') === 1 && X(sb[1], 'courseMoved') === 1 && X(sb[2], 'courseMoved') === 0);
+  // 6 号艇が 2 コースへ（前付け）: 2〜5 号艇は 1 つずつ外へ。動いたのは 5 艇
+  const front = formRace({ courses: [1, 3, 4, 5, 6, 2] });
+  const fb = [1, 2, 3, 4, 5, 6].map((n) => baseOf(front, n, formHelpers()));
+  t('前付け（6 号艇が 2 コース）: mvN = 5 ÷ 6・6 号艇の mvDir = (6 − 2) ÷ 3・押し出された艇は −1/3・1 号艇は 0',
+    fb.every((b) => near(X(b, 'mvN'), 5 / 6) && X(b, 'mvAny') === 1) && near(X(fb[5], 'mvDir'), 4 / 3) &&
+    [1, 2, 3, 4].every((i) => near(X(fb[i], 'mvDir'), -1 / 3)) && X(fb[0], 'mvDir') === 0 && X(fb[0], 'courseMoved') === 0);
+  // 朝（展示タイムが 4 艇未満）は、展示の進入が届いていても見ない
+  const morning = formRace({ ex: [6.70, 6.72, 6.74, null, null, null], courses: [2, 1, 3, 4, 5, 6] });
+  t('朝: 進入の動きの 3 項目は 0（展示の進入が届いていても）',
+    [1, 2, 3, 4, 5, 6].every((n) => { const b = baseOf(morning, n, formHelpers()); return b.mode === 1 && MV.every((k) => X(b, k) === 0); }) &&
+    morning.extras._l2race.rows[1].mvN === 0);
+  // 展示の進入が届いていない艇は、枠のコースとみなす（動いていない扱い）
+  const part = formRace({ courses: [1, 2, 4, 3, 5, 6] });
+  delete part.extras.previewBoats['3'].racer_course_number;
+  const pb = baseOf(part, 4, formHelpers());
+  t('展示の進入が無い艇は枠のコース = 動いていない（数えるのは、進入が届いた 4 号艇だけ）', near(X(pb, 'mvN'), 1 / 6) && X(pb, 'mvAny') === 1 && near(X(pb, 'mvDir'), 1 / 3));
+  // 欠場のあるレース: 枠（内から何番目か）と比べる。3 号艇が欠場 → 4 号艇の枠は 3。4 号艇が 3 コースなら動いていない
+  const absent = formRace();
+  absent.extras.allBoats = absent.boats.filter((b) => b.racer_boat_number !== 3);
+  absent.extras.frames = { 1: 1, 2: 2, 4: 3, 5: 4, 6: 5 };
+  [[1, 1], [2, 2], [4, 3], [5, 4], [6, 5]].forEach(([bn, c]) => { absent.extras.previewBoats[String(bn)].racer_course_number = c; });
+  delete absent.extras.previewBoats['3'];
+  const ab = baseOf(absent, 4, formHelpers());
+  t('欠場のあるレース: 艇番でなく枠と比べる（4 号艇が 3 コース = 枠どおり → 動きなし）', ab.course === 3 && MV.every((k) => X(ab, k) === 0) && X(ab, 'courseMoved') === 0);
+}
+{
+  // v5 (2026-12-03): 場の印（その場なら 1）。24 場
+  const V = (n) => 'venue' + String(n).padStart(2, '0');
+  const at = (sid) => ctx.buildL2Base(formRace().boats[1], formRace().extras.previewBoats['2'], null, 2, 2, sid, formHelpers(), formRace().extras);
+  t('場の印: その場の所だけ 1（場 12 → venue12）。ほかの 23 個は 0', (() => {
+    const b = at('12');
+    return X(b, 'venue12') === 1 && Array.from({ length: 24 }, (_, i) => i + 1).every((n) => n === 12 || X(b, V(n)) === 0);
+  })());
+  t('場の番号は、数でも文字（"01"・"1"）でも同じ', [1, '1', '01'].every((sid) => X(at(sid), 'venue01') === 1 && X(at(sid), 'venue02') === 0));
+  t('24 場すべてに、ちょうど 1 つ印が付く', Array.from({ length: 24 }, (_, i) => i + 1).every((sid) => {
+    const b = at(sid);
+    let sum = 0;
+    for (let n = 1; n <= 24; n++) sum += X(b, V(n));
+    return sum === 1 && X(b, V(sid)) === 1;
+  }));
+  t('場の番号が範囲の外（0・25・空）なら、印は付かない', [0, 25, '', null, undefined].every((sid) => {
+    const b = at(sid);
+    for (let n = 1; n <= 24; n++) if (X(b, V(n)) !== 0) return false;
+    return true;
+  }));
+  // 朝（展示なし）にも付く
+  const m = ctx.buildL2Base(formRace().boats[1], null, null, 5, 5, '07', formHelpers(), formRace({ ex: [null, null, null, null, null, null] }).extras);
+  t('朝にも場の印は付く', m.mode === 1 && X(m, 'venue07') === 1 && X(m, 'venue12') === 0);
+}
+{
   // 新しいモーターの日（番組表のモーター 2 連率が 0 の艇が 4 艇以上）は、モーターの集計を見ない
   const zero = (ns) => { const o = {}; ns.forEach((n) => { o[n] = { racer_assigned_motor_top_2_percent: 0 }; }); return o; };
   const fresh = baseOf(formRace({ over: zero([1, 2, 3, 4]) }), 5, formHelpers());
@@ -338,7 +409,7 @@ const badSample = [
 ];
 const badOut = ctx.getL2Features.apply(null, badSample);
 t('全要素が finite (NaN/Infinity を含まない)',
-  badOut.length === 1144 && Array.from(badOut).every(v => Number.isFinite(v)));
+  badOut.length === 1468 && Array.from(badOut).every(v => Number.isFinite(v)));
 
 // ─────────────────────────────────────────────────────────────
 // 2026-08-11: bundle 結合後の実効次元を固定する。
@@ -360,13 +431,13 @@ console.log('[bundle 結合後の実効次元 (ロード順の退行防止)]');
   };
   const dim = full.getL2Features(b, null, null, 2, 2, 7).length;
   t(`globalThis.getL2Features が FEATURE_DIM(${full.FEATURE_DIM}) 次元を返す (実測 ${dim})`,
-    dim === full.FEATURE_DIM && dim === 1144);
+    dim === full.FEATURE_DIM && dim === 1468);
   t('l2weights の長さと特徴量次元が一致する（重みは src/analysis/l2_weights.js が入れる）',
     full.l2weights.length === dim && full.L2_INIT_WEIGHTS.length === dim && full.l2weights === full.L2_INIT_WEIGHTS);
   t('重みは空ではない（どの組にも 0 でない重みがある）', (() => {
     for (let g = 0; g < 12; g++) {
       let nz = 0;
-      for (let k = 0; k < 95; k++) if (full.l2weights[4 + g * 95 + k] !== 0) nz++;
+      for (let k = 0; k < 122; k++) if (full.l2weights[4 + g * 122 + k] !== 0) nz++;
       if (nz < 20) return false;
     }
     return full.l2weights.slice(0, 4).every((v) => v === 0);

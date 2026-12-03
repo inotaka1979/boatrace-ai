@@ -14,7 +14,8 @@
 
 'use strict';
 
-const FEATURE_DIM = 1144; // v2 (2026-05-24): 12 → 24 / v3 (2026-11-30): 26 / v4 (2026-12-01): 1,144（= features.js の L2_DIM）
+// v2 (2026-05-24): 12 → 24 / v3 (2026-11-30): 26 / v4 (2026-12-01): 1,144 / v5 (2026-12-03): 1,468（= features.js の L2_DIM）
+const FEATURE_DIM = 1468;
 const ERROR_BUF_MAX = 100;
 
 // P1-C3: localStorage キー正規一覧（参照用カタログ）
@@ -317,7 +318,7 @@ function _lsRemoveAll(keys) {
     } catch (_) {}
   });
 }
-const CURRENT_SCHEMA = 9;
+const CURRENT_SCHEMA = 10;
 const MIGRATIONS = {
   // v1→v2: P0-3 で追加した kpiMode のデフォルト値を settings に流し込む
   2: function () {
@@ -422,6 +423,12 @@ const MIGRATIONS = {
   //   当てはめたものなので消す（v5 と同じ。model_v=6 の予想が溜まってから当てはめ直す）。ほかは残す。
   9: function () {
     MIGRATIONS[5]();
+  },
+  // v9→v10 (2026-12-03): 特徴量を 1 組 95 → 122 項目にした (MODEL_VERSION 7。重み 1,144 → 1,468 個。進入の動き・場の印)。
+  //   v8 と同じく、保存してある重み・学習回数・特徴量の統計（長さが合わない）と、前の確率に当てはめた校正を消す。
+  //   履歴・設定・お気に入り・学習済みのレースの控えは残す。
+  10: function () {
+    MIGRATIONS[7]();
   },
 };
 function _runMigrations() {

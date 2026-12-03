@@ -389,6 +389,74 @@ t('集計は、替わった時だけ送る（同じ集計は送り直さない�
   assert.strictEqual(first.formOk, true);
 });
 
+// 2026-12-03 (MODEL_VERSION 7): 進入の動き（展示の進入が枠と違う）と場の印を特徴量に足した。golden の 3 レースは
+//   どれも枠なりなので、進入を入れ替えたレースで worker と main を比べる（集計あり = L2 が効く状態で）。
+console.log('[worker ≡ main: 展示の進入が動いたレース・場の違い（集計あり）]');
+function movedInputs(courses, sid) {
+  const inputs = konsenInputs();
+  const fx = inputs.fx;
+  const pv = JSON.parse(JSON.stringify(fx.preview));
+  courses.forEach((c, i) => { pv.boats[String(i + 1)].racer_course_number = c; });
+  inputs.previewData = { [fx.sid]: { [fx.rno]: pv } };
+  if (sid != null) {
+    // 同じ 6 艇・同じ展示を、別の場のレースとして流す
+    const prog = Object.assign(JSON.parse(JSON.stringify(inputs.programData[fx.sid][fx.rno])), { race_stadium_number: sid });
+    inputs.programData = { [sid]: { [fx.rno]: prog } };
+    inputs.previewData = { [sid]: { [fx.rno]: Object.assign(pv, { race_stadium_number: sid }) } };
+    inputs.fx = Object.assign({}, fx, { sid: sid });
+  }
+  return inputs;
+}
+const probsOf = (bets) => bets.marks.slice().sort((a, b) => a.boat - b.boat).map((x) => x.prob);
+for (const [label, courses] of [['2・3 号艇が入れ替わる', [1, 3, 2, 4, 5, 6]], ['6 号艇が 2 コースへ（前付け）', [1, 3, 4, 5, 6, 2]], ['1 号艇が 3 コースへ', [3, 1, 2, 4, 5, 6]]]) {
+  t(label + ': worker の予想が main と完全一致。枠なりの時とは違う予想', () => {
+    const inputs = movedInputs(courses);
+    const form = formFor(RACE_DAY - 1);
+    const expected = predictOf(mainWith(form, inputs), inputs.fx);
+    assert.strictEqual(expected.formOk, true);
+    assert.deepStrictEqual(expected.marks.map((x) => [x.boat, x.course]).sort((a, b) => a[0] - b[0]), courses.map((c, i) => [i + 1, c]), '展示の進入がコースになっていない');
+    const still = predictOf(mainWith(form, konsenInputs()), inputs.fx);
+    assert.ok(probsOf(expected).some((v, i) => Math.abs(v - probsOf(still)[i]) > 1e-3), '枠なりの時と同じ予想（進入が効いていない）');
+    const w = makeWorker({ form: null });
+    w.send({ type: 'sync_state', state: { programData: inputs.programData, previewData: inputs.previewData, oddsData: inputs.oddsData, racerDB: {}, stadiumDB: {}, trainStep: 0, settings: SETTINGS, formDB: form } });
+    assert.deepStrictEqual(workerPredict(w, inputs.fx, 1), expected);
+  });
+}
+t('進入が動いたレースの特徴量: 進入の動きの 3 項目が、worker でも main と同じ値（2・3 号艇の入れ替え → 6 艇とも mvAny = 1・mvN = 2/6）', () => {
+  const inputs = movedInputs([1, 3, 2, 4, 5, 6]);
+  const form = formFor(RACE_DAY - 1);
+  const m = mainWith(form, inputs);
+  const names = Array.from(m.FEATURE_PIPELINE).map((f) => f.name);
+  const iAny = names.indexOf('mvAny'), iN = names.indexOf('mvN'), iDir = names.indexOf('mvDir');
+  assert.ok(iAny >= 0 && iN === iAny + 1 && iDir === iAny + 2);
+  const base = m.predictRace(inputs.fx.sid, inputs.fx.rno).l2base;
+  assert.strictEqual(base.length, 6);
+  const want = { 1: 0, 2: -1 / 3, 3: 1 / 3, 4: 0, 5: 0, 6: 0 };   // 2 号艇は 3 コースへ（外）・3 号艇は 2 コースへ（内）
+  base.forEach((bs, i) => {
+    assert.strictEqual(bs.x[iAny], 1, (i + 1) + ' 号艇の mvAny');
+    assert.ok(Math.abs(bs.x[iN] - 2 / 6) < 1e-12, (i + 1) + ' 号艇の mvN');
+    assert.ok(Math.abs(bs.x[iDir] - want[i + 1]) < 1e-12, (i + 1) + ' 号艇の mvDir ' + bs.x[iDir]);
+  });
+  const w = makeWorker({ form: null });
+  w.send({ type: 'sync_state', state: { programData: inputs.programData, previewData: inputs.previewData, oddsData: inputs.oddsData, racerDB: {}, stadiumDB: {}, trainStep: 0, settings: SETTINGS, formDB: form } });
+  const got = workerPredict(w, inputs.fx, 1);
+  assert.deepStrictEqual(got.l2base, JSON.parse(JSON.stringify(base)));
+});
+t('場が違えば予想が違う（同じ 6 艇・同じ展示を、戸田 = 2 と大村 = 24 のレースとして流す）。worker も同じ', () => {
+  const form = formFor(RACE_DAY - 1);
+  const out = {};
+  for (const sid of [2, 24]) {
+    const inputs = movedInputs([1, 2, 3, 4, 5, 6], sid);
+    const expected = predictOf(mainWith(form, inputs), inputs.fx);
+    assert.strictEqual(expected.formOk, true);
+    const w = makeWorker({ form: null });
+    w.send({ type: 'sync_state', state: { programData: inputs.programData, previewData: inputs.previewData, oddsData: inputs.oddsData, racerDB: {}, stadiumDB: {}, trainStep: 0, settings: SETTINGS, formDB: form } });
+    assert.deepStrictEqual(workerPredict(w, inputs.fx, 1), expected, '場 ' + sid);
+    out[sid] = probsOf(expected);
+  }
+  assert.ok(out[2].some((v, i) => Math.abs(v - out[24][i]) > 1e-3), '場を変えても同じ予想');
+});
+
 // 2026-11-29: 欠場の艇を外した予想（出走する 5 艇だけで採点）。本番の応答 3 レース（absent_races.json）。
 //   欠場の見分け・枠（内から何番目か）・5 艇の特徴量は score_helpers.js / l2_features.js にあり、worker には
 //   同じソースが入る。worker に結果は送っていないので、予想は結果（着順コード 16）を見ない。
@@ -472,7 +540,7 @@ t('escText が document 無しで実 DOM と同じ結果を返す', () => {
 // 2026-12-01: 端末の学習は止めてある（L2_LR0 = 0。main の learnFromResults も worker の batchLearnFromResults も何もしない）。
 //   学習のコードは残してあるので、下の等価性のテストは、学習率を LEARN_LR に戻した main (learnCtx) と worker
 //   (makeWorker({ learn: true })) で動かす（戻す時に、main と worker が食い違っていないことを確かめておく）。
-// 特徴量の統計の初期値（次元は FEATURE_DIM。2026-12-01 に 26 → 1,144）
+// 特徴量の統計の初期値（次元は FEATURE_DIM。2026-12-01 に 26 → 1,144・2026-12-03 に 1,468）
 const FEATURE_DIM_NOW = makeCtx().FEATURE_DIM;
 const freshStats = () => ({ mean: new Array(FEATURE_DIM_NOW).fill(0), m2: new Array(FEATURE_DIM_NOW).fill(0), n: 0 });
 function learnCtx() {

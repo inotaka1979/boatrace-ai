@@ -405,7 +405,7 @@ function predictRace(sid, raceNum) {
   bets.typeCls = typeCls;
   bets.weather = weather;
   bets.method = method;
-  // 2026-12-01: 特徴量は、1 艇ぶんが 1,144 個（その艇の組の所だけに値）なので、記録には「組・コース・その組の項目」
+  // 2026-12-01: 特徴量は、1 艇ぶんが 1,468 個（その艇の組の所だけに値）なので、記録には「組・コース・その組の項目」
   //   (l2BaseOf) を付ける（Web Worker から main へ返す量を減らす。使うのは検証の道具と検査だけ）。
   bets.l2base = features6.map(function (f) {
     return l2BaseOf(f);

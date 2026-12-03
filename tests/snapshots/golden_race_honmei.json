@@ -3,82 +3,82 @@
   "raceType": "honmei",
   "typeLabel": "本命",
   "method": "prob",
-  "confidence": 73,
-  "confStars": 4,
-  "confLift": 1.32,
+  "confidence": 76,
+  "confStars": 5,
+  "confLift": 1.38,
   "marks": [
     {
       "boat": 1,
       "mark": "◎",
       "course": 1,
-      "prob": 0.726953
-    },
-    {
-      "boat": 3,
-      "mark": "○",
-      "course": 3,
-      "prob": 0.107264
+      "prob": 0.759334
     },
     {
       "boat": 2,
-      "mark": "▲",
+      "mark": "○",
       "course": 2,
-      "prob": 0.096183
+      "prob": 0.087609
+    },
+    {
+      "boat": 3,
+      "mark": "▲",
+      "course": 3,
+      "prob": 0.083082
     },
     {
       "boat": 4,
       "mark": "△",
       "course": 4,
-      "prob": 0.034314
+      "prob": 0.034226
     },
     {
       "boat": 5,
       "mark": "×",
       "course": 5,
-      "prob": 0.029871
+      "prob": 0.029625
     },
     {
       "boat": 6,
       "mark": "×",
       "course": 6,
-      "prob": 0.005416
+      "prob": 0.006123
     }
   ],
-  "trifectaSum": 0.677544,
+  "trifectaSum": 0.688431,
   "trifectaTop5": [
     {
-      "combo": "1-3-2",
-      "prob": 0.168221
+      "combo": "1-2-3",
+      "prob": 0.157892
     },
     {
-      "combo": "1-2-3",
-      "prob": 0.152526
+      "combo": "1-3-2",
+      "prob": 0.156709
     },
     {
       "combo": "1-2-4",
-      "prob": 0.063979
+      "prob": 0.083347
     },
     {
       "combo": "1-3-4",
-      "prob": 0.060101
+      "prob": 0.063165
     },
     {
       "combo": "1-4-2",
-      "prob": 0.047918
+      "prob": 0.052239
     }
   ],
   "exactaTop3": [
     {
-      "combo": "1-3",
-      "prob": 0.285542
+      "combo": "1-2",
+      "prob": 0.306518
     },
     {
-      "combo": "1-2",
-      "prob": 0.276745
+      "combo": "1-3",
+      "prob": 0.269443
     },
     {
       "combo": "1-4",
-      "prob": 0.095597
+      "prob": 0.099586
     }
   ],
   "ana": [],

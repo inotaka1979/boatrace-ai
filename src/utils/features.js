@@ -28,12 +28,17 @@
 
 'use strict';
 
-const FEATURE_VERSION = 4; // spec を変更したら bump
+const FEATURE_VERSION = 5; // spec を変更したら bump
 // 2026-12-01 (v4): 重みを「展示あり / 朝（展示なし）」×「コース 1〜6」の 12 組で別々に持つ。
 //   特徴量の並び（1 艇ぶん = L2_DIM 個）= 先頭の L2_HEAD 個 + 12 組 × L2_NB 個。その艇の組（展示の有無・コース）の所だけに
 //   値が入り、ほかの組は 0。l2Predict・学習・2 着 3 着の計算 (placeScores) は、今までどおり「重み × 特徴量の和」のまま。
 //   先頭の L2_HEAD 個: [1, 朝なら 1, 0, コース ÷ 6]（l2Predict が index 3 からコースを読む。重みは 0）。
 //   L2_NB = FEATURE_PIPELINE.length（1 組ぶんの項目の数。先頭 26 個は v3 までの項目で、並びも式も変えていない）。
+// 2026-12-03 (v5): 1 組 95 → 122 項目（後ろに足した。前の 95 個の並びと式は変えていない）。
+//   外したレースを条件ごとに数えると、1 コースの艇を高く見すぎる所が 2 つあった（docs/BACKTEST.md「外したレースのなぜなぜ分析」）:
+//   - 展示で進入が動いたレース（1 コースの艇の予想 49.8%・実際 47.1%）→ 進入の動き 3 項目（mvAny・mvN・mvDir）
+//   - 一部の場（戸田・芦屋・鳴門・桐生など。3〜4 ポイント）→ 場の印 24 項目（venue01〜venue24。コースごとの重みなので、
+//     「その場の、そのコースの定数」になる）
 const L2_HEAD = 4;
 
 // ── 内部ヘルパ（spec から呼ばれる）──────────────────────────
@@ -196,7 +201,8 @@ function _windTable(ctx) {
 
 // ── v4 追加: 全データの集計 (form。src/analysis/form_state.js) と、隣の艇との比べ ──────────────
 //   ctx.me = このレースのこの艇の下ごしらえ（_l2RaceCtx が 1 レースに 1 回作る）: 選手の値 rv・モーターの値 mv・
-//   場の値 vv・展示タイムの差 exd・展示 ST exSt・内隣 inn / 外隣 outn / 1 コースの艇 c1（同じ形の行。無ければ null）。
+//   場の値 vv・展示タイムの差 exd・展示 ST exSt・内隣 inn / 外隣 outn / 1 コースの艇 c1（同じ形の行。無ければ null）・
+//   枠と違うコースに入った艇の数 mvN。
 //   値の無い時は 0（「無い」の印の項目を別に持つ）。大きさは、だいたい ±1 に収まるようにそろえてある。
 const ST_CENTER = 0.17;
 const _stc = (st) => (st > 0 || st === 0 ? (ST_CENTER - st) * 10 : 0); // ST（速い = 正）。NaN は 0
@@ -343,7 +349,19 @@ const FORM_FEATURES = [
   { name: 'c1St', fn: (ctx) => (_me(ctx).c1 && _me(ctx).c1.rv ? _stc(_me(ctx).c1.rv.lSt) : 0) },
   { name: 'c1Rating', fn: (ctx) => (_me(ctx).c1 ? _nz(_me(ctx).c1.jsum) : 0) },
   { name: 'nInSlow', fn: (ctx) => _nz(_me(ctx).nInSlow) / 3 },
+  // v5: 進入の動き（展示の進入が枠と違う時。朝は、コース = 枠として下ごしらえするので、いつも 0）。
+  //   mvAny = このレースに、枠と違うコースに入った艇がいる / mvN = その艇の数 ÷ 6 /
+  //   mvDir = この艇が何コース内へ動いたか ÷ 3（内へ = 正・外へ押し出された = 負）。この艇が動いたかは courseMoved（上）。
+  { name: 'mvAny', fn: (ctx) => (_me(ctx).mvN > 0 ? 1 : 0) },
+  { name: 'mvN', fn: (ctx) => _nz(_me(ctx).mvN) / 6 },
+  { name: 'mvDir', fn: (ctx) => _nz(_me(ctx).frame - ctx.course) / 3 },
 ];
+// v5: 場の印（その場なら 1。場の番号は 1〜24）。場ごとのコースの強さは vcWin などの集計にも入っているが、集計は 1 本の
+//   重みで効くだけなので、場によって予想と実際がずれたままになる（当てはめに使った期間の中でも、1 コースで −1.8〜+3.2 ポイント）。
+const VENUE_COUNT = 24;
+for (let v = 1; v <= VENUE_COUNT; v++) {
+  FORM_FEATURES.push({ name: 'venue' + (v < 10 ? '0' : '') + v, fn: (ctx) => (+ctx.sid === v ? 1 : 0) });
+}
 
 // ── 特徴量 spec（順序厳守）──────────────────────────────
 const FEATURE_PIPELINE = Object.freeze(
@@ -400,7 +418,7 @@ const FEATURE_PIPELINE = Object.freeze(
     // v3 (index 24, 25)
     { name: 'avgStAdv', fn: _avgStAdv },
     { name: 'windTable', fn: _windTable },
-    // v4 (index 26〜): 全データの集計と、隣の艇との比べ
+    // v4 (index 26〜94): 全データの集計と、隣の艇との比べ / v5 (index 95〜121): 進入の動き 3 + 場の印 24
   ].concat(FORM_FEATURES)
 );
 const L2_NB = FEATURE_PIPELINE.length; // 1 組ぶんの項目の数
@@ -477,7 +495,16 @@ function _l2RaceCtx(extras, helpers, sid) {
       outn: null,
       c1: null,
       nInSlow: 0,
+      mvN: 0,
     };
+  });
+  // 進入の動き: 枠と違うコースに入った艇の数（朝はコース = 枠なので 0）
+  let moved = 0;
+  rows.forEach((r) => {
+    if (r.course !== r.frame) moved++;
+  });
+  rows.forEach((r) => {
+    r.mvN = moved;
   });
   const byCourse = rows.slice().sort((a, b) => a.course - b.course || a.bn - b.bn);
   for (let q = 0; q < byCourse.length; q++) {

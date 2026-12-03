@@ -5,6 +5,7 @@
  *   - 当てはめ: 手で解ける例 / 作ったデータから元の重み・定数項・表が戻る / 項目の大きさを変えても同じ予想
  *   - そのコースで動かない項目・まれな印の重みは 0
  *   - 返す重みは、そろえる前の項目にそのまま掛ける形（アプリの式 = 重み × 特徴量の和 と同じ）
+ *   - レースごとの重み (data.w。2026-12-03): 重み 2 = 同じレースを 2 回 / 重み 0 = 入れない / そろって何倍にしても同じ
  *
  *   node scripts/tests/test_clogit_bc.mjs
  */
@@ -346,6 +347,151 @@ t('ほとんどの行が 1 の印（まれに 0）も、まれな印の扱い。
   for (let cc = 1; cc < 6; cc++) assert.ok(fit.W[cc][3] !== 0);
   // 続きの値（0 でも 1 でもない行が多い）は、まれな印ではない
   assert.deepStrictEqual(FIT.rare, []);
+});
+
+// ---------- レースごとの重み（2026-12-03。新しいレースを重く当てはめる時に使う）----------
+console.log('[レースごとの重み]');
+// d のレースを picks（レースの番号の並び。同じ番号が何度出てもよい）の順に並べたデータ
+function pickRaces(d, picks) {
+  const n = picks.length, rw = d.A * d.K;
+  const out = { n, A: d.A, K: d.K, X: new Float32Array(n * rw), c: new Uint8Array(n * d.A), y: new Int32Array(n), off: d.off ? new Float32Array(n * d.A) : null, tabs: d.tabs.map(() => new Int32Array(n * d.A)), tabSize: d.tabSize };
+  picks.forEach((i, q) => {
+    out.X.set(d.X.subarray(i * rw, (i + 1) * rw), q * rw);
+    out.c.set(d.c.subarray(i * d.A, (i + 1) * d.A), q * d.A);
+    out.y[q] = d.y[i];
+    if (d.off) out.off.set(d.off.subarray(i * d.A, (i + 1) * d.A), q * d.A);
+    d.tabs.forEach((tb, j) => out.tabs[j].set(tb.subarray(i * d.A, (i + 1) * d.A), q * d.A));
+  });
+  return out;
+}
+const sameFit = (a, b, eps, msg) => {
+  for (let cc = 0; cc < 6; cc++) {
+    for (let k = 0; k < a.W[cc].length; k++) near(a.W[cc][k], b.W[cc][k], (msg || '') + ' コース ' + (cc + 1) + ' 項目 ' + k, eps);
+    near(a.bias[cc] - a.bias[0], b.bias[cc] - b.bias[0], (msg || '') + ' 定数項 ' + (cc + 1), eps);
+  }
+};
+const WSYN = synth({ n: 3000, seed: 20261203, W: TRUE_W, bias: TRUE_B });
+const WFIT = fitByCourse(WSYN, { l2: 1e-4 });
+t('重みなし (w を渡さない) と、どのレースも同じ重み（1 でも 2.5 でも）は同じ結果', () => {
+  const one = fitByCourse(Object.assign({}, WSYN, { w: new Float64Array(WSYN.n).fill(1) }), { l2: 1e-4 });
+  const big = fitByCourse(Object.assign({}, WSYN, { w: new Array(WSYN.n).fill(2.5) }), { l2: 1e-4 });
+  sameFit(one, WFIT, 1e-12, '重み 1');
+  near(one.loss, WFIT.loss, '損失', 1e-12);
+  sameFit(big, WFIT, 1e-9, '重み 2.5');
+  near(big.loss, WFIT.loss, '損失', 1e-9);
+  assert.strictEqual(one.iters, WFIT.iters);
+});
+t('重み 2 のレース = 同じレースを 2 回入れたのと同じ（損失・そろえ方・正則化まで）', () => {
+  // 3 レースごとに重み 1・2・3。同じデータを「その回数だけ並べた」ものと比べる
+  const w = Array.from({ length: WSYN.n }, (_, i) => 1 + (i % 3));
+  const picks = [];
+  w.forEach((k, i) => { for (let q = 0; q < k; q++) picks.push(i); });
+  const dup = fitByCourse(pickRaces(WSYN, picks), { l2: 1e-4, tol: 1e-10, maxIter: 2000 });
+  const wtd = fitByCourse(Object.assign({}, WSYN, { w }), { l2: 1e-4, tol: 1e-10, maxIter: 2000 });
+  sameFit(wtd, dup, 2e-5, '重み付き / 並べたデータ');
+  near(wtd.loss, dup.loss, '損失（重みを付けた平均）', 1e-8);
+  // 重みなしとは違う結果（= 重みが効いている）
+  assert.ok(Math.abs(wtd.W[0][0] - WFIT.W[0][0]) > 1e-4, '重みなしと同じ: ' + wtd.W[0][0] + ' / ' + WFIT.W[0][0]);
+  // 返す損失 = 重みを付けた平均（自分で計算した値と同じ）
+  let num = 0, den = 0;
+  for (let i = 0; i < WSYN.n; i++) { num -= w[i] * Math.log(probs(wtd, WSYN, i)[WSYN.y[i]]); den += w[i]; }
+  near(wtd.loss, num / den, '返す損失', 1e-9);
+});
+t('重みがコースや項目の値と重なっていても、同じレースを並べたのと同じ（行の数・平均・標準偏差・まれな印の数え方）', () => {
+  // 上のテストは、重みが項目と無関係なので、そろえ方（平均・標準偏差）に重みを掛け忘れても、ほぼ同じ答えになる。
+  //   ここでは 2 艇のレース 600 で、重みと項目・コースを重ねる:
+  //     重い組（重み 3）= 1 コース対 2 コース・項目 0 の平均 +2 / 軽い組（重み 1）= 1 コース対 3 コース・項目 0 の平均 −2
+  //     項目 1 = 平均が 0 でない値（行の数を数え違えると、平均がずれる）
+  //     項目 2 = ほとんど 1 の印。重み 30 のレース 1 つだけ、1 コースの艇が 0（重みを数えれば 1,227 行に 30 行 = まれでない）
+  //   正則化を強くして（0.05）、そろえ方の違いが答えに出るようにする。
+  const r = rng(71);
+  const n = 600, K = 3;
+  const X = new Float32Array(n * 2 * K), c = new Uint8Array(n * 2), y = new Int32Array(n), w = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const heavy = i % 2 === 0;
+    w[i] = heavy ? 3 : 1;
+    c[i * 2] = 0;
+    c[i * 2 + 1] = heavy ? 1 : 2;
+    const u = [];
+    for (let a = 0; a < 2; a++) {
+      const o = (i * 2 + a) * K;
+      X[o] = (heavy ? 2 : -2) + (r() * 2 - 1);
+      X[o + 1] = (a === 0 ? 1 : 3) + r();
+      X[o + 2] = 1;
+      u.push(0.6 * X[o] + 0.4 * X[o + 1] - (a === 0 ? 0 : 0.8));
+    }
+    y[i] = r() < 1 / (1 + Math.exp(u[1] - u[0])) ? 0 : 1;
+  }
+  w[10] = 30;
+  X[10 * 2 * K + 2] = 0;
+  y[10] = 1;
+  const d = { n, A: 2, K, X, c, y, off: null, tabs: [], tabSize: 36 };
+  const picks = [];
+  w.forEach((k, i) => { for (let q = 0; q < k; q++) picks.push(i); });
+  assert.strictEqual(picks.length, 300 * 3 + 300 + 27); // 重い組の 1 レースを、重み 3 → 30 にした
+  const opt = { l2: 0.05, tol: 1e-11, maxIter: 5000 };
+  const dup = fitByCourse(pickRaces(d, picks), opt);
+  const wtd = fitByCourse(Object.assign({}, d, { w }), opt);
+  assert.ok(dup.converged && wtd.converged, '収束');
+  for (const cc of [0, 1, 2]) for (let k = 0; k < K; k++) near(wtd.W[cc][k], dup.W[cc][k], 'コース ' + (cc + 1) + ' 項目 ' + k, 1e-6);
+  for (const cc of [1, 2]) near(wtd.bias[cc] - wtd.bias[0], dup.bias[cc] - dup.bias[0], '定数項 ' + (cc + 1), 1e-6);
+  near(wtd.loss, dup.loss, '損失', 1e-9);
+  // まれな印の扱いも同じ: 1 コースの印（項目 2）は、重みを数えればまれでない → 重みが付く
+  assert.deepStrictEqual(wtd.rare, dup.rare);
+  assert.deepStrictEqual(wtd.rare, []);
+  assert.ok(wtd.W[0][2] !== 0, '1 コースの印に重みが付いていない');
+  // 重みを付けない当てはめとは、はっきり違う（= このデータで、重みが答えを動かしている）
+  const plain = fitByCourse(d, opt);
+  assert.ok(Math.abs(plain.W[0][0] - wtd.W[0][0]) > 1e-3, plain.W[0][0] + ' / ' + wtd.W[0][0]);
+  assert.deepStrictEqual(plain.rare, [[0, 2]], '重みなしなら、600 行に 1 行の印はまれ');
+});
+t('重み 0 のレース = 入れないのと同じ', () => {
+  const w = Array.from({ length: WSYN.n }, (_, i) => (i % 4 === 0 ? 0 : 1));
+  const keep = [];
+  w.forEach((k, i) => { if (k) keep.push(i); });
+  const sub = fitByCourse(pickRaces(WSYN, keep), { l2: 1e-4, tol: 1e-10, maxIter: 2000 });
+  const wtd = fitByCourse(Object.assign({}, WSYN, { w }), { l2: 1e-4, tol: 1e-10, maxIter: 2000 });
+  sameFit(wtd, sub, 2e-5, '重み 0 / 抜いたデータ');
+  near(wtd.loss, sub.loss, '損失', 1e-8);
+});
+t('重い方のレースに寄る（前半と後半で逆の重みのデータ。後半を重くすると、後半の重みに近づく）', () => {
+  const flip = TRUE_W.map((r) => r.map((v) => -v));
+  const a = synth({ n: 2000, seed: 51, W: TRUE_W, bias: TRUE_B });
+  const b = synth({ n: 2000, seed: 52, W: flip, bias: TRUE_B });
+  const both = pickRaces(a, Array.from({ length: 2000 }, (_, i) => i));
+  const all = { n: 4000, A: 6, K: 3, X: new Float32Array(4000 * 18), c: new Uint8Array(4000 * 6), y: new Int32Array(4000), off: null, tabs: [], tabSize: 36 };
+  all.X.set(both.X, 0); all.X.set(b.X, 2000 * 18);
+  all.c.set(both.c, 0); all.c.set(b.c, 2000 * 6);
+  all.y.set(both.y, 0); all.y.set(b.y, 2000);
+  const even = fitByCourse(all, { l2: 1e-4 });
+  const late = fitByCourse(Object.assign({}, all, { w: Array.from({ length: 4000 }, (_, i) => (i < 2000 ? 0.05 : 1)) }), { l2: 1e-4 });
+  const early = fitByCourse(Object.assign({}, all, { w: Array.from({ length: 4000 }, (_, i) => (i < 2000 ? 1 : 0.05)) }), { l2: 1e-4 });
+  assert.ok(Math.abs(even.W[0][0]) < 0.3, '同じ重みなら打ち消し合う: ' + even.W[0][0]);
+  // 元の重み: 1 コースの項目 0 = +1.2（後半は −1.2）、5 コースの項目 1 = −1.1（後半は +1.1。勝つことの少ないコースなので誤差が大きい）
+  assert.ok(late.W[0][0] < -0.8 && late.W[4][1] > 0.4, '後半を重く: ' + late.W[0][0] + ' / ' + late.W[4][1]);
+  assert.ok(early.W[0][0] > 0.8 && early.W[4][1] < -0.4, '前半を重く: ' + early.W[0][0] + ' / ' + early.W[4][1]);
+});
+t('まれな印の数え方にも重みが掛かる（重みの大きいレースにだけ出る印は、まれでない）', () => {
+  // 4 つ目の項目: 始めの 30 レース（全体の 1%）の 1 コースの艇だけ 1。同じ重みなら 1% → まれでない。
+  //   その 30 レースの重みを 0.1 にすると 0.1% 相当 → まれな印（重み 0）。逆に、0.1% の印のレースを 50 倍に重くすると、まれでない
+  const mark = (limit) => synth({ n: 3000, seed: 61, W: TRUE_W, bias: TRUE_B, extra: [(r, cc, row) => (cc === 0 && row < limit * 6 ? 1 : 0)] });
+  const d = mark(30);
+  assert.deepStrictEqual(fitByCourse(d, { l2: 1e-4 }).rare, [], '同じ重み: 1% の印はまれでない');
+  const light = fitByCourse(Object.assign({}, d, { w: Array.from({ length: 3000 }, (_, i) => (i < 30 ? 0.1 : 1)) }), { l2: 1e-4 });
+  assert.deepStrictEqual(light.rare, [[0, 3]], '印のレースが軽い → まれな印');
+  assert.strictEqual(light.W[0][3], 0);
+  const d3 = mark(3);
+  assert.deepStrictEqual(fitByCourse(d3, { l2: 1e-4 }).rare, [[0, 3]], '同じ重み: 0.1% の印はまれ');
+  const heavy = fitByCourse(Object.assign({}, d3, { w: Array.from({ length: 3000 }, (_, i) => (i < 3 ? 50 : 1)) }), { l2: 1e-4 });
+  assert.deepStrictEqual(heavy.rare, [], '印のレースが重い → まれでない');
+});
+t('重みの形が違う時は例外（長さ・負・数でない・合計 0）', () => {
+  const bad = (w, re) => assert.throws(() => fitByCourse(Object.assign({}, WSYN, { w }), { l2: 1e-4 }), re);
+  bad(new Array(WSYN.n - 1).fill(1), /同じ長さ/);
+  bad(new Array(WSYN.n).fill(1).map((v, i) => (i === 7 ? -1 : v)), /0 以上の数/);
+  bad(new Array(WSYN.n).fill(1).map((v, i) => (i === 7 ? NaN : v)), /0 以上の数/);
+  bad(new Array(WSYN.n).fill(1).map((v, i) => (i === 7 ? Infinity : v)), /0 以上の数/);
+  bad(new Array(WSYN.n).fill(0), /合計が 0/);
 });
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');

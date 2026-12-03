@@ -160,7 +160,7 @@ function calcOddsDivergence(aiProbsByBoat, oddsWin, absentList) {
 //   P(3 着 = k | 1 着 = i・2 着 = j) ∝ exp( t3a[ci][ck] + t3b[cj][ck] + w3・x_k )
 //
 // ORDER_MODEL = コースの表 (t2・t3a・t3b。[組][前の着のコース − 1][自分のコース − 1]。組 0 = 展示あり・1 = 朝) と、
-//   2 着用・3 着用の重み (w2・w3。並びは L2 の特徴量と同じ = 1,144 個)。値は src/analysis/l2_weights.js（自動生成。
+//   2 着用・3 着用の重み (w2・w3。並びは L2 の特徴量と同じ = 1,468 個)。値は src/analysis/l2_weights.js（自動生成。
 //   scripts/fit_l2_weights.mjs fit-model の出力。手で直さない）が globalThis.ORDER_MODEL に入れる。
 //   2026-12-01: それまでは、この場所に 26 個の重みと表 1 組を書いていた（2026-07-16〜11-28 の 20,664 レースで当てはめ）。
 //   今は、上流の 2018-01〜 の全レースで当てはめた値で、1 着の重みと同じく「展示あり / 朝」×「コース」の組ごとに持つ

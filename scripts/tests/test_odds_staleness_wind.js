@@ -82,6 +82,9 @@ t('詳細画面: 取得からの経過と、古い時の警告・妙味消失の
   // 文書の数字と同じ（数字を変えたら、文書も画面も直す）
   const doc = fs.readFileSync(path.join(ROOT, 'docs', 'BACKTEST.md'), 'utf8');
   assert.ok(doc.includes('3 連単 10 点 53.25%・回収率 0.809') && doc.includes('回収率 0.905（111,284 レース）'), 'docs/BACKTEST.md の数字と合わない');
+  // 2026-12-03: 進入の動きと場の印を足した後に測り直した値（同じ 2 年・110,066 レース）。四捨五入した画面の数字は同じ
+  assert.ok(doc.includes('53.22% → 53.29%（+0.07 [−0.02, +0.16]）') && doc.includes('3 連単 0.809 → 0.809'), 'docs/BACKTEST.md の、測り直した数字と合わない');
+  assert.ok(src.includes('的中 53.29%・回収率 0.809'), '測り直した数字の覚え書きが無い');
   assert.ok(src.includes('長期的には損失になる前提で、参考情報としてお使いください。'), '損失の前提の注記が無い');
 });
 
