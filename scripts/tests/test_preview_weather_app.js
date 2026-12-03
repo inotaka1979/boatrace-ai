@@ -274,7 +274,7 @@ t('学習の特徴量（向かい風 × コース）も同じ範囲', () => {
   };
   const feat = (weather) => { const b = ctx.getL2Base(boat, pvb, weather, 0, 0, '01', extras()); assert.strictEqual(b.mode, 0); return Array.from(b.x); };
   const base = feat({ wind_speed: 10, wind_direction: 0 });
-  assert.strictEqual(base.length, 95);
+  assert.strictEqual(base.length, ctx.L2_NB);   // 1 組ぶんの項目の数（2026-12-03 から 122）
   const names = Array.from(ctx.FEATURE_PIPELINE).map((f) => f.name);
   const iWC = names.indexOf('windCourse'), iWT = names.indexOf('windTable');
   assert.strictEqual(iWC, 5); assert.strictEqual(iWT, 25);

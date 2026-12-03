@@ -345,6 +345,7 @@ var DEFAULT_COURSE_TECHNIQUE={
 //   並びは src/utils/features.js の FEATURE_PIPELINE（末尾の 2 つ = 平均 ST・風の表）。0 の 3 つ = 潮 × コース
 //   （値が届いていない）・対戦成績（端末ごとの値）・級のばらつき（レース内で同じ値）。小数 2 桁（標準誤差は 0.02〜0.14）。
 // 2026-12-01: 重みは 1,144 個（特徴量の並びは src/utils/features.js の L2_DIM = 先頭 4 個 + 12 組 × 95 項目）。
+// 2026-12-03: 1,468 個（1 組 122 項目。進入の動き 3・場の印 24 を足した）。
 //   値は src/analysis/l2_weights.js（自動生成。scripts/fit_l2_weights.mjs fit-model の出力）が、読み込まれた時にこの配列へ入れる
 //   （起動時に要る分 (critical) を重くしないため。予想は rest が読まれてから走る）。それまでは空。
 //   当てはめ: 上流の 2018-01〜2026-11 の全レース（docs/BACKTEST.md「全データの集計 (form)」）。
@@ -369,7 +370,7 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
 "use strict";
 (() => {
   // ../src/utils/safe_storage.js
-  var FEATURE_DIM = 1144;
+  var FEATURE_DIM = 1468;
   var ERROR_BUF_MAX = 100;
   var STORAGE_KEYS = Object.freeze({
     SCHEMA_VERSION: "boatrace_schema_version",
@@ -662,7 +663,7 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
       }
     });
   }
-  var CURRENT_SCHEMA = 9;
+  var CURRENT_SCHEMA = 10;
   var MIGRATIONS = {
     // v1→v2: P0-3 で追加した kpiMode のデフォルト値を settings に流し込む
     2: function() {
@@ -766,6 +767,12 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
     //   当てはめたものなので消す（v5 と同じ。model_v=6 の予想が溜まってから当てはめ直す）。ほかは残す。
     9: function() {
       MIGRATIONS[5]();
+    },
+    // v9→v10 (2026-12-03): 特徴量を 1 組 95 → 122 項目にした (MODEL_VERSION 7。重み 1,144 → 1,468 個。進入の動き・場の印)。
+    //   v8 と同じく、保存してある重み・学習回数・特徴量の統計（長さが合わない）と、前の確率に当てはめた校正を消す。
+    //   履歴・設定・お気に入り・学習済みのレースの控えは残す。
+    10: function() {
+      MIGRATIONS[7]();
     }
   };
   function _runMigrations() {
@@ -1308,12 +1315,15 @@ var L1_COURSE_PRIOR_WEIGHT = 0.3;
 //   6 = 2026-12-03: 最後の段の「F / L の掛け算」（F 1 本 = 0.85 倍・F 2 本以上 = 0.75 倍・L あり = 0.95 倍）を外した
 //       （L2 と L1 がすでに F・L を引いていて、二重になっていた）。F・L を持つ艇のいるレース（約 57%）で確率が変わる。
 //       保存済みの校正は schema v9 で消す。
-var MODEL_VERSION = 6;
+//   7 = 2026-12-03: 特徴量に、進入の動き（展示で枠と違うコースに入った艇がいるか・何艇か・この艇がどちらへ動いたか）と
+//       場の印（24 場）を足した（1 組 95 → 122 項目・重み 1,468 個）。1 コースの艇を高く見すぎていた所（進入が動いた
+//       レース・一部の場）を直す。保存済みの重み・校正は schema v10 で消す。
+var MODEL_VERSION = 7;
 
 // PB-7: 特徴量 z-score 正規化用 rolling 統計（Welford's online algorithm）
 //   既定: mean=0, var=1 → z(x) ≈ x（identity）。学習が進むと真の z-score へ収束。
 //   ENABLE_ZSCORE が true で初めて適用される（既存重みとの整合性のため既定 OFF）
-var FEATURE_DIM = 1144;   // = L2_DIM（src/utils/features.js。先頭 4 個 + 12 組 × 95 項目）。test_l2_pretrained.js が同じ値か確かめる
+var FEATURE_DIM = 1468;   // = L2_DIM（src/utils/features.js。先頭 4 個 + 12 組 × 122 項目）。test_l2_pretrained.js が同じ値か確かめる
 // PJ Phase 致命バグ修正 (commit 55a3046) と同等の対処を再適用 (Epic 12 で再発したため)。
 //   _initFeatureStats() は split_app.py により rest bundle 側へ MOVE されるため、
 //   critical bundle の boot 時点 (rest 未 load) では ReferenceError → silent halt する。

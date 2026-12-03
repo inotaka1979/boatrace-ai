@@ -16,6 +16,9 @@
  *     たまたまの大きな重みが付く（2026-12-01: 「集計に無い選手」の印に、コースによって −5.6〜+6.8 が付いていた。
  *     新人は 6 コースからしか出ないので、ほかのコースでは数行しか無い）。重みを 0 にすると、その行は「ふつうの値」の扱いになる。
  *   - 解き方は L-BFGS（記憶 12 個）+ 後戻りの直線探索。凸なので、初めの値に依らず同じ所に着く。
+ *   - レースごとの重み（data.w。2026-12-03）: 損失は「重み × −log p」の合計 ÷ 重みの合計。そろえる時の平均・標準偏差と、
+ *     まれな印の数え方にも同じ重みを使う（重み 2 のレース = 同じレースを 2 回入れたのと同じ。重み 0 = 入れないのと同じ）。
+ *     無ければ、どのレースも同じ重み（今までと同じ結果）。
  */
 
 export const RARE_FRAC = 0.002;
@@ -107,6 +110,21 @@ export function lbfgs(f, x0, { maxIter = 400, tol = 1e-7, m = 12 } = {}) {
   return { x, loss, iters, converged };
 }
 
+// レースごとの重みを、平均 1 にそろえる（無ければ null）。0 以上の有限の数だけ。合計が 0 なら例外
+function raceWeights(w, n) {
+  if (w == null) return null;
+  if (w.length !== n) throw new Error('fitByCourse: 重み w は、レースの数（' + n + '）と同じ長さ');
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    if (!(Number.isFinite(w[i]) && w[i] >= 0)) throw new Error('fitByCourse: 重み w は 0 以上の数（' + i + ' 番目 = ' + w[i] + '）');
+    sum += w[i];
+  }
+  if (!(sum > 0)) throw new Error('fitByCourse: 重み w の合計が 0');
+  const out = new Float64Array(n);
+  for (let i = 0; i < n; i++) out[i] = (w[i] * n) / sum;
+  return out;
+}
+
 /**
  * コースごとの重みの当てはめ。
  *   data = { n（レースの数）, A（1 レースの選択肢の数）, K（項目の数）,
@@ -114,6 +132,8 @@ export function lbfgs(f, x0, { maxIter = 400, tol = 1e-7, m = 12 } = {}) {
  *            off: Float32Array(n*A) | null, tabs: [Int32Array(n*A)]（共通の表の列 0〜tabSize−1。無ければ []）, tabSize（既定 36）}
  *   戻り値: { W: [6][K]（そろえる前の項目に掛ける重み）, bias: [6], T: [tabs.length][tabSize], loss（正則化なしの平均）, iters, converged,
  *             rare: [[コース 0〜5, 項目の番号]]（まれな印として重みを 0 にした所）}
+ *   data.w = レースごとの重み（Float64Array(n) か配列。0 以上。無ければ、どのレースも同じ重み）。平均が 1 になるように
+ *            そろえて使う（大きさをそろって何倍にしても、結果は同じ）。loss は、重みを付けた平均。
  *   rareFrac = まれな印とみなす割合（既定 RARE_FRAC。0 にすると、この決まりを使わない）
  */
 export function fitByCourse(data, { l2 = 3e-5, maxIter = 400, tol = 1e-7, rareFrac = RARE_FRAC } = {}) {
@@ -123,25 +143,28 @@ export function fitByCourse(data, { l2 = 3e-5, maxIter = 400, tol = 1e-7, rareFr
   const TS = data.tabSize || 36;
   const NT = tabs.length;
   const rows = n * A;
-  // コースごとの平均と標準偏差
+  const wt = raceWeights(data.w, n); // null = どのレースも 1
+  // コースごとの平均と標準偏差（レースの重みを付けて数える）
   const cnt = new Float64Array(6), mu = new Float64Array(6 * K), sd = new Float64Array(6 * K);
   const non0 = new Float64Array(6 * K), non1 = new Float64Array(6 * K); // 0 でない行・1 でない行の数
   for (let r = 0; r < rows; r++) {
     const cc = c[r], o = r * K, p = cc * K;
-    cnt[cc]++;
+    const ww = wt ? wt[(r / A) | 0] : 1;
+    cnt[cc] += ww;
     for (let k = 0; k < K; k++) {
       const v = X[o + k];
-      mu[p + k] += v;
-      if (v !== 0) non0[p + k]++;
-      if (v !== 1) non1[p + k]++;
+      mu[p + k] += ww * v;
+      if (v !== 0) non0[p + k] += ww;
+      if (v !== 1) non1[p + k] += ww;
     }
   }
   for (let cc = 0; cc < 6; cc++) for (let k = 0; k < K; k++) mu[cc * K + k] /= Math.max(1, cnt[cc]);
   for (let r = 0; r < rows; r++) {
     const cc = c[r], o = r * K, p = cc * K;
+    const ww = wt ? wt[(r / A) | 0] : 1;
     for (let k = 0; k < K; k++) {
       const v = X[o + k] - mu[p + k];
-      sd[p + k] += v * v;
+      sd[p + k] += ww * v * v;
     }
   }
   for (let i = 0; i < 6 * K; i++) sd[i] = Math.sqrt(sd[i] / Math.max(1, cnt[Math.floor(i / K)]));
@@ -193,10 +216,12 @@ export function fitByCourse(data, { l2 = 3e-5, maxIter = 400, tol = 1e-7, rareFr
         u[a] = Math.exp(u[a] - mx);
         sum += u[a];
       }
-      loss -= Math.log(Math.max(u[y[i]] / sum, 1e-300));
+      const ww = wt ? wt[i] : 1;
+      loss -= ww * Math.log(Math.max(u[y[i]] / sum, 1e-300));
+      if (ww === 0) continue;
       for (let a = 0; a < A; a++) {
         const r = i * A + a, cc = c[r], o = r * K, p = cc * K;
-        const d = u[a] / sum - (a === y[i] ? 1 : 0);
+        const d = ww * (u[a] / sum - (a === y[i] ? 1 : 0));
         gcst[cc] += d;
         for (let k = 0; k < K; k++) gwr[p + k] += d * X[o + k];
         for (let t = 0; t < NT; t++) grad[6 * K + 6 + t * TS + tabs[t][r]] += d;

@@ -1,18 +1,20 @@
 /**
  * 学習の層 (L2) の重み・特徴量・L1 との混ぜ方・集計が無い時・端末の学習（2026-11-30。2026-12-01 に MODEL_VERSION 5。
- *   2026-12-03 に MODEL_VERSION 6 = 最後の段の「F / L の掛け算」を外した）
+ *   2026-12-03 に MODEL_VERSION 6 = 最後の段の「F / L の掛け算」を外した / MODEL_VERSION 7 = 進入の動きと場の印を足した）
  *
  *   2026-11-30 (MODEL_VERSION 4): L2 の最初の重みを、過去のレースで当てはめた値にした（26 個）。平均 ST と風の表を特徴量に。
  *   2026-12-01 (MODEL_VERSION 5): 全データ（10 年ぶん）の集計を特徴量に足し、重みを「展示あり / 朝」×「コース 1〜6」の
  *     12 組に分けた（1 組 95 項目 → 重みは 先頭 4 + 12 × 95 = 1,144 個。src/analysis/l2_weights.js = 自動生成）。
+ *   2026-12-03 (MODEL_VERSION 7): 進入の動き 3 項目と場の印 24 項目を足した（1 組 122 項目 → 重みは 先頭 4 + 12 × 122 = 1,468 個）。
+ *     重みは、新しいレースを重く当てはめた値（半減期 3 年）。
  *   このテストが固定すること:
- *     1. 特徴量: 1 組 95 項目（先頭の 26 個は並びを変えない。25 番目 = 平均 ST、26 番目 = 風の表）
+ *     1. 特徴量: 1 組 122 項目（先頭の 26 個は並びを変えない。25 番目 = 平均 ST、26 番目 = 風の表。後ろの 27 個 = 進入の動き・場の印）
  *     2. 重みの置き場（l2_weights.js）と、重みの向き（強い艇の確率が上がる）
  *     3. 最終の確率 = 0.05 × L1 + 0.95 × L2（端末の学習回数に依らない）。予想も、番組表だけの予想も同じ式
  *     4. 集計 (formDB) が無い・使えない時は L1 だけ（2 着・3 着の計算も使わない）
  *     5. L1 の確率 = exp(点数 / 25 + 0.3 × log(コースの事前分布))
  *     6. 端末の学習は止めてある（学習率 0。何も送らない・何も変えない）
- *     7. 保存の移行 v8: 重み・学習回数・特徴量の統計・校正を消す（履歴・設定・お気に入りは残す）。v9: 校正だけを消す
+ *     7. 保存の移行 v8・v10: 重み・学習回数・特徴量の統計・校正を消す（履歴・設定・お気に入りは残す）
  *
  *   node scripts/tests/test_l2_pretrained.js
  */
@@ -40,7 +42,7 @@ const QUIET = { log() {}, warn() {}, error() {}, info() {}, debug() {} };
 const NAMES = ['natWinPct', 'motorRate', 'etRankNorm', 'courseNorm', 'classNorm', 'windCourse', 'racerCWR', 'stRankNorm', 'etComp', 'formScore',
   'tiltAlign', 'stadCWR', 'localWinPct', 'localTop2Pct', 'weightZ', 'ageNorm', 'weightAdjust', 'tiltRaw', 'waveCourse', 'tidePhaseCourse',
   'pairwiseH2H', 'classFieldSpread', 'motorFieldRank', 'recentWinRate', 'avgStAdv', 'windTable'];
-const NB = 95, HEAD = 4, DIM = HEAD + 12 * NB; // 1,144
+const NB = 122, HEAD = 4, DIM = HEAD + 12 * NB; // 1,468
 
 function boat(n, over) {
   return Object.assign({
@@ -106,7 +108,7 @@ function notOldFormula(ctx, r, alpha, label) {
   r.out.marks.forEach((m) => assert.ok(Math.abs(m.prob - old[m.boat]) > 1e-4, label + ' ' + m.boat + ' 号艇: 前の式（F / L の掛け算あり）と同じ値 ' + m.prob));
 }
 
-// 1 組ぶんの項目（95 個）。withEx = 展示あり（6 艇ぶんの展示タイムを付ける）。pv / weather を渡した艇は、その値で
+// 1 組ぶんの項目（122 個）。withEx = 展示あり（6 艇ぶんの展示タイムを付ける）。pv / weather を渡した艇は、その値で
 function race6(over) {
   return [1, 2, 3, 4, 5, 6].map((n) => boat(n, over && over[n]));
 }
@@ -124,16 +126,16 @@ function baseOf(ctx, b, pv, weather, opt) {
   return ctx.getL2Base(b, me, weather, o.et == null ? 5 : o.et, o.st == null ? 5 : o.st, o.sid == null ? 12 : o.sid, extras);
 }
 
-console.log('[特徴量: 1 組 95 項目（25 番目は平均 ST・26 番目は風の表）。1 艇ぶんは 先頭 4 + 12 組 × 95 = 1,144 個]');
-t('FEATURE_DIM / L2_DIM / 重みの数がそろって 1,144。先頭の 26 個の並びは変えていない', () => {
+console.log('[特徴量: 1 組 122 項目（25 番目は平均 ST・26 番目は風の表）。1 艇ぶんは 先頭 4 + 12 組 × 122 = 1,468 個]');
+t('FEATURE_DIM / L2_DIM / 重みの数がそろって 1,468。先頭の 26 個の並びは変えていない', () => {
   const ctx = makeCtx();
-  assert.strictEqual(DIM, 1144);
+  assert.strictEqual(DIM, 1468);
   assert.strictEqual(ctx.FEATURE_DIM, DIM);
   assert.strictEqual(ctx.FEATURE_DIM_FEATURES, DIM);
   assert.strictEqual(ctx.L2_DIM, DIM);
   assert.strictEqual(ctx.L2_NB, NB);
   assert.strictEqual(ctx.L2_HEAD, HEAD);
-  assert.strictEqual(ctx.FEATURE_VERSION, 4);
+  assert.strictEqual(ctx.FEATURE_VERSION, 5);
   const names = Array.from(ctx.FEATURE_PIPELINE).map((f) => f.name);
   assert.strictEqual(names.length, NB);
   assert.deepStrictEqual(names.slice(0, 26), NAMES);
@@ -220,7 +222,7 @@ console.log('[重みの置き場 (src/analysis/l2_weights.js = 自動生成)]');
 const APP_SRC = fs.readFileSync(path.join(ROOT, 'assets', 'app.js'), 'utf8');
 const WORKER_SRC = fs.readFileSync(path.join(ROOT, 'assets', 'worker_predictor.js'), 'utf8');
 const W_SRC = fs.readFileSync(path.join(ROOT, 'src', 'analysis', 'l2_weights.js'), 'utf8');
-t('自動生成の印があり、重み 1,144 個と、2 着・3 着の表（組ごと）と重みが入っている', () => {
+t('自動生成の印があり、重み 1,468 個と、2 着・3 着の表（組ごと）と重みが入っている', () => {
   assert.ok(/^\/\/ 自動生成: scripts\/fit_l2_weights\.mjs emit。手で直さない/.test(W_SRC), '自動生成の印');
   const ctx = makeCtx();
   assert.strictEqual(ctx.L2_INIT_WEIGHTS.length, DIM);
@@ -244,7 +246,8 @@ t('自動生成の印があり、重み 1,144 個と、2 着・3 着の表（組
 t('朝の組では、展示・気象の項目の重みは 0（朝は値が入らない項目）', () => {
   const ctx = makeCtx();
   const names = Array.from(ctx.FEATURE_PIPELINE).map((f) => f.name);
-  const exOnly = ['exDiff', 'exSt', 'exStF', 'courseMoved', 'wind', 'windTail', 'windCross', 'wave', 'temp', 'waterTemp', 'weatherNo', 'windTable', 'windCourse', 'waveCourse', 'exStAdvIn', 'exStAdvOut'];
+  const exOnly = ['exDiff', 'exSt', 'exStF', 'courseMoved', 'wind', 'windTail', 'windCross', 'wave', 'temp', 'waterTemp', 'weatherNo', 'windTable', 'windCourse', 'waveCourse', 'exStAdvIn', 'exStAdvOut',
+    'mvAny', 'mvN', 'mvDir'];
   exOnly.forEach((n) => assert.ok(names.indexOf(n) >= 0, '項目 ' + n + ' が無い'));
   for (const w of [ctx.L2_INIT_WEIGHTS, ctx.ORDER_MODEL.w2, ctx.ORDER_MODEL.w3]) {
     for (let c = 0; c < 6; c++) exOnly.forEach((n) => assert.strictEqual(w[HEAD + (6 + c) * NB + names.indexOf(n)], 0, '朝・コース ' + (c + 1) + ' の ' + n));
@@ -266,12 +269,12 @@ t('worker の写しも同じ重み（同じ部品）・同じ版・同じ混ぜ�
   assert.deepStrictEqual(nums(APP_SRC), want, 'app.js の重み');
   assert.deepStrictEqual(nums(WORKER_SRC), want, 'worker_predictor.js の重み');
   assert.deepStrictEqual(Array.from(makeCtx().L2_INIT_WEIGHTS), want, '読み込んだ後の重み');
-  assert.ok(/^var FEATURE_DIM = 1144;/m.test(WORKER_SRC));
-  assert.ok(/^var MODEL_VERSION = 6;/m.test(WORKER_SRC));
+  assert.ok(/^var FEATURE_DIM = 1468;/m.test(WORKER_SRC));
+  assert.ok(/^var MODEL_VERSION = 7;/m.test(WORKER_SRC));
   assert.ok(/var L1_BLEND_WEIGHT = 0\.05;/.test(WORKER_SRC), 'worker の L1_BLEND_WEIGHT');
   const ctx = makeCtx();
   assert.strictEqual(ctx.L1_BLEND_WEIGHT, 0.05);
-  assert.strictEqual(ctx.MODEL_VERSION, 6);
+  assert.strictEqual(ctx.MODEL_VERSION, 7);
 });
 const SAME = {};
 [1, 2, 3, 4, 5, 6].forEach((n) => { SAME[n] = { racer_class_number: 2, racer_national_top_1_percent: 5.5, racer_assigned_motor_top_2_percent: 33, racer_average_start_timing: 0.16 }; });
@@ -337,6 +340,94 @@ t('重みの向き: 展示タイム・集計の評価・集計のコース別成
   // 集計: コース別の成績と着順（良い = 残差が負・率が高い）
   const good = p4(null, null, { 4: { mult: 1.8, res: -0.6 } }), bad = p4(null, null, { 4: { mult: 0.4, res: 0.6 } });
   assert.ok(good > base && base > bad, 'コース別の成績 ' + [bad, base, good].join(' '));
+});
+
+// 2026-12-03 (MODEL_VERSION 7): 外したレースを条件ごとに数えて見つけた、1 コースの艇を高く見すぎる所（進入が動いた
+//   レース・一部の場）のための項目。値の作り方は test_features_pipeline.js、ここでは配る重みでの効き方を見る。
+console.log('[進入の動きと場の印: 配る重みでの効き方]');
+t('重みに、進入の動きの 3 項目（展示ありの組だけ）と、場の印（どの組にも）が入っている', () => {
+  const ctx = makeCtx();
+  const names = Array.from(ctx.FEATURE_PIPELINE).map((f) => f.name);
+  const at = (w, g, n) => w[HEAD + g * NB + names.indexOf(n)];
+  const venues = Array.from({ length: 24 }, (_, i) => 'venue' + String(i + 1).padStart(2, '0'));
+  venues.concat(['mvAny', 'mvN', 'mvDir']).forEach((n) => assert.ok(names.indexOf(n) >= 95, '項目 ' + n + ' が無い'));
+  for (const [label, w] of [['1 着', ctx.L2_INIT_WEIGHTS], ['2 着', ctx.ORDER_MODEL.w2], ['3 着', ctx.ORDER_MODEL.w3]]) {
+    // レースの印 (mvAny) と動いた艇の数 (mvN): 展示ありのどのコースにも、どちらかの重みがある（片方が小数 3 桁で 0 に
+    //   丸まることはある。配った重みでは、1 コースの mvAny が 0.000）。朝の組は 0（朝は値が入らない）
+    for (let c = 0; c < 6; c++) assert.ok(at(w, c, 'mvAny') !== 0 || at(w, c, 'mvN') !== 0, label + '・展示あり・コース ' + (c + 1) + ' の mvAny / mvN');
+    // この艇の動き (mvDir): 1 コースへ動いて入る艇はまれなので、1 コースの組は 0 のことがある（まれな印）。2〜6 コースには重みがある
+    assert.ok([1, 2, 3, 4, 5].filter((c) => at(w, c, 'mvDir') !== 0).length >= 4, label + ' の mvDir');
+    ['mvAny', 'mvN', 'mvDir'].forEach((n) => { for (let c = 0; c < 6; c++) assert.strictEqual(at(w, 6 + c, n), 0, label + '・朝・コース ' + (c + 1) + ' の ' + n); });
+    // 場の印: どの組でも、24 場のほとんどに重みがある（小数 3 桁に丸めて 0 になる場が少しあってもよい）
+    for (let g = 0; g < 12; g++) assert.ok(venues.filter((n) => at(w, g, n) !== 0).length >= 20, label + '・組 ' + g + ' の場の印');
+  }
+  // 1 着・1 コースの艇: ほかの艇が動くほど、点（確率の対数）が下がる。2 艇の入れ替えで 0.05 以上、5 艇が動く前付けではもっと
+  const w1 = ctx.L2_INIT_WEIGHTS;
+  const drop = (moved) => at(w1, 0, 'mvAny') + at(w1, 0, 'mvN') * (moved / 6);
+  assert.ok(drop(2) < -0.05, '2 艇の入れ替え: ' + drop(2));
+  assert.ok(drop(5) < drop(2), '前付け: ' + drop(5) + ' / ' + drop(2));
+  // 内へ動いて入った艇（mvDir > 0）は、そのコースのふつうの艇より低く見る（起こしが深くなる）: 2〜6 コースとも負
+  for (let c = 1; c < 6; c++) assert.ok(at(w1, c, 'mvDir') < 0, 'コース ' + (c + 1) + ' の mvDir ' + at(w1, c, 'mvDir'));
+});
+// 同じ力の 6 艇・同じ展示で、展示の進入だけを変えた時の L2 の確率（艇番の順）
+function l2WithCourses(courses) {
+  const ctx = makeCtx({ form: neutralForm(makeCtx()) });
+  seedSame(ctx, true);
+  courses.forEach((c, i) => { ctx.previewData[12][5].boats[i + 1].racer_course_number = c; });
+  return spy(ctx, 'predictRace').l2;
+}
+t('進入が動いたレースでは、1 コースの艇の確率が下がる（1 号艇は 1 コースのまま。ほかの艇の進入だけ変える）', () => {
+  const still = l2WithCourses([1, 2, 3, 4, 5, 6])[0];
+  const swap = l2WithCourses([1, 3, 2, 4, 5, 6])[0];    // 2・3 号艇が入れ替わる（動いた艇 2）
+  const front = l2WithCourses([1, 3, 4, 5, 6, 2])[0];   // 6 号艇が 2 コースへ（前付け。動いた艇 5）
+  const tag = [still, swap, front].map((x) => x.toFixed(4)).join(' / ');
+  // 過去のレース: 進入が動いたレースの 1 コースの 1 着率は 47%（枠なりは 56%）。直す前は、この差を見ていなかった
+  assert.ok(swap < still - 0.01, '2 艇が入れ替わる: ' + tag);
+  assert.ok(front < still - 0.01, '前付け: ' + tag);
+  assert.ok(still > 0.35 && front > 0.15, '下がりすぎない: ' + tag);
+});
+t('進入の動きの項目を 0 にすると、ほかの艇の進入を変えても 1 コースの艇の特徴量は変わらない（= 直す前の見え方）', () => {
+  // 1 号艇（1 コースのまま）の 1 組ぶんの項目は、ほかの艇が動いても、進入の動きの 2 項目（mvAny・mvN）と、隣の艇との比べだけが変わる
+  const base = (courses) => {
+    const ctx = makeCtx({ form: neutralForm(makeCtx()) });
+    seedSame(ctx, true);
+    courses.forEach((c, i) => { ctx.previewData[12][5].boats[i + 1].racer_course_number = c; });
+    return { x: ctx.predictRace(12, 5).l2base[0].x, names: Array.from(ctx.FEATURE_PIPELINE).map((f) => f.name) };
+  };
+  const a = base([1, 2, 3, 4, 5, 6]), b = base([1, 3, 2, 4, 5, 6]);
+  const diff = a.names.filter((n, i) => Math.abs(a.x[i] - b.x[i]) > 1e-12);
+  assert.deepStrictEqual(diff.filter((n) => n === 'mvAny' || n === 'mvN'), ['mvAny', 'mvN']);
+  assert.strictEqual(b.x[a.names.indexOf('mvDir')], 0, '1 号艇は動いていない');
+  assert.strictEqual(b.x[a.names.indexOf('courseMoved')], 0);
+  // 同じ力の 6 艇なので、隣の艇との比べ（外隣の艇が入れ替わる）も同じ値 → 変わるのは進入の動きの 2 項目だけ
+  assert.deepStrictEqual(diff, ['mvAny', 'mvN']);
+});
+t('場の印: 同じ 6 艇でも、場によって L2 の確率が違う。場の印の重みを 0 にすると、同じになる（朝 = 風の表が入らない）', () => {
+  const l2At = (sid, zeroVenue) => {
+    const ctx = makeCtx({ form: neutralForm(makeCtx()) });
+    seedSame(ctx, false);
+    ctx.programData = { [sid]: ctx.programData[12] };
+    if (zeroVenue) {
+      const names = Array.from(ctx.FEATURE_PIPELINE).map((f) => f.name);
+      const w = Array.from(ctx.l2weights);
+      for (let g = 0; g < 12; g++) for (let v = 0; v < 24; v++) w[HEAD + g * NB + names.indexOf('venue01') + v] = 0;
+      ctx.l2weights = w;
+    }
+    let l2 = null;
+    const o = ctx.l2Predict;
+    ctx.l2Predict = function (f) { l2 = Array.from(o(f)); return l2; };
+    const out = ctx.predictRaceProgram(sid, 5);
+    ctx.l2Predict = o;
+    assert.ok(out && l2 && l2.length === 6, '場 ' + sid + ' の予想が出ない');
+    return l2;
+  };
+  const toda = l2At(2), omura = l2At(24), suminoe = l2At(12);
+  const far = (a, b) => Math.max.apply(null, a.map((v, i) => Math.abs(v - b[i])));
+  assert.ok(far(toda, omura) > 0.005, '戸田と大村が同じ: ' + toda[0] + ' / ' + omura[0]);
+  assert.ok(far(toda, suminoe) > 1e-4 && far(omura, suminoe) > 1e-4);
+  // 場の印の重みを 0 にすると、場による差は無くなる（集計の「場 × コース」は、このテストの集計では空 = どの場も平均）
+  assert.ok(far(l2At(2, true), l2At(24, true)) < 1e-12, '場の印の他に、場で変わる項目がある');
+  [toda, omura, suminoe].forEach((p) => { near(p.reduce((a, b) => a + b, 0), 1, '合計', 1e-9); assert.ok(p[0] > 0.3 && p[0] < 0.7, '1 コース ' + p[0]); });
 });
 
 console.log('[L1 と L2 の混ぜ方]');
@@ -584,7 +675,7 @@ t('保存してある重み（以前の版で端末が学習した値）は読�
   assert.ok(!/l2weights\s*=\s*safeParse\('boatrace_weights'/.test(src), '保存した重みを読んでいる');
 });
 
-console.log('[保存の移行 v8・v9]');
+console.log('[保存の移行 v8・v9・v10]');
 const CALIB_KEYS = ['boatrace_platt', 'boatrace_platt_perstadium', 'boatrace_isotonic', 'boatrace_calib_method'];
 const MODEL_KEYS = ['boatrace_weights', 'boatrace_trainstep', 'boatrace_featurestats'];
 const KEEP = {
@@ -593,40 +684,42 @@ const KEEP = {
 };
 t('v7 の端末: 重み・学習回数・特徴量の統計・校正を消す。履歴・設定・お気に入り・学習済みの控えは残す', () => {
   const ctx = makeCtx();
-  assert.strictEqual(ctx.CURRENT_SCHEMA, 9);
+  assert.strictEqual(ctx.CURRENT_SCHEMA, 10);
   CALIB_KEYS.concat(MODEL_KEYS).forEach((k) => ctx.localStorage.setItem(k, '[1,2,3]'));
   Object.keys(KEEP).forEach((k) => ctx.localStorage.setItem(k, KEEP[k]));
   ctx.localStorage.setItem('boatrace_schema_version', '7');
   ctx._runMigrations();
   CALIB_KEYS.concat(MODEL_KEYS).forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), null, k));
   Object.keys(KEEP).forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), KEEP[k], k));
-  assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '9');
+  assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '10');
 });
-t('もっと古い端末 (v3・v6) も v9 まで進み、同じく消える', () => {
+t('もっと古い端末 (v3・v6) も v10 まで進み、同じく消える', () => {
   for (const from of ['3', '6']) {
     const ctx = makeCtx();
     MODEL_KEYS.concat(CALIB_KEYS).forEach((k) => ctx.localStorage.setItem(k, '[1,2,3]'));
     ctx.localStorage.setItem('boatrace_schema_version', from);
     ctx._runMigrations();
     MODEL_KEYS.concat(CALIB_KEYS).forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), null, k));
-    assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '9');
+    assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '10');
   }
 });
-t('v8 の端末 (MODEL_VERSION 5 = F / L の掛け算あり): v9 で校正だけを消す。ほかは残す', () => {
-  const ctx = makeCtx();
-  MODEL_KEYS.concat(CALIB_KEYS).forEach((k) => ctx.localStorage.setItem(k, '[1,2,3]'));
-  Object.keys(KEEP).forEach((k) => ctx.localStorage.setItem(k, KEEP[k]));
-  ctx.localStorage.setItem('boatrace_schema_version', '8');
-  ctx._runMigrations();
-  CALIB_KEYS.forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), null, k));
-  MODEL_KEYS.forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), '[1,2,3]', k));
-  Object.keys(KEEP).forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), KEEP[k], k));
-  assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '9');
+// v9 の段（校正だけを消す）は、v10 の段（重み・統計・校正を消す）に含まれるので、v8・v9 の端末は同じ結果になる
+t('v8・v9 の端末 (MODEL_VERSION 5・6 = 重み 1,144 個): v10 で重み・学習回数・特徴量の統計・校正を消す。ほかは残す', () => {
+  for (const from of ['8', '9']) {
+    const ctx = makeCtx();
+    MODEL_KEYS.concat(CALIB_KEYS).forEach((k) => ctx.localStorage.setItem(k, '[1,2,3]'));
+    Object.keys(KEEP).forEach((k) => ctx.localStorage.setItem(k, KEEP[k]));
+    ctx.localStorage.setItem('boatrace_schema_version', from);
+    ctx._runMigrations();
+    MODEL_KEYS.concat(CALIB_KEYS).forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), null, 'v' + from + ' ' + k));
+    Object.keys(KEEP).forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), KEEP[k], 'v' + from + ' ' + k));
+    assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '10');
+  }
 });
-t('v9 の端末では、もう消さない（当てはめ直した校正を、起動のたびに消さない）', () => {
+t('v10 の端末では、もう消さない（当てはめ直した校正を、起動のたびに消さない）', () => {
   const ctx = makeCtx();
   MODEL_KEYS.concat(CALIB_KEYS).forEach((k) => ctx.localStorage.setItem(k, '[1,2,3]'));
-  ctx.localStorage.setItem('boatrace_schema_version', '9');
+  ctx.localStorage.setItem('boatrace_schema_version', '10');
   ctx._runMigrations();
   MODEL_KEYS.concat(CALIB_KEYS).forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), '[1,2,3]', k));
 });
@@ -640,24 +733,27 @@ t('1 つ消せなくても、残りは消す', () => {
   ctx.localStorage.removeItem = orig;
   ['boatrace_trainstep', 'boatrace_featurestats', 'boatrace_isotonic', 'boatrace_calib_method', 'boatrace_platt_perstadium'].forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), null, k));
 });
-t('保存の検査: 26 個の重み・26 個の統計（前の版）は読まない（1,144 個は読む）', () => {
+t('保存の検査: 26 個・1,144 個の重みと統計（前の版）は読まない（1,468 個は読む）', () => {
   const ctx = makeCtx();
   assert.strictEqual(ctx._validateLS('boatrace_weights', new Array(24).fill(0.1)), null);
   assert.strictEqual(ctx._validateLS('boatrace_weights', new Array(26).fill(0.1)), null);
+  assert.strictEqual(ctx._validateLS('boatrace_weights', new Array(1144).fill(0.1)), null, '前の版（1 組 95 項目）の重み');
   assert.ok(Array.isArray(ctx._validateLS('boatrace_weights', new Array(DIM).fill(0.1))));
   const st = (n) => ({ mean: new Array(n).fill(0), m2: new Array(n).fill(1), n: 10 });
   assert.strictEqual(ctx._validateLS('boatrace_featurestats', st(26)), null);
+  assert.strictEqual(ctx._validateLS('boatrace_featurestats', st(1144)), null, '前の版の統計');
   assert.ok(ctx._validateLS('boatrace_featurestats', st(DIM)));
 });
-t('校正の当てはめには、直す前の予想 (model_v 5 以下) を使わない', () => {
+t('校正の当てはめには、直す前の予想 (model_v 6 以下) を使わない', () => {
   const ctx = makeCtx();
-  assert.strictEqual(ctx.MODEL_VERSION, 6);
+  assert.strictEqual(ctx.MODEL_VERSION, 7);
   const mk = (v) => ({ model_v: v, actual: [1, 2, 3], raw_probs: [1, 2, 3, 4, 5, 6].map((b) => ({ boat: b, prob: b === 1 ? 0.5 : 0.1 })) });
   const n = Math.max(ctx.TUNING.PREDICTION.PLATT_MIN_SAMPLES, 50);
-  assert.ok(ctx._extractPlattPairs(Array.from({ length: n }, () => mk(6))).length > 0, '今の版の予想が使われない');
+  assert.ok(ctx._extractPlattPairs(Array.from({ length: n }, () => mk(7))).length > 0, '今の版の予想が使われない');
+  assert.strictEqual(ctx._extractPlattPairs(Array.from({ length: n }, () => mk(6))).length, 0, 'model_v = 6（進入の動き・場の印なし）を使った');
   assert.strictEqual(ctx._extractPlattPairs(Array.from({ length: n }, () => mk(5))).length, 0, 'model_v = 5（F / L の掛け算あり）を使った');
   assert.strictEqual(ctx._extractPlattPairs(Array.from({ length: n }, () => mk(4))).length, 0, 'model_v = 4 を使った');
-  assert.strictEqual(ctx._predFields({ marks: [{ boat: 1, prob: 0.5, probRaw: 0.5 }], trifecta: [], exacta: [] }).model_v, 6);
+  assert.strictEqual(ctx._predFields({ marks: [{ boat: 1, prob: 0.5, probRaw: 0.5 }], trifecta: [], exacta: [] }).model_v, 7);
 });
 
 console.log('[木のモデル (GBDT) の置き場]');

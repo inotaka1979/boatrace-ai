@@ -5,7 +5,8 @@
  *   - 特徴量を作る時の入力が、本番と同じ作り方になっている（期別成績の写し方・場のコース別 1 着率・直近の着順）
  *   - アプリの実物を過去日に流す (features): 記録の形 / その日の結果を、その日の特徴量に混ぜない / 集計 (form) の渡し方・遅らせ方 /
  *     朝（展示なし）/ 重みと表の差し替え / 特徴量のファイル (.f32)
- *   - 当てはめ (fit-model): 記録の読み方 / 1 着・2 着・3 着のデータの作り方 / 作ったデータから元の重みが戻る / アプリの並び
+ *   - 当てはめ (fit-model): 記録の読み方 / 1 着・2 着・3 着のデータの作り方 / 作ったデータから元の重みが戻る / アプリの並び /
+ *     新しいレースを重く当てはめる（--half-life-years。2026-12-03）
  *   - アプリのソースにする (emit) / 記録からの集計 (eval) / 引数
  *
  * 解き方（L-BFGS・コースごとの重み・まれな印）は test_clogit_bc.mjs。
@@ -629,6 +630,33 @@ t('stageData: 1 着は 6 艇から・2 着は 1 着の艇を除いた 5 艇か�
   const bad = Object.assign({}, rows, { sec: Int32Array.from([2, 5]), thi: Int32Array.from([4, 5]) });
   assert.strictEqual(tool.stageData(bad, 2).n, 1);
   assert.strictEqual(tool.stageData(bad, 3).n, 0);
+  // レースごとの重み (rows.w): 使うレースの分だけ、同じ順で渡す。無ければ null（= どのレースも同じ重み）
+  assert.strictEqual(s1.w, null); assert.strictEqual(s3.w, null);
+  const wrows = Object.assign({}, rows, { w: Float64Array.from([0.3, 0.7]) });
+  assert.deepStrictEqual(Array.from(tool.stageData(wrows, 1).w), [0.3, 0.7]);
+  assert.deepStrictEqual(Array.from(tool.stageData(wrows, 2).w), [0.3, 0.7]);
+  assert.deepStrictEqual(Array.from(tool.stageData(wrows, 3).w), [0.3], '3 着の無いレースの重みは入れない');
+  assert.deepStrictEqual(Array.from(tool.stageData(wrows, 1, (i) => i === 1).w), [0.7], 'keep で絞ったレースの重み');
+});
+t('新しいレースを重くする重み (recencyWeights): いちばん新しい日が 1・半減期ごとに半分。並びに依らない', () => {
+  assert.strictEqual(tool.dayNumber('19700101'), 0);
+  assert.strictEqual(tool.dayNumber('19700102'), 1);
+  assert.strictEqual(tool.dayNumber('20240301') - tool.dayNumber('20240228'), 2, 'うるう年');
+  assert.strictEqual(tool.dayNumber(20261129), tool.dayNumber('20261129'));
+  assert.throws(() => tool.dayNumber('2026-11-29'), /YYYYMMDD/);
+  // 半減期 3 年（365 × 3 = 1,095 日）: 1,095 日前 = 0.5、2,190 日前 = 0.25
+  const d0 = tool.dayNumber('20261129');
+  const back = (days) => new Date((d0 - days) * 86400000).toISOString().slice(0, 10).replace(/-/g, '');
+  const w = tool.recencyWeights([back(2190), '20261129', back(1095), back(365), '20261129'], 3);
+  assert.ok(w instanceof Float64Array && w.length === 5);
+  near(w[1], 1); near(w[4], 1); near(w[2], 0.5, '1,095 日前', 1e-12); near(w[0], 0.25, '2,190 日前', 1e-12);
+  near(w[3], Math.pow(0.5, 1 / 3), '365 日前', 1e-12);
+  // 半減期 1 年なら、365 日前が 0.5
+  near(tool.recencyWeights(['20261129', back(365)], 1)[1], 0.5, '半減期 1 年', 1e-12);
+  // いちばん新しい日は、渡したレースの中で決める（今日の日付ではない）
+  near(tool.recencyWeights([back(1095), back(2190)], 3)[0], 1);
+  near(tool.recencyWeights([back(1095), back(2190)], 3)[1], 0.5, '', 1e-12);
+  for (const bad of [0, -1, NaN, Infinity, undefined, null]) assert.throws(() => tool.recencyWeights(['20261129'], bad), /半減期/);
 });
 t("blockWeights: 定数項は、いつも 1 の項目 'one' の重みに入れる", () => {
   const fit = { W: [[0.5, 0.1, -0.2], [1, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 3]], bias: [0.7, -0.3, 0, 0, 0, 1] };
@@ -649,10 +677,12 @@ const TRUTH = [
   // 朝: 向きも大きさも違う値（組を取り違えると合わない）
   { w1: () => [-0.7, 0.9], w2: () => [0.6, -0.5], w3: () => [-1.0, -0.4], t2: tabOf(4, 0.8), t3a: tabOf(5, 0.6), t3b: tabOf(6, 0.6) },
 ];
-function synthModel(file, mode, nRaces, seed) {
-  const r = rng(seed), T = TRUTH[mode], rows = [];
+// opt.date(n) = そのレースの日付、opt.truth(n) = そのレースの元の重み（どちらも無ければ、2 日に分けた同じ重みのデータ）
+function synthModel(file, mode, nRaces, seed, opt) {
+  const r = rng(seed), rows = [], o = opt || {};
   const pick = (w) => { const tot = w.reduce((a, v) => a + v, 0); let u = r() * tot; for (let i = 0; i < w.length; i++) { u -= w[i]; if (u <= 0) return i; } return w.length - 1; };
   for (let n = 0; n < nRaces; n++) {
+    const T = o.truth ? o.truth(n) : TRUTH[mode];
     const c = [0, 1, 2, 3, 4, 5];
     if (r() < 0.3) { const a = Math.floor(r() * 5); [c[a], c[a + 1]] = [c[a + 1], c[a]]; }      // 3 割のレースは隣どうしが入れ替わる
     const x = c.map(() => [r() * 2 - 1, 1, r() * 2 - 1, 0]);
@@ -662,7 +692,7 @@ function synthModel(file, mode, nRaces, seed) {
     const i2 = pick(c.map((cj, j) => (j === i1 ? 0 : Math.exp(T.t2[c[i1]][cj] + T.w2(cj)[0] * x[j][0] + T.w2(cj)[1] * x[j][2]))));
     const i3 = pick(c.map((ck, k) => (k === i1 || k === i2 ? 0 : Math.exp(T.t3a[c[i1]][ck] + T.t3b[c[i2]][ck] + T.w3(ck)[0] * x[k][0] + T.w3(ck)[1] * x[k][2]))));
     rows.push({
-      row: { d: n % 2 ? '20260816' : '20260815', s: (n % 24) + 1, r: Math.floor(n / 24) + 1, b: [1, 2, 3, 4, 5, 6], win: i1 + 1, m: mode, fc: c.map((v) => v + 1), fo: 1, o3: [i1 + 1, i2 + 1, i3 + 1] },
+      row: { d: o.date ? o.date(n) : n % 2 ? '20260816' : '20260815', s: (n % 24) + 1, r: Math.floor(n / 24) + 1, b: [1, 2, 3, 4, 5, 6], win: i1 + 1, m: mode, fc: c.map((v) => v + 1), fo: 1, o3: [i1 + 1, i2 + 1, i3 + 1] },
       x,
     });
   }
@@ -773,12 +803,57 @@ t('期間で絞る / レースの無い組・項目の数が違う組は例外',
   assert.throws(() => tool.runFitModel({ files: [MF], filesMorning: [other], from: '20260101', to: '20261231', maxIter: 3 }), /項目の数が違う/);
 });
 
+t('--half-life-years: 新しいレースを重く当てはめる（古いレースと新しいレースで逆の重みのデータ → 新しい方に寄る）', () => {
+  // 前半 = 6 年前の日付・元の重みのまま / 後半 = 今年の日付・a と b の向きを逆にした重み
+  const flip = (T) => ({ w1: (c) => T.w1(c).map((v) => -v), w2: (c) => T.w2(c).map((v) => -v), w3: (c) => T.w3(c).map((v) => -v), t2: T.t2, t3a: T.t3a, t3b: T.t3b });
+  const N = 4000;
+  const of = path.join(TMP, 'drift.jsonl'), om = path.join(TMP, 'drift_m.jsonl');
+  const opt = (mode) => ({ date: (n) => (n < N / 2 ? '20200815' : '20260815'), truth: (n) => (n < N / 2 ? TRUTH[mode] : flip(TRUTH[mode])) });
+  synthModel(of, 0, N, 21, opt(0));
+  synthModel(om, 1, N, 22, opt(1));
+  const args = { files: [of], filesMorning: [om], from: '20200101', to: '20261231' };
+  const logs = [];
+  const even = tool.runFitModel(args);
+  const late = tool.runFitModel(Object.assign({ halfLifeYears: 0.5, log: (s) => logs.push(s) }, args));
+  // 同じ重み: 打ち消し合って 0 に近い。新しい方を重く（6 年前の重みは 0.5^12 = 0.0002）: 後半の重み（向きが逆）が戻る
+  for (const cc of [0, 1, 2]) {
+    const want = TRUTH[0].w1(cc);
+    assert.ok(Math.abs(at(even.weights, 0, cc, 0)) < 0.35, '同じ重み・コース ' + (cc + 1) + ': ' + at(even.weights, 0, cc, 0));
+    // 後半は 2,000 レースなので粗い（±0.5）。向きが逆になっていることを見る
+    near(at(late.weights, 0, cc, 0), -want[0], '新しい方を重く・コース ' + (cc + 1) + ' の a', 0.5);
+    near(at(late.weights, 0, cc, 2), -want[1], '新しい方を重く・コース ' + (cc + 1) + ' の b', 0.5);
+    assert.ok(at(late.weights, 0, cc, 0) < -0.5 && at(late.weights, 0, cc, 2) > 0.2, '向き');
+    // 2 着・3 着にも同じ重みが掛かる（元の重みは 2 着 a = −0.9・3 着 a = +0.5 → 逆向き）
+    near(at(late.order.w2, 0, cc, 0), -TRUTH[0].w2(cc)[0], '2 着・コース ' + (cc + 1), 0.5);
+    near(at(late.order.w3, 0, cc, 0), -TRUTH[0].w3(cc)[0], '3 着・コース ' + (cc + 1), 0.5);
+    // 朝の組にも掛かる
+    near(at(late.weights, 1, cc, 0), -TRUTH[1].w1(cc)[0], '朝・コース ' + (cc + 1), 0.5);
+  }
+  // 後半だけで当てはめたものと、ほぼ同じ
+  const only = tool.runFitModel(Object.assign({}, args, { from: '20260101' }));
+  for (const cc of [0, 1, 2, 3]) near(at(late.weights, 0, cc, 0), at(only.weights, 0, cc, 0), '後半だけの当てはめと同じ・コース ' + (cc + 1), 0.02);
+  // 記録: 半減期と、古いレースの重み・同じ重みに直した時のレース数（後半の 2,000 レース分とほぼ同じ）
+  assert.strictEqual(late.info.halfLifeYears, 0.5);
+  assert.strictEqual(even.info.halfLifeYears, null);
+  assert.strictEqual(MODEL.info.halfLifeYears, null, '付けなければ、どのレースも同じ重み');
+  const line = logs.filter((s) => /新しいレースを重く（半減期 0\.5 年）/.test(s));
+  assert.strictEqual(line.length, 2, logs.join('\n'));
+  assert.ok(/いちばん古いレースの重み 0\.000・同じ重みに直すと 200\d レース分/.test(line[0]), line[0]);
+  // 半減期が長ければ、同じ重みの当てはめに近づく
+  const slow = tool.runFitModel(Object.assign({ halfLifeYears: 1000 }, args));
+  for (const cc of [0, 1, 2]) near(at(slow.weights, 0, cc, 0), at(even.weights, 0, cc, 0), '半減期 1,000 年・コース ' + (cc + 1), 0.01);
+  assert.throws(() => tool.runFitModel(Object.assign({ halfLifeYears: 0 }, args)), /半減期/);
+});
+
 console.log('[アプリのソースにする (emit)]');
 t('emitWeightsModule: 読み込むと、アプリの L2_INIT_WEIGHTS（同じ配列）に値が入り、ORDER_MODEL が置かれる', () => {
   const src = tool.emitWeightsModule(MODEL);
   assert.ok(/^\/\/ 自動生成: scripts\/fit_l2_weights\.mjs emit。手で直さない/.test(src));
   assert.ok(src.includes('先頭 4 個 + 12 組（展示あり × コース 1〜6、朝 × コース 1〜6）× 4 項目 = 52 個'));
-  assert.ok(src.includes('当てはめ: 20260101〜20261231（展示あり 5000・朝 5000 レース）'));
+  assert.ok(src.includes('当てはめ: 20260101〜20261231（展示あり 5000・朝 5000 レース）。\n'), '同じ重みの当てはめには、半減期を書かない');
+  assert.ok(!src.includes('半減期'));
+  const srcHl = tool.emitWeightsModule(Object.assign({}, MODEL, { info: Object.assign({}, MODEL.info, { halfLifeYears: 3 }) }));
+  assert.ok(srcHl.includes('当てはめ: 20260101〜20261231（展示あり 5000・朝 5000 レース）。新しいレースを重く（半減期 3 年）。\n'));
   const r3 = (v) => { const x = Math.round(v * 1000) / 1000; return Object.is(x, -0) ? 0 : x; };
   // アプリと同じ順: 先に空の配列があり（assets/app.js）、あとからこのファイルが値を入れる。
   //   アプリでは、このファイルは関数の中に包まれて読み込まれる（build が IIFE にする）ので、ここでも包む
@@ -817,7 +892,7 @@ t('アプリに入っている重み (src/analysis/l2_weights.js) は、この�
   const src = fs.readFileSync(path.join(ROOT, 'src', 'analysis', 'l2_weights.js'), 'utf8');
   assert.ok(/^\/\/ 自動生成: scripts\/fit_l2_weights\.mjs emit。手で直さない/.test(src));
   assert.ok(src.includes('先頭 ' + HEAD + ' 個 + 12 組（展示あり × コース 1〜6、朝 × コース 1〜6）× ' + NB + ' 項目 = ' + DIM + ' 個'), '重みの数の説明');
-  assert.ok(/当てはめ: \d{8}〜\d{8}（展示あり \d+・朝 \d+ レース）/.test(src), '当てはめの期間とレース数');
+  assert.ok(/当てはめ: \d{8}〜\d{8}（展示あり \d+・朝 \d+ レース）。新しいレースを重く（半減期 3 年）。/.test(src), '当てはめの期間とレース数・半減期');
   const ctx = vm.createContext({ L2_INIT_WEIGHTS: [] });
   ctx.globalThis = ctx;
   vm.runInContext('(function () {' + src + '\n})();', ctx);
@@ -879,6 +954,11 @@ t('引数: --handbook は <YYYYMMDD>:<json>。集計・重み・朝・ファイ�
   const b = tool.parseArgs(['fit-model', '--in', 'x,y', '--in-morning', 'z', '--save', 's.json']);
   assert.strictEqual(b.in, 'x,y'); assert.strictEqual(b.inMorning, 'z'); assert.strictEqual(b.save, 's.json');
   assert.strictEqual(b.from, '20000101'); assert.strictEqual(b.to, '20991231');
+  assert.strictEqual(b.halfLifeYears, undefined);
+  assert.strictEqual(tool.parseArgs(['fit-model', '--half-life-years', '3']).halfLifeYears, 3);
+  assert.strictEqual(tool.parseArgs(['fit-model', '--half-life-years', '1.5']).halfLifeYears, 1.5);
+  for (const bad of ['0', '-2', 'x']) assert.throws(() => tool.parseArgs(['fit-model', '--half-life-years', bad]), /--half-life-years は正の数/);
+  assert.throws(() => tool.parseArgs(['fit-model', '--half-life-years']), /--half-life-years は正の数/);
   const c = tool.parseArgs(['features', '--order', 'm.json', '--no-order']);
   assert.strictEqual(c.orderFile, 'm.json'); assert.strictEqual(c.noOrder, true);
   assert.throws(() => tool.parseArgs(['features', '--handbook', 'a.json']), /--handbook/);
@@ -916,6 +996,17 @@ t('コマンド: features（展示あり・朝）→ fit-model → emit → そ�
   // 当てはめ: アプリの並びの重み
   assert.strictEqual(m.dim, DIM); assert.strictEqual(m.head, HEAD); assert.strictEqual(m.nb, NB);
   assert.deepStrictEqual(m.info.races, [12, 12]);
+  assert.strictEqual(m.info.halfLifeYears, null);
+  // --half-life-years を付けると、記録に残り、emit の見出しに出る
+  let mh;
+  quietly(() => {
+    mh = tool.main(['fit-model', '--in', full, '--in-morning', morning, '--from', '20260801', '--to', '20260804', '--half-life-years', '3', '--save', path.join(dir, 'model_hl.json')]);
+    tool.main(['emit', '--model', path.join(dir, 'model_hl.json'), '--out', path.join(dir, 'hl.js')]);
+  });
+  assert.strictEqual(mh.info.halfLifeYears, 3);
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'model_hl.json'), 'utf8')).info.halfLifeYears, 3);
+  assert.ok(fs.readFileSync(path.join(dir, 'hl.js'), 'utf8').includes('新しいレースを重く（半減期 3 年）'));
+  assert.ok(!fs.readFileSync(js, 'utf8').includes('半減期'));
   const saved = JSON.parse(fs.readFileSync(model, 'utf8'));
   assert.strictEqual(saved.weights.length, DIM); assert.ok(tool.isOrderModel(saved.order, DIM));
   assert.deepStrictEqual(saved.names, RUN.features);
