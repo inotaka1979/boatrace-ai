@@ -317,7 +317,7 @@ function _lsRemoveAll(keys) {
     } catch (_) {}
   });
 }
-const CURRENT_SCHEMA = 8;
+const CURRENT_SCHEMA = 9;
 const MIGRATIONS = {
   // v1→v2: P0-3 で追加した kpiMode のデフォルト値を settings に流し込む
   2: function () {
@@ -417,6 +417,11 @@ const MIGRATIONS = {
   //   履歴・設定・お気に入り・学習済みのレースの控えは残す。
   8: function () {
     MIGRATIONS[7]();
+  },
+  // v8→v9 (2026-12-03): 最後の段の「F / L の掛け算」を外した (MODEL_VERSION 6)。保存済みの校正は、掛け算のある確率に
+  //   当てはめたものなので消す（v5 と同じ。model_v=6 の予想が溜まってから当てはめ直す）。ほかは残す。
+  9: function () {
+    MIGRATIONS[5]();
   },
 };
 function _runMigrations() {

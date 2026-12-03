@@ -399,8 +399,9 @@ function previewWithoutBoats(prev, absent) {
 /**
  * FA-7: `{prob:number}` の配列を Σprob=1 に再正規化する（in-place）。
  *
- * 予想パイプラインは F/L 乗算・calibration など確率の総和を崩す後処理を複数持ち、
+ * 予想パイプラインは、校正 (calibration) のように確率の総和を崩す後処理を持ち、
  * 同じ再正規化コードがコピペされていた。1 箇所に集約する。
+ * （2026-12-03: 総和を崩す処理の 1 つだった「F / L の掛け算」は外した。predict_race.js）
  * （critical 予算を守るため utils/math ではなく REST_ONLY の本ファイルに置く）
  *
  * @param {Array<{prob:number}>} list 再正規化対象（in-place で書き換える）

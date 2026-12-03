@@ -111,17 +111,7 @@ function predictRaceProgram(sid, raceNum) {
       classNum: l1s.classNum,
     };
   });
-  // P1-A4: F/L 1着確率乗数（番組予想にも適用）
-  finalProbs.forEach(function (p) {
-    var l1 = l1scores.find(function (s) {
-      return s.boat === p.boat;
-    });
-    var fc = l1 ? l1.fc || 0 : 0;
-    var lc = l1 ? l1.lc || 0 : 0;
-    var mult = fc >= 2 ? 0.75 : fc >= 1 ? 0.85 : lc >= 1 ? 0.95 : 1.0;
-    p.prob *= mult;
-  });
-  _renormalizeProbs(finalProbs);
+  // 2026-12-03: ここにあった「F / L の掛け算」は外した（predict_race.js と同じ。L2 と L1 がすでに F・L を引いている）。
   // FA-7: 校正前の確率を保持（再校正はこの raw で fit する。詳細は predict_race.js）
   finalProbs.forEach(function (p) {
     p.probRaw = p.prob;

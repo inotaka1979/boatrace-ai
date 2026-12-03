@@ -417,8 +417,6 @@ function scoreBoatV2(boat, preview, weather, allBoats, allPreviews, sid, predict
     boatRate: boatRate,
     form: form,
     classNum: boat.racer_class_number,
-    fc: fc,
-    lc: lc, // P1-A4: F/L 確率乗数で使用
   };
 }
 

@@ -92,7 +92,7 @@ t('worker にも同じ値が転記される', () => {
   const w = fs.readFileSync(path.join(ROOT, 'assets', 'worker_predictor.js'), 'utf8');
   assert.ok(/^var L1_TEMPERATURE = 25;/m.test(w));
   assert.ok(/^var L1_COURSE_PRIOR_WEIGHT = 0\.3;/m.test(w));
-  assert.ok(/^var MODEL_VERSION = 5;/m.test(w));
+  assert.ok(/^var MODEL_VERSION = 6;/m.test(w));
 });
 
 console.log('[l2Predict のコース事前分布]');
@@ -112,7 +112,7 @@ t('backfilled と旧モデルの予想は校正に使わない', () => {
   const ctx = makeCtx();
   const mk = (extra) => Object.assign({ actual: [1, 2, 3], raw_probs: [1, 2, 3, 4, 5, 6].map((b) => ({ boat: b, prob: b === 1 ? 0.5 : 0.1 })) }, extra);
   const n = Math.max(ctx.TUNING.PREDICTION.PLATT_MIN_SAMPLES, 50);
-  const cur = Array.from({ length: n }, () => mk({ model_v: 5 }));
+  const cur = Array.from({ length: n }, () => mk({ model_v: 6 }));
   assert.ok(ctx._extractPlattPairs(cur).length > 0, '現行モデルの予想が使われない');
   assert.strictEqual(ctx._extractPlattPairs(cur.map((h) => Object.assign({}, h, { backfilled: true }))).length, 0, 'backfilled を使った');
   assert.strictEqual(ctx._extractPlattPairs(cur.map((h) => Object.assign({}, h, { model_v: undefined }))).length, 0, '旧モデルを使った');
@@ -122,6 +122,8 @@ t('backfilled と旧モデルの予想は校正に使わない', () => {
   assert.strictEqual(ctx._extractPlattPairs(cur.map((h) => Object.assign({}, h, { model_v: 3 }))).length, 0, 'model_v = 3 を使った');
   // 2026-12-01: 全データの集計を特徴量に足す前の予想 (model_v = 4) も使わない
   assert.strictEqual(ctx._extractPlattPairs(cur.map((h) => Object.assign({}, h, { model_v: 4 }))).length, 0, 'model_v = 4 を使った');
+  // 2026-12-03: 最後の段の「F / L の掛け算」を外す前の予想 (model_v = 5) も使わない
+  assert.strictEqual(ctx._extractPlattPairs(cur.map((h) => Object.assign({}, h, { model_v: 5 }))).length, 0, 'model_v = 5 を使った');
   // 2026-12-01: 集計を使えなかった予想（L1 だけ。履歴の noform）も使わない。印が false・印の無い予想（前の版の保存）は使う
   assert.strictEqual(ctx._extractPlattPairs(cur.map((h) => Object.assign({}, h, { noform: true }))).length, 0, 'noform を使った');
   assert.strictEqual(ctx._extractPlattPairs(cur.map((h) => Object.assign({}, h, { noform: false }))).length, ctx._extractPlattPairs(cur).length);
@@ -132,25 +134,26 @@ t('backfilled と旧モデルの予想は校正に使わない', () => {
 t('履歴の予想に model_v が記録される', () => {
   const ctx = makeCtx();
   const f = ctx._predFields({ marks: [{ boat: 1, prob: 0.5, probRaw: 0.5 }], trifecta: [], exacta: [] });
-  assert.strictEqual(f.model_v, 5);
-  assert.strictEqual(ctx.MODEL_VERSION, 5);
+  assert.strictEqual(f.model_v, 6);
+  assert.strictEqual(ctx.MODEL_VERSION, 6);
 });
 const CALIB_KEYS = ['boatrace_platt', 'boatrace_platt_perstadium', 'boatrace_isotonic', 'boatrace_calib_method'];
-t('schema v5 migration で旧校正をリセット（v4 の端末は v8 まで進む）', () => {
+t('schema v5 migration で旧校正をリセット（v4 の端末は v9 まで進む）', () => {
   const ctx = makeCtx();
-  assert.strictEqual(ctx.CURRENT_SCHEMA, 8);
+  assert.strictEqual(ctx.CURRENT_SCHEMA, 9);
   CALIB_KEYS.forEach((k) => ctx.localStorage.setItem(k, '{"a":1}'));
   ctx.localStorage.setItem('boatrace_schema_version', '4');
   ctx._runMigrations();
   CALIB_KEYS.forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), null, k));
-  assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '8');
+  assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '9');
 });
 // 2026-11-29 (MODEL_VERSION 3): 保存済みの校正は、直す前の確率（展示が届く前のレースで 1 号艇が高く出ていた）に
 //   当てはめたものなので、v5 の端末でも消す。履歴・設定は消さない。
 // 2026-11-30 (MODEL_VERSION 4): v7 で、学習済みの重みも消す（test_l2_pretrained.js）。校正も、もう一度消す。
 // 2026-12-01 (MODEL_VERSION 5): v8 でも同じ（特徴量と重みの形を変えた。確率の出方が変わるので、校正は当てはめ直す）。
-t('schema v6・v7・v8 migration: v5・v7 の端末の校正を消す。履歴・設定・お気に入りは残す', () => {
-  for (const from of ['5', '7']) {
+// 2026-12-03 (MODEL_VERSION 6): v9 でも同じ（最後の段の「F / L の掛け算」を外した。F・L を持つ艇のいるレースで確率が変わる）。
+t('schema v6〜v9 migration: v5・v7・v8 の端末の校正を消す。履歴・設定・お気に入りは残す', () => {
+  for (const from of ['5', '7', '8']) {
     const ctx = makeCtx();
     const keep = { boatrace_history: '[{"a":1}]', boatrace_settings: '{"betCount3":4}', boatrace_fav_racers: '[4444]' };
     CALIB_KEYS.forEach((k) => ctx.localStorage.setItem(k, '{"a":1}'));
@@ -159,13 +162,13 @@ t('schema v6・v7・v8 migration: v5・v7 の端末の校正を消す。履歴�
     ctx._runMigrations();
     CALIB_KEYS.forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), null, 'v' + from + ' ' + k));
     Object.keys(keep).forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), keep[k], k));
-    assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '8');
+    assert.strictEqual(ctx.localStorage.getItem('boatrace_schema_version'), '9');
   }
 });
-t('schema v8 の端末では、もう消さない（当てはめ直した校正を起動のたびに消さない）', () => {
+t('schema v9 の端末では、もう消さない（当てはめ直した校正を起動のたびに消さない）', () => {
   const ctx = makeCtx();
   CALIB_KEYS.forEach((k) => ctx.localStorage.setItem(k, '{"a":1}'));
-  ctx.localStorage.setItem('boatrace_schema_version', '8');
+  ctx.localStorage.setItem('boatrace_schema_version', '9');
   ctx._runMigrations();
   CALIB_KEYS.forEach((k) => assert.strictEqual(ctx.localStorage.getItem(k), '{"a":1}', k));
 });
