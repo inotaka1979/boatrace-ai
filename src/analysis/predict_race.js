@@ -261,20 +261,11 @@ function predictRace(sid, raceNum) {
       classNum: l1s.classNum,
     };
   });
-  // P1-A4: F/L ペナルティを 1着確率乗数として post-hoc 適用
-  //   既存の score 減点 (-25/-15/-5) は L1 段階の減衰、本層は確率の心理的補正:
-  //   F2 持ちは斡旋停止リスクで 2 着狙いに走り、1 着確率は更に 0.75 倍程度になる経験則。
-  //   l1scores から fc/lc を引き、p.prob に乗算（再正規化で Σp=1 を維持）
-  finalProbs.forEach(function (p) {
-    var l1 = l1scores.find(function (s) {
-      return s.boat === p.boat;
-    });
-    var fc = l1 ? l1.fc || 0 : 0;
-    var lc = l1 ? l1.lc || 0 : 0;
-    var mult = fc >= 2 ? 0.75 : fc >= 1 ? 0.85 : lc >= 1 ? 0.95 : 1.0;
-    p.prob *= mult;
-  });
-  _renormalizeProbs(finalProbs);
+  // 2026-12-03: ここにあった「F / L の掛け算」（P1-A4。混ぜた確率に、F 1 本 = 0.85 倍・F 2 本以上 = 0.75 倍・L あり = 0.95 倍を
+  //   掛けて正規化し直す）は外した。学習の層 (L2) は、F の本数 (fCount) と集計の F (rsF・rlF) をすでに重みに入れている。
+  //   その上に掛けると二重に引くことになり、F を持つ選手を低く見すぎていた（直近 2 年・全艇の行で、F 1 本の艇に出した
+  //   確率 13.6% に対して実際の 1 着は 14.8%。外すと 14.7%）。集計が無い時（L1 だけ）も、L1 が点数で F・L を引いている
+  //   （score_boat.js）ので、掛けない方が合う。docs/BACKTEST.md「外したレースのなぜなぜ分析」。
   // FA-7 (2026-08-11): 校正「前」の確率を probRaw として保持する。
   //   _refitPlattCoeffs は履歴の mark_probs（＝校正「後」）で再フィットしており、
   //   校正の上に校正を重ねるフィードバックループになっていた。実測では収束せず
@@ -282,8 +273,7 @@ function predictRace(sid, raceNum) {
   //   「設定画面を何回開いたか」で 0.50 ⇔ 0.38 と変わる状態だった。
   //   raw を保存し、raw で fit することで不動点になる（検証済み）。
   //
-  //   FA-7 で calibration を F/L 乗算の「後」に移動した。校正器が学習する入力と
-  //   実際に校正器へ入る値を一致させるため（既定 identity なので出力は不変）。
+  //   校正器が学習する入力（probRaw）と、実際に校正器へ入る値は同じ（L1 と L2 を混ぜた確率そのまま）。
   finalProbs.forEach(function (p) {
     p.probRaw = p.prob;
   });

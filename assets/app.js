@@ -657,7 +657,7 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
       }
     });
   }
-  var CURRENT_SCHEMA = 8;
+  var CURRENT_SCHEMA = 9;
   var MIGRATIONS = {
     // v1→v2: P0-3 で追加した kpiMode のデフォルト値を settings に流し込む
     2: function() {
@@ -756,6 +756,11 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
     //   履歴・設定・お気に入り・学習済みのレースの控えは残す。
     8: function() {
       MIGRATIONS[7]();
+    },
+    // v8→v9 (2026-12-03): 最後の段の「F / L の掛け算」を外した (MODEL_VERSION 6)。保存済みの校正は、掛け算のある確率に
+    //   当てはめたものなので消す（v5 と同じ。model_v=6 の予想が溜まってから当てはめ直す）。ほかは残す。
+    9: function() {
+      MIGRATIONS[5]();
     }
   };
   function _runMigrations() {
@@ -1295,7 +1300,10 @@ var L1_COURSE_PRIOR_WEIGHT = 0.3;
 //   5 = 2026-12-01: 全データの集計 (data/db/form.json) を特徴量に足し、重みを「展示あり / 朝」×「コース」の 12 組で持つ形にした
 //       （重み 1,144 個。上流の約 9 年分で当てはめ）。2 着・3 着の計算も同じ形。端末の学習は止めた。
 //       保存済みの重み・校正は schema v8 で消す。
-var MODEL_VERSION = 5;
+//   6 = 2026-12-03: 最後の段の「F / L の掛け算」（F 1 本 = 0.85 倍・F 2 本以上 = 0.75 倍・L あり = 0.95 倍）を外した
+//       （L2 と L1 がすでに F・L を引いていて、二重になっていた）。F・L を持つ艇のいるレース（約 57%）で確率が変わる。
+//       保存済みの校正は schema v9 で消す。
+var MODEL_VERSION = 6;
 
 // PB-7: 特徴量 z-score 正規化用 rolling 統計（Welford's online algorithm）
 //   既定: mean=0, var=1 → z(x) ≈ x（identity）。学習が進むと真の z-score へ収束。
@@ -6712,10 +6720,7 @@ var CLASS_COURSE_MULT = [
       motorRate,
       boatRate,
       form,
-      classNum: boat.racer_class_number,
-      fc,
-      lc
-      // P1-A4: F/L 確率乗数で使用
+      classNum: boat.racer_class_number
     };
   }
   globalThis.scoreBoatV2 = scoreBoatV2;
@@ -7417,16 +7422,6 @@ function _syncWorkerState(){
       };
     });
     finalProbs.forEach(function(p) {
-      var l1 = l1scores.find(function(s) {
-        return s.boat === p.boat;
-      });
-      var fc = l1 ? l1.fc || 0 : 0;
-      var lc = l1 ? l1.lc || 0 : 0;
-      var mult = fc >= 2 ? 0.75 : fc >= 1 ? 0.85 : lc >= 1 ? 0.95 : 1;
-      p.prob *= mult;
-    });
-    _renormalizeProbs(finalProbs);
-    finalProbs.forEach(function(p) {
       p.probRaw = p.prob;
     });
     finalProbs.forEach(function(p) {
@@ -7670,16 +7665,6 @@ function _syncWorkerState(){
         classNum: l1s.classNum
       };
     });
-    finalProbs.forEach(function(p) {
-      var l1 = l1scores.find(function(s) {
-        return s.boat === p.boat;
-      });
-      var fc = l1 ? l1.fc || 0 : 0;
-      var lc = l1 ? l1.lc || 0 : 0;
-      var mult = fc >= 2 ? 0.75 : fc >= 1 ? 0.85 : lc >= 1 ? 0.95 : 1;
-      p.prob *= mult;
-    });
-    _renormalizeProbs(finalProbs);
     finalProbs.forEach(function(p) {
       p.probRaw = p.prob;
     });

@@ -4885,16 +4885,6 @@
       };
     });
     finalProbs.forEach(function(p) {
-      var l1 = l1scores.find(function(s) {
-        return s.boat === p.boat;
-      });
-      var fc = l1 ? l1.fc || 0 : 0;
-      var lc = l1 ? l1.lc || 0 : 0;
-      var mult = fc >= 2 ? 0.75 : fc >= 1 ? 0.85 : lc >= 1 ? 0.95 : 1;
-      p.prob *= mult;
-    });
-    _renormalizeProbs(finalProbs);
-    finalProbs.forEach(function(p) {
       p.probRaw = p.prob;
     });
     finalProbs.forEach(function(p) {
@@ -5105,16 +5095,6 @@
         classNum: l1s.classNum
       };
     });
-    finalProbs.forEach(function(p) {
-      var l1 = l1scores.find(function(s) {
-        return s.boat === p.boat;
-      });
-      var fc = l1 ? l1.fc || 0 : 0;
-      var lc = l1 ? l1.lc || 0 : 0;
-      var mult = fc >= 2 ? 0.75 : fc >= 1 ? 0.85 : lc >= 1 ? 0.95 : 1;
-      p.prob *= mult;
-    });
-    _renormalizeProbs(finalProbs);
     finalProbs.forEach(function(p) {
       p.probRaw = p.prob;
     });
@@ -5739,10 +5719,7 @@
       motorRate,
       boatRate,
       form,
-      classNum: boat.racer_class_number,
-      fc,
-      lc
-      // P1-A4: F/L 確率乗数で使用
+      classNum: boat.racer_class_number
     };
   }
   globalThis.scoreBoatV2 = scoreBoatV2;
