@@ -192,6 +192,34 @@ for (const name of GOLDEN) {
   }
 }
 
+// 2026-12-04: 🔥穴予想は、10 分以内のオッズがある時だけオッズを使う（15 倍以上を確率順）。上の golden は取得時刻の無い
+//   オッズ（= 使わない）なので、新しいオッズでも worker が main と同じ買い目を返すことを確かめる。
+t('race_konsen 展示あり・10 分以内のオッズ（120 通り）: worker の予想（🔥穴予想を含む）が main と完全一致', () => {
+  const fx = loadFx('race_konsen');
+  const programData = { [fx.sid]: { [fx.rno]: fx.program } };
+  const previewData = { [fx.sid]: { [fx.rno]: fx.preview } };
+  const m0 = makeCtx();
+  Object.assign(m0, { programData, previewData, oddsData: { odds: [] }, racerDB: {}, stadiumDB: {}, l2trainStep: 0, settings: SETTINGS });
+  const dist = m0.buildTrifectaProbDist(m0.predictRace(fx.sid, fx.rno).marks);
+  const tri = {};
+  Object.keys(dist).forEach((c) => { tri[c] = Math.round((0.75 / dist[c]) * 10) / 10; });
+  const oddsData = { odds: [Object.assign({}, fx.odds, { trifecta: tri })], updated_at: new Date().toISOString() };
+
+  const m = makeCtx();
+  Object.assign(m, { programData, previewData, oddsData, racerDB: {}, stadiumDB: {}, l2trainStep: 0, settings: SETTINGS });
+  m.escText = domEscText;
+  const expected = JSON.parse(JSON.stringify(m.predictRace(fx.sid, fx.rno)));
+  assert.ok(expected.ana.length === 3 && expected.ana.every((c) => tri[c] >= m.ANA_MIN_ODDS), '新しいオッズで選んだ穴: ' + expected.ana);
+
+  const w = makeWorker();
+  w.send({ type: 'sync_state', state: { programData, previewData, oddsData, racerDB: {}, stadiumDB: {}, trainStep: 0, settings: SETTINGS } });
+  w.send({ type: 'predict', reqId: 1, input: { sid: fx.sid, raceNum: fx.rno } });
+  const err = w.posted.find((p) => p && p.type === 'error');
+  assert.ok(!err, 'worker error: ' + (err && err.error));
+  const got = JSON.parse(JSON.stringify(w.posted.find((p) => p.type === 'predict_done').result));
+  assert.deepStrictEqual(got, expected);
+});
+
 console.log('[worker ≡ main: main の _syncWorkerState 経由（DB・校正が効いている状態）]');
 // golden は DB 空・校正 identity なので、それらを worker に送らなくても一致してしまう。
 //   選手 / 場 DB に中身を入れた状態と、場別 Platt / isotonic を効かせた状態で、

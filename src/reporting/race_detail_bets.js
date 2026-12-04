@@ -157,10 +157,10 @@ function _renderRaceDetailBets(ctx) {
     }
 
     // 🔥 穴予想: レースタイプ非依存、常に表示
-    //   primary: オッズ30倍+ かつ EV>=1.0（高 EV 推奨）
-    //   fallback: primary 0 件のとき オッズ15倍+ から EV 降順で topN を「見送り・参考」として表示
-    //             （2026-11-20: 買い目・履歴には入れない）
-    //   オッズ未取得時は AI 確率のみで穴コンビ候補を表示
+    //   2026-12-04: 選び方は predictRace の bets.ana（履歴・成績に入る）と同じ pickAnaBets（bet_generation.js）。
+    //   推奨の 3 連単を除き、10 分以内のオッズがある時 = オッズ ANA_MIN_ODDS（15）倍以上の組を AI の確率の高い順、
+    //   古い・無い時 = 1 着が◎以外の組を確率の高い順。EV（確率 × オッズ）では選ばず、出さない
+    //   （選んだ組の EV は実際の回収率より大きく出ていた。docs/history/2026-12-2.md「🔥穴予想を直す」）。
     //   B13 (2026-05-16): 推奨買い目に含まれる combo は穴からは除外し重複表示を防止
     var anaSrc = activePred || progPred;
     // 2026-11-20: 穴狙いも 0 点（買わない）を選べる。0 なら候補を計算せず、その旨だけ出す。
@@ -171,7 +171,6 @@ function _renderRaceDetailBets(ctx) {
         '<div class="bet-label" style="color:#FF5722">🔥 穴予想</div>' +
         '<div class="bet-combos"><span class="fs-9 c-dim">0点（買わない設定）</span></div></div>';
     } else if (anaSrc && anaSrc.marks) {
-      var hasAnaOdds = !!(raceOdds && raceOdds.trifecta && Object.keys(raceOdds.trifecta).length > 0);
       // B13: 推奨買い目の combo 一覧を抽出 (excludeCombos に渡す)
       var _recommendedCombos = [];
       if (activePred && Array.isArray(activePred.trifecta)) {
@@ -189,92 +188,44 @@ function _renderRaceDetailBets(ctx) {
           _recommendedCombos = [];
         }
       }
-      var anaHtmlBlock = '';
-      if (hasAnaOdds) {
-        var anaRes = _pickAnaCandidates(anaSrc.marks, raceOdds.trifecta, {
-          minOdds: 30,
-          minEV: 1.0,
-          minOddsLoose: 15,
-          topN: anaTopN,
-          excludeCombos: _recommendedCombos, // B13
-        });
-        var picks = anaRes.primary.length > 0 ? anaRes.primary : anaRes.fallback;
-        var isPrimary = anaRes.primary.length > 0;
-        if (picks.length > 0) {
-          // 2026-11-20: 主候補が無いときの高オッズ組は EV<1（期待値が低い）。買い目には入れず
-          //   （predictRace の bets.ana も主候補だけ）、「見送り」と明示して参考表示にとどめる。
-          var subTitle = isPrimary
-            ? 'オッズ30倍+ かつ EV≥1.0'
-            : '妙味なし（見送り） — 参考: 高オッズ TOP' + picks.length + '（EV&lt;1・非推奨）';
-          anaHtmlBlock =
-            '<div style="margin-top:12px;padding:8px;background:rgba(255,87,34,0.08);border-left:3px solid #FF5722;border-radius:6px">';
+      var _hasAnaOdds = !!(raceOdds && raceOdds.trifecta && Object.keys(raceOdds.trifecta).length > 0);
+      var _anaAge = _hasAnaOdds && typeof _raceOddsAgeMin === 'function' ? _raceOddsAgeMin(raceOdds) : null;
+      var _anaFresh = _anaAge != null && _anaAge <= ODDS_STALE_EV_MIN;
+      var anaRes = pickAnaBets(anaSrc.marks, _anaFresh ? raceOdds.trifecta : null, {
+        topN: anaTopN,
+        excludeCombos: _recommendedCombos, // B13
+      });
+      if (anaRes.picks.length > 0) {
+        var subTitle =
+          anaRes.mode === 'odds'
+            ? 'オッズ' + ANA_MIN_ODDS + '倍以上の組を、AIの確率が高い順に'
+            : _hasAnaOdds
+              ? 'オッズが' + ODDS_STALE_EV_MIN + '分より古いため、AIの確率だけで選択（1着は◎以外）'
+              : 'オッズ未取得 — AIの確率だけで選択（1着は◎以外）';
+        var anaHtmlBlock =
+          '<div style="margin-top:12px;padding:8px;background:rgba(255,87,34,0.08);border-left:3px solid #FF5722;border-radius:6px">';
+        anaHtmlBlock +=
+          '<div class="bet-label" style="color:#FF5722">🔥 穴予想 <span style="font-size:11px;color:var(--text-dim);font-weight:400">' +
+          subTitle +
+          '</span></div>';
+        anaHtmlBlock += '<div class="bet-combos">';
+        anaRes.picks.forEach(function (p) {
           anaHtmlBlock +=
-            '<div class="bet-label" style="color:#FF5722">🔥 穴予想 <span style="font-size:11px;color:var(--text-dim);font-weight:400">' +
-            subTitle +
-            '</span></div>';
-          anaHtmlBlock += '<div class="bet-combos">';
-          picks.forEach(function (p) {
-            var evColor = p.ev >= 1.0 ? '#FF5722' : '#999';
-            anaHtmlBlock +=
-              '<span class="bet-chip">' +
-              p.combo +
-              ' <span class="fs-9 c-dim">' +
-              (p.prob * 100).toFixed(2) +
-              '%</span>' +
-              '<span class="odds-val"> ' +
-              p.odds.toFixed(1) +
-              '倍</span>' +
-              '<span style="font-size:11px;color:' +
-              evColor +
-              ';font-weight:700;margin-left:4px">EV ' +
-              p.ev.toFixed(2) +
-              '</span>' +
-              '</span>';
-          });
-          anaHtmlBlock += '</div></div>';
-        }
-      } else if (anaSrc.marks.length >= 3) {
-        // オッズ未取得: AI 確率分布の中で「1コース絡み以外」の上位 N を 穴候補として提示
-        // B13: 推奨買い目との重複を除外
-        var dist = buildTrifectaProbDist(anaSrc.marks);
-        var top1Boat = anaSrc.marks[0].boat;
-        var _recoSet = {};
-        _recommendedCombos.forEach(function (c) {
-          if (c) _recoSet[String(c)] = true;
+            '<span class="bet-chip">' +
+            p.combo +
+            ' <span class="fs-9 c-dim">' +
+            (p.prob * 100).toFixed(2) +
+            '%</span>' +
+            (p.odds != null ? '<span class="odds-val"> ' + p.odds.toFixed(1) + '倍</span>' : '') +
+            '</span>';
         });
-        var anaCands = [];
-        for (var k in dist) {
-          if (!Object.prototype.hasOwnProperty.call(dist, k)) continue;
-          if (k.split('-')[0] === String(top1Boat)) continue; // 1着が1番人気以外
-          if (_recoSet[k]) continue; // B13: 推奨と重複する combo は除外
-          anaCands.push({ combo: k, prob: dist[k] });
-        }
-        anaCands.sort(function (a, b) {
-          return b.prob - a.prob;
-        });
-        anaCands = anaCands.slice(0, anaTopN);
-        if (anaCands.length > 0) {
-          anaHtmlBlock =
-            '<div style="margin-top:12px;padding:8px;background:rgba(255,87,34,0.08);border-left:3px solid #FF5722;border-radius:6px">';
-          anaHtmlBlock +=
-            '<div class="bet-label" style="color:#FF5722">🔥 穴予想 <span style="font-size:11px;color:var(--text-dim);font-weight:400">オッズ未取得 — AI 穴コンビ候補</span></div>';
-          anaHtmlBlock += '<div class="bet-combos">';
-          anaCands.forEach(function (p) {
-            anaHtmlBlock +=
-              '<span class="bet-chip">' +
-              p.combo +
-              ' <span class="fs-9 c-dim">' +
-              (p.prob * 100).toFixed(2) +
-              '%</span>' +
-              '</span>';
-          });
-          anaHtmlBlock += '</div>';
-          anaHtmlBlock +=
-            '<div style="font-size:11px;color:var(--text-dim);margin-top:4px">※オッズ取得後に EV 評価へ自動更新</div>';
-          anaHtmlBlock += '</div>';
-        }
+        anaHtmlBlock += '</div>';
+        anaHtmlBlock +=
+          '<div style="font-size:11px;color:var(--text-dim);margin-top:4px">過去の検証（3点）: 的中 6〜7%・回収率 約80%。' +
+          '当たりやすい順で、得をする買い方ではありません。</div>';
+        anaHtmlBlock += '</div>';
+        predHtml += anaHtmlBlock;
       }
-      predHtml += anaHtmlBlock;
     }
 
     predHtml += '</div>';

@@ -7563,40 +7563,10 @@ function _syncWorkerState(){
       var excludeCombos = (bets.trifecta || []).map(function(t) {
         return t.combo;
       });
-      if (raceOddsForEV && raceOddsForEV.trifecta && Object.keys(raceOddsForEV.trifecta).length > 0) {
-        var anaRes = _pickAnaCandidates(marks, raceOddsForEV.trifecta, {
-          minOdds: 30,
-          minEV: 1,
-          minOddsLoose: 15,
-          topN: anaTopN,
-          excludeCombos
-        });
-        return anaRes.primary.map(function(p) {
-          return p.combo;
-        });
-      }
-      if (marks && marks.length >= 3) {
-        var dist = buildTrifectaProbDist(marks);
-        var top1Boat = marks[0].boat;
-        var excludeSet = {};
-        excludeCombos.forEach(function(c) {
-          if (c) excludeSet[String(c)] = true;
-        });
-        var cands = [];
-        for (var k in dist) {
-          if (!Object.prototype.hasOwnProperty.call(dist, k)) continue;
-          if (k.split("-")[0] === String(top1Boat)) continue;
-          if (excludeSet[k]) continue;
-          cands.push({ combo: k, prob: dist[k] });
-        }
-        cands.sort(function(a, b) {
-          return b.prob - a.prob;
-        });
-        return cands.slice(0, anaTopN).map(function(c) {
-          return c.combo;
-        });
-      }
-      return [];
+      var anaOdds = oddsFreshForEV && raceOddsForEV && raceOddsForEV.trifecta ? raceOddsForEV.trifecta : null;
+      return pickAnaBets(marks, anaOdds, { topN: anaTopN, excludeCombos }).picks.map(function(p) {
+        return p.combo;
+      });
     }();
     return bets;
   }
@@ -7961,15 +7931,14 @@ function comparePredictions(progPred,livePred){
     }
     return dist;
   }
-  function _pickAnaCandidates(marks, oddsMap, opts) {
-    if (!Array.isArray(marks) || marks.length < 3 || !oddsMap || typeof oddsMap !== "object") {
-      return { primary: [], fallback: [] };
-    }
+  var ANA_MIN_ODDS = 15;
+  function pickAnaBets(marks, oddsMap, opts) {
     var o = opts || {};
-    var minOdds = o.minOdds != null ? o.minOdds : 30;
-    var minEV = o.minEV != null ? o.minEV : 1;
-    var minOddsLoose = o.minOddsLoose != null ? o.minOddsLoose : 15;
     var topN = o.topN != null ? o.topN : 3;
+    var minOdds = o.minOdds != null ? o.minOdds : ANA_MIN_ODDS;
+    var hasOdds = !!(oddsMap && typeof oddsMap === "object" && Object.keys(oddsMap).length > 0);
+    var res = { mode: hasOdds ? "odds" : "ai", picks: [] };
+    if (!Array.isArray(marks) || marks.length < 3 || !(topN > 0)) return res;
     var excludeSet = {};
     if (Array.isArray(o.excludeCombos)) {
       o.excludeCombos.forEach(function(c) {
@@ -7977,29 +7946,27 @@ function comparePredictions(progPred,livePred){
       });
     }
     var dist = buildTrifectaProbDist(marks);
-    var primary = [], loose = [];
+    var top1 = String(marks[0].boat);
+    var cands = [];
     for (var combo in dist) {
       if (!Object.prototype.hasOwnProperty.call(dist, combo)) continue;
       if (excludeSet[combo]) continue;
-      var odds = oddsMap[combo];
-      if (odds == null) continue;
       var prob = dist[combo];
-      if (prob <= 0) continue;
-      var ev = prob * odds;
-      var pick = { combo, prob, odds, ev };
-      if (odds >= minOdds && ev >= minEV) primary.push(pick);
-      if (odds >= minOddsLoose) loose.push(pick);
+      if (!(prob > 0)) continue;
+      if (hasOdds) {
+        var odds = Number(oddsMap[combo]);
+        if (!(odds >= minOdds)) continue;
+        cands.push({ combo, prob, odds });
+      } else {
+        if (combo.split("-")[0] === top1) continue;
+        cands.push({ combo, prob, odds: null });
+      }
     }
-    primary.sort(function(a, b) {
-      return b.ev - a.ev;
+    cands.sort(function(a, b) {
+      return b.prob - a.prob;
     });
-    loose.sort(function(a, b) {
-      return b.ev - a.ev;
-    });
-    return {
-      primary: primary.slice(0, topN),
-      fallback: loose.slice(0, topN)
-    };
+    res.picks = cands.slice(0, topN);
+    return res;
   }
   function resolveBetMethod(method, evUsable) {
     if (method && method !== "auto") return method;
@@ -8123,7 +8090,8 @@ function comparePredictions(progPred,livePred){
   globalThis.placeScores = placeScores;
   globalThis.buildTrifectaProbDist = buildTrifectaProbDist;
   globalThis.buildExactaProbDist = buildExactaProbDist;
-  globalThis._pickAnaCandidates = _pickAnaCandidates;
+  globalThis.pickAnaBets = pickAnaBets;
+  globalThis.ANA_MIN_ODDS = ANA_MIN_ODDS;
   globalThis.resolveBetMethod = resolveBetMethod;
   globalThis.generateBetsV2 = generateBetsV2;
 })();
@@ -17800,7 +17768,6 @@ async function _loadNextOpen(){
       if (anaSrc && anaSrc.marks && anaTopN === 0) {
         predHtml += '<div style="margin-top:12px;padding:8px;background:rgba(255,87,34,0.08);border-left:3px solid #FF5722;border-radius:6px"><div class="bet-label" style="color:#FF5722">\u{1F525} \u7A74\u4E88\u60F3</div><div class="bet-combos"><span class="fs-9 c-dim">0\u70B9\uFF08\u8CB7\u308F\u306A\u3044\u8A2D\u5B9A\uFF09</span></div></div>';
       } else if (anaSrc && anaSrc.marks) {
-        var hasAnaOdds = !!(raceOdds && raceOdds.trifecta && Object.keys(raceOdds.trifecta).length > 0);
         var _recommendedCombos = [];
         if (activePred && Array.isArray(activePred.trifecta)) {
           _recommendedCombos = activePred.trifecta.map(function(t) {
@@ -17816,60 +17783,27 @@ async function _loadNextOpen(){
             _recommendedCombos = [];
           }
         }
-        var anaHtmlBlock = "";
-        if (hasAnaOdds) {
-          var anaRes = _pickAnaCandidates(anaSrc.marks, raceOdds.trifecta, {
-            minOdds: 30,
-            minEV: 1,
-            minOddsLoose: 15,
-            topN: anaTopN,
-            excludeCombos: _recommendedCombos
-            // B13
+        var _hasAnaOdds = !!(raceOdds && raceOdds.trifecta && Object.keys(raceOdds.trifecta).length > 0);
+        var _anaAge = _hasAnaOdds && typeof _raceOddsAgeMin === "function" ? _raceOddsAgeMin(raceOdds) : null;
+        var _anaFresh = _anaAge != null && _anaAge <= ODDS_STALE_EV_MIN;
+        var anaRes = pickAnaBets(anaSrc.marks, _anaFresh ? raceOdds.trifecta : null, {
+          topN: anaTopN,
+          excludeCombos: _recommendedCombos
+          // B13
+        });
+        if (anaRes.picks.length > 0) {
+          var subTitle = anaRes.mode === "odds" ? "\u30AA\u30C3\u30BA" + ANA_MIN_ODDS + "\u500D\u4EE5\u4E0A\u306E\u7D44\u3092\u3001AI\u306E\u78BA\u7387\u304C\u9AD8\u3044\u9806\u306B" : _hasAnaOdds ? "\u30AA\u30C3\u30BA\u304C" + ODDS_STALE_EV_MIN + "\u5206\u3088\u308A\u53E4\u3044\u305F\u3081\u3001AI\u306E\u78BA\u7387\u3060\u3051\u3067\u9078\u629E\uFF081\u7740\u306F\u25CE\u4EE5\u5916\uFF09" : "\u30AA\u30C3\u30BA\u672A\u53D6\u5F97 \u2014 AI\u306E\u78BA\u7387\u3060\u3051\u3067\u9078\u629E\uFF081\u7740\u306F\u25CE\u4EE5\u5916\uFF09";
+          var anaHtmlBlock = '<div style="margin-top:12px;padding:8px;background:rgba(255,87,34,0.08);border-left:3px solid #FF5722;border-radius:6px">';
+          anaHtmlBlock += '<div class="bet-label" style="color:#FF5722">\u{1F525} \u7A74\u4E88\u60F3 <span style="font-size:11px;color:var(--text-dim);font-weight:400">' + subTitle + "</span></div>";
+          anaHtmlBlock += '<div class="bet-combos">';
+          anaRes.picks.forEach(function(p) {
+            anaHtmlBlock += '<span class="bet-chip">' + p.combo + ' <span class="fs-9 c-dim">' + (p.prob * 100).toFixed(2) + "%</span>" + (p.odds != null ? '<span class="odds-val"> ' + p.odds.toFixed(1) + "\u500D</span>" : "") + "</span>";
           });
-          var picks = anaRes.primary.length > 0 ? anaRes.primary : anaRes.fallback;
-          var isPrimary = anaRes.primary.length > 0;
-          if (picks.length > 0) {
-            var subTitle = isPrimary ? "\u30AA\u30C3\u30BA30\u500D+ \u304B\u3064 EV\u22651.0" : "\u5999\u5473\u306A\u3057\uFF08\u898B\u9001\u308A\uFF09 \u2014 \u53C2\u8003: \u9AD8\u30AA\u30C3\u30BA TOP" + picks.length + "\uFF08EV&lt;1\u30FB\u975E\u63A8\u5968\uFF09";
-            anaHtmlBlock = '<div style="margin-top:12px;padding:8px;background:rgba(255,87,34,0.08);border-left:3px solid #FF5722;border-radius:6px">';
-            anaHtmlBlock += '<div class="bet-label" style="color:#FF5722">\u{1F525} \u7A74\u4E88\u60F3 <span style="font-size:11px;color:var(--text-dim);font-weight:400">' + subTitle + "</span></div>";
-            anaHtmlBlock += '<div class="bet-combos">';
-            picks.forEach(function(p) {
-              var evColor = p.ev >= 1 ? "#FF5722" : "#999";
-              anaHtmlBlock += '<span class="bet-chip">' + p.combo + ' <span class="fs-9 c-dim">' + (p.prob * 100).toFixed(2) + '%</span><span class="odds-val"> ' + p.odds.toFixed(1) + '\u500D</span><span style="font-size:11px;color:' + evColor + ';font-weight:700;margin-left:4px">EV ' + p.ev.toFixed(2) + "</span></span>";
-            });
-            anaHtmlBlock += "</div></div>";
-          }
-        } else if (anaSrc.marks.length >= 3) {
-          var dist = buildTrifectaProbDist(anaSrc.marks);
-          var top1Boat = anaSrc.marks[0].boat;
-          var _recoSet = {};
-          _recommendedCombos.forEach(function(c) {
-            if (c) _recoSet[String(c)] = true;
-          });
-          var anaCands = [];
-          for (var k in dist) {
-            if (!Object.prototype.hasOwnProperty.call(dist, k)) continue;
-            if (k.split("-")[0] === String(top1Boat)) continue;
-            if (_recoSet[k]) continue;
-            anaCands.push({ combo: k, prob: dist[k] });
-          }
-          anaCands.sort(function(a, b) {
-            return b.prob - a.prob;
-          });
-          anaCands = anaCands.slice(0, anaTopN);
-          if (anaCands.length > 0) {
-            anaHtmlBlock = '<div style="margin-top:12px;padding:8px;background:rgba(255,87,34,0.08);border-left:3px solid #FF5722;border-radius:6px">';
-            anaHtmlBlock += '<div class="bet-label" style="color:#FF5722">\u{1F525} \u7A74\u4E88\u60F3 <span style="font-size:11px;color:var(--text-dim);font-weight:400">\u30AA\u30C3\u30BA\u672A\u53D6\u5F97 \u2014 AI \u7A74\u30B3\u30F3\u30D3\u5019\u88DC</span></div>';
-            anaHtmlBlock += '<div class="bet-combos">';
-            anaCands.forEach(function(p) {
-              anaHtmlBlock += '<span class="bet-chip">' + p.combo + ' <span class="fs-9 c-dim">' + (p.prob * 100).toFixed(2) + "%</span></span>";
-            });
-            anaHtmlBlock += "</div>";
-            anaHtmlBlock += '<div style="font-size:11px;color:var(--text-dim);margin-top:4px">\u203B\u30AA\u30C3\u30BA\u53D6\u5F97\u5F8C\u306B EV \u8A55\u4FA1\u3078\u81EA\u52D5\u66F4\u65B0</div>';
-            anaHtmlBlock += "</div>";
-          }
+          anaHtmlBlock += "</div>";
+          anaHtmlBlock += '<div style="font-size:11px;color:var(--text-dim);margin-top:4px">\u904E\u53BB\u306E\u691C\u8A3C\uFF083\u70B9\uFF09: \u7684\u4E2D 6\u301C7%\u30FB\u56DE\u53CE\u7387 \u7D0480%\u3002\u5F53\u305F\u308A\u3084\u3059\u3044\u9806\u3067\u3001\u5F97\u3092\u3059\u308B\u8CB7\u3044\u65B9\u3067\u306F\u3042\u308A\u307E\u305B\u3093\u3002</div>';
+          anaHtmlBlock += "</div>";
+          predHtml += anaHtmlBlock;
         }
-        predHtml += anaHtmlBlock;
       }
       predHtml += "</div>";
     }

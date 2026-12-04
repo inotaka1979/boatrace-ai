@@ -429,9 +429,10 @@ function predictRace(sid, raceNum) {
   bets.confLift = Math.round(_lift * 100) / 100;
   bets.confStars = _lift >= 1.35 ? 5 : _lift >= 1.2 ? 4 : _lift >= 1.08 ? 3 : _lift >= 0.95 ? 2 : 1;
 
-  // B14 (2026-05-17): 詳細画面で表示される 🔥穴予想 (高EV chip) を bets.ana に
-  //   組込んで savePrediction で履歴追跡できるようにする。EV>=1.0 が無ければ
-  //   AI 確率分布の top N (1コース絡み以外) を fallback で入れる。
+  // B14 (2026-05-17): 詳細画面で表示される 🔥穴予想を bets.ana に組込んで、savePrediction で履歴追跡できるようにする。
+  // 2026-12-04: 選び方は pickAnaBets（bet_generation.js。詳細画面の 🔥 の欄と同じ関数）。推奨の 3 連単を除き、
+  //   オッズがある時は 15 倍以上の組を AI の確率の高い順、無い時は 1 着が◎以外の組を確率の高い順。
+  //   EV（確率 × オッズ）では選ばない。オッズは、推奨の買い目の EV と同じく 10 分以内のものだけ使う（古いオッズは無いものとする）。
   bets.ana = (function () {
     // 2026-11-20: 0 点（買わない）を選べるようにした。`|| 3` と下限 1 を撤去。
     var anaTopN = Math.min(6, _parseBetCount(settings.betCountAna, 3));
@@ -439,44 +440,10 @@ function predictRace(sid, raceNum) {
     var excludeCombos = (bets.trifecta || []).map(function (t) {
       return t.combo;
     });
-    if (raceOddsForEV && raceOddsForEV.trifecta && Object.keys(raceOddsForEV.trifecta).length > 0) {
-      var anaRes = _pickAnaCandidates(marks, raceOddsForEV.trifecta, {
-        minOdds: 30,
-        minEV: 1.0,
-        minOddsLoose: 15,
-        topN: anaTopN,
-        excludeCombos: excludeCombos,
-      });
-      // 2026-11-20: 買い目（履歴・回収率の対象）にするのは EV≥1.0 の主候補だけ。
-      //   従来は主候補が無いと EV<1 の高オッズ組を代わりに入れていた（期待値の低い券を推奨していた）。
-      //   代わりの候補は詳細画面で「参考・非推奨」として見せるだけにする。
-      return anaRes.primary.map(function (p) {
-        return p.combo;
-      });
-    }
-    // オッズ未取得: AI 確率分布の上位（1着が1番人気でないもの）を穴候補に
-    if (marks && marks.length >= 3) {
-      var dist = buildTrifectaProbDist(marks);
-      var top1Boat = marks[0].boat;
-      var excludeSet = {};
-      excludeCombos.forEach(function (c) {
-        if (c) excludeSet[String(c)] = true;
-      });
-      var cands = [];
-      for (var k in dist) {
-        if (!Object.prototype.hasOwnProperty.call(dist, k)) continue;
-        if (k.split('-')[0] === String(top1Boat)) continue;
-        if (excludeSet[k]) continue;
-        cands.push({ combo: k, prob: dist[k] });
-      }
-      cands.sort(function (a, b) {
-        return b.prob - a.prob;
-      });
-      return cands.slice(0, anaTopN).map(function (c) {
-        return c.combo;
-      });
-    }
-    return [];
+    var anaOdds = oddsFreshForEV && raceOddsForEV && raceOddsForEV.trifecta ? raceOddsForEV.trifecta : null;
+    return pickAnaBets(marks, anaOdds, { topN: anaTopN, excludeCombos: excludeCombos }).picks.map(function (p) {
+      return p.combo;
+    });
   })();
 
   return bets;
