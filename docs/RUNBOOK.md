@@ -950,8 +950,8 @@ python3 -m unittest scripts.tests.test_make_standby_site
 
 ## 18. 場の特徴（レース一覧の見出しの下）が出ない / 数字を作り直す（2026-11-29）
 
-場のレース一覧の見出しの下に、その場の特徴（インの強さ・コース別・決まり手・季節・風）を出している。
-経過と、風の数字の出し方・検証は `docs/history/2026-11-5.md`。
+場のレース一覧の見出しの下に、その場の特徴（インの強さ・コース別・決まり手・1 コースが負けた時・季節・風）を出している。
+経過と、風の数字の出し方・検証は `docs/history/2026-11-5.md`（1 コースが負けた時は `docs/history/2026-12-2.md`）。
 
 ### 18.1 どこから来るか
 
@@ -986,7 +986,8 @@ python3 scripts/build_venue_traits.py --cache /tmp/venue_history --no-fetch   # 
 - 上流へは 1 件ずつ・0.1 秒あけて取る。控え (`--cache`) があれば続きから。控えはリポジトリに入れない。
 - 前回より 1 割以上レースが減る結果は書かない（取得の失敗を疑う）。集計の範囲を意図して変えた時だけ `--force`。
 - 集計のコードを変えたら、`scripts/tests/test_build_venue_traits.py` と `scripts/tests/test_venue_traits.js` を通す
-  （表示側のテストは、リポジトリの `data/db/venue_traits.json` をそのまま読む）。
+  （表示側のテストは、リポジトリの `data/db/venue_traits.json` と、`lose1` の入った `tests/fixtures/venue_traits_lose1.json`
+  を読む。集計の形を変えたら、控えから作り直したファイルでこのフィクスチャも置き換える）。
 
 ### 18.4 予想の風の表（アプリに埋め込む分）を作り直す
 
@@ -1014,7 +1015,16 @@ UPDATE_SNAPSHOTS=1 node scripts/tests/test_golden_races.js    # 差を見てか�
   `docs/BACKTEST.md`「風の採点」と同じ比べ方で、見ていない期間で確かめる。
 - 風の区分は、集計 (`wind_bucket`) とアプリ (`windBucketKey`) で同じ（`scripts/tests/fixtures/wind_buckets.json` を両方のテストが使う）。
 
-### 18.5 限界
+### 18.5 「1 コースが負けた時」の欄が出ない（2026-12-04）
+
+- 同じ JSON の、場ごと・全国の `lose1`（勝つコース・1 コースの艇の 2 着 / 3 着・多い勝ち方とその時の 2 着・多い 3 連単・
+  配当の中央値）から書く。`lose1` が無い場（前の版のファイル・その場で 1 コースが負けたレースが無い）では、この欄だけ出さない。
+- 出ない時は、`d['venues']['7'].get('lose1')` があるか。無ければ、集計の workflow がまだ新しい形で作り直していない
+  （`scripts/build_venue_traits.py` の変更が main に入ると走る。毎月 3 日にも走る）。
+- コースは実際の進入コース。勝ち方は、3 年で 100 レース以上あるものだけ（`LOSE_PAT_MIN_N`）。
+- 決まり手は結果からしか分からないので、勝ち方ごとの数字は予想の計算に入れていない（表示だけ）。
+
+### 18.6 限界
 
 - 開催していない場は開けないので、特徴は見られない。
 - 場ごとの風の違いは、その風のレースが少ない場ほど全国の値に近い。潮・安定板・ナイターは見ていない。

@@ -11,6 +11,10 @@
  *
  * 実物のデータは月に 1 回作り直されるので、期待値はファイルから読む（数字を書き写さない）。
  *
+ * 2026-12-04: 「1 コースが負けた時」の欄（lose1。利用者の依頼「朝調べた情報も場ごとにして場の特徴に追加して」）。
+ *   リポジトリの data/db/venue_traits.json には、マージの後の作り直しまで lose1 が無い。新しい集計で作った実物は
+ *   tests/fixtures/venue_traits_lose1.json（集計側のテスト test_build_venue_traits.py も同じファイルを使う）。
+ *
  *   node scripts/tests/test_venue_traits.js
  */
 
@@ -27,6 +31,11 @@ const REAL_TEXT = fs.readFileSync(path.join(ROOT, 'data', 'db', 'venue_traits.js
 const REAL = JSON.parse(REAL_TEXT);
 const INDEX_HTML = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 const real = () => JSON.parse(REAL_TEXT);
+const L1_TEXT = fs.readFileSync(path.join(ROOT, 'tests', 'fixtures', 'venue_traits_lose1.json'), 'utf8');
+const L1 = JSON.parse(L1_TEXT);
+const l1 = () => JSON.parse(L1_TEXT);
+// 「1 コースが負けた時」の欄の艇番の印の数（勝つコースの表 5 + 勝ち方の行ごとに、勝ったコース 1 + 2 着 1〜2）
+const loseBadges = (v) => (v.lose1 ? 5 + v.lose1.pat.reduce((a, p) => a + 1 + p.s.length, 0) : 0);
 
 let pass = 0,
   fail = 0;
@@ -359,7 +368,7 @@ t('実物の 24 場: 数字の抜け・化けが無い / 表がそろってい�
     assert.ok(html.includes('<tr class="vt-nat"><th>全国</th>' + REAL.national.win.map((x) => '<td>' + fix1(x) + '</td>').join('') + '</tr>'), sid + ' 全国の行');
     assert.ok(html.includes('<tr><th>2連対率</th>' + v.top2.map((x) => '<td>' + fix1(x) + '</td>').join('') + '</tr>'), sid);
     assert.ok(html.includes('<tr><th>3連対率</th>' + v.top3.map((x) => '<td>' + fix1(x) + '</td>').join('') + '</tr>'), sid);
-    assert.strictEqual((html.match(/class="boat-badge"/g) || []).length, 6 + 3, sid + ' 艇番の印（コース別 6 + 全国の風の表 3）');
+    assert.strictEqual((html.match(/class="boat-badge"/g) || []).length, 6 + 3 + loseBadges(v), sid + ' 艇番の印（コース別 6 + 全国の風の表 3 + 1 コースが負けた時）');
     // 決まり手は先頭の 4 つ（逃げ・差し・まくり・まくり差し）
     v.kimarite.slice(0, 4).forEach((x) => assert.ok(html.includes('>' + fix1(x) + '</td>'), sid + ' 決まり手 ' + x));
     assert.ok(html.includes('万舟率 <b>' + fix1(v.man) + '%</b>（全国 ' + fix1(REAL.national.man) + '%）'), sid);
@@ -376,7 +385,7 @@ t('実物の 24 場: 数字の抜け・化けが無い / 表がそろってい�
     });
     assert.ok(html.includes('水面: ' + v.water + (v.tide ? '・干満差あり' : '・干満差なし')), sid + ' 水面');
     assert.ok(html.includes('集計: ' + REAL.period.from.replace(/-/g, '/') + '〜' + REAL.period.to.replace(/-/g, '/') + '（' + v.n.toLocaleString('ja-JP') + 'レース）'), sid);
-    assert.ok(html.length < 12000, sid + ' size ' + html.length);
+    assert.ok(html.length < (v.lose1 ? 16000 : 12000), sid + ' size ' + html.length);
   }
 });
 t('風の行はレースの多い順 / 1 着率 = 弱い風の時 + 差', () => {
@@ -468,6 +477,138 @@ t('吹く時の向きは多い順・1% 未満は書かない / 季節ごとの 3
   const h3 = ctxWith([], d3)._venueTraitsHtml(1);
   assert.ok(!h3.includes('季節ごとの「3m以上」') && h3.includes('吹く時の向き'), h3.split('<div class="vt-h">風</div>')[1].slice(0, 300));
 });
+// ───────────────────────── 1 コースが負けた時（2026-12-04） ─────────────────────────
+// tiny() に、1 コースが負けた時の欄を足す（場 1 と全国）
+function withLose1(d) {
+  d.venues[1].lose1 = {
+    n: 3430,
+    win: [27.0, 31.0, 24.3, 13.2, 4.5],
+    c1: [33.1, 19.4],
+    pat: [
+      { c: 2, k: 2, n: 600, p: 17.2, s: [[1, 58.3], [3, 16.0]] },
+      { c: 3, k: 3, n: 500, p: 14.4, s: [[4, 29.6], [1, 27.9]] },
+      { c: 4, k: 3, n: 420, p: 12.1, s: [[5, 33.5]] },
+    ],
+    tri: [['2-1-3', 4.2], ['3-1-4', 3.9], ['2-1-4', 3.8]],
+    pay: [1610, 5420],
+  };
+  d.national.lose1 = {
+    n: 450,
+    win: [30.1, 28.4, 23.6, 13.6, 4.3],
+    c1: [38.8, 19.8],
+    pat: [{ c: 2, k: 2, n: 85, p: 18.8, s: [[1, 61.5], [3, 15.3]] }],
+    tri: [['2-1-3', 4.9]],
+    pay: [1470, 5820],
+  };
+  return d;
+}
+t('1 コースが負けた時: 勝つコース（全国と 2 ポイント以上の差に色）・1 コースの艇の着・多い勝ち方と 2 着・3 連単・配当', () => {
+  const ctx = ctxWith([], withLose1(tiny()));
+  const b = (n) => ctx.boatBadge(n);
+  const html = ctx._venueTraitsHtml(1);
+  const sec = html.split('<div class="vt-h">1コースが負けた時')[1].split('<div class="vt-h">季節ごとの')[0];
+  assert.ok(sec.startsWith('（全レースの 49%）</div>'), sec.slice(0, 60));       // 100 − 51.0
+  assert.ok(sec.includes('<div class="vt-h2">勝つコース（%）</div><div class="vt-scroll"><table class="vt-t"><tr><th></th><th>' + [2, 3, 4, 5, 6].map(b).join('</th><th>') + '</th></tr>'));
+  // 27.0 (全国 30.1) = 低い / 31.0 (28.4) = 高い / 24.3 (23.6) = 色なし
+  assert.ok(sec.includes('<tr><th>この場</th><td class="vt-dn">27.0</td><td class="vt-up">31.0</td><td>24.3</td><td>13.2</td><td>4.5</td></tr>'), sec);
+  assert.ok(sec.includes('<tr class="vt-nat"><th>全国</th><td>30.1</td><td>28.4</td><td>23.6</td><td>13.6</td><td>4.3</td></tr>'));
+  assert.ok(sec.includes('<div>1コースの艇は 2着 <b>33.1%</b>・3着 <b>19.4%</b>（全国 38.8%・19.8%）</div>'));
+  assert.ok(sec.includes('<div class="vt-h2">多い勝ち方と、その時の2着</div><div class="vt-scroll"><table class="vt-t"><tr><th>勝ち方</th><th>割合</th><th>2着に多い</th></tr>'));
+  assert.ok(sec.includes('<tr><th>' + b(2) + ' 差し</th><td>17.2%</td><td>' + b(1) + ' 58%・' + b(3) + ' 16%</td></tr>'), sec);
+  assert.ok(sec.includes('<tr><th>' + b(3) + ' まくり</th><td>14.4%</td><td>' + b(4) + ' 30%・' + b(1) + ' 28%</td></tr>'));
+  assert.ok(sec.includes('<tr><th>' + b(4) + ' まくり</th><td>12.1%</td><td>' + b(5) + ' 34%</td></tr>'));
+  assert.ok(sec.includes('<div>多い3連単: <b>2-1-3</b> 4.2%・<b>3-1-4</b> 3.9%・<b>2-1-4</b> 3.8%</div>'));
+  assert.ok(sec.includes('<div>3連単の配当（中央値）: 1コースが勝つと <b>1,610円</b>・負けると <b>5,420円</b></div>'));
+  assert.ok(sec.includes('<div class="vt-note">コースは実際の進入で数えています（艇番ではありません）。'));
+  // 並び: 決まり手 → 1 コースが負けた時 → 季節
+  assert.ok(html.indexOf('決まり手（%）') < html.indexOf('1コースが負けた時') && html.indexOf('1コースが負けた時') < html.indexOf('季節ごとの1コース1着率'));
+  assert.strictEqual(ctx._vtLoseHtml(withLose1(tiny()).venues[1], withLose1(tiny()).national), sec.replace(/^/, '<div class="vt-h">1コースが負けた時'));
+});
+t('1 コースが負けた時: 欄の無いデータ（作り直し前のファイル）では出さない / 全国の欄が無くても、この場の分は出す', () => {
+  const html = ctxWith([], tiny())._venueTraitsHtml(1);
+  assert.ok(!html.includes('1コースが負けた時') && html.includes('決まり手') && html.includes('季節ごとの1コース1着率'));
+  const d = withLose1(tiny());
+  delete d.national.lose1;
+  const h2 = ctxWith([], d)._venueTraitsHtml(1);
+  assert.ok(h2.includes('<tr><th>この場</th><td>27.0</td><td>31.0</td>'), '全国が無ければ色を付けない');
+  assert.ok(!h2.includes('<tr class="vt-nat"><th>全国</th><td>30.1</td>'));
+  assert.ok(h2.includes('<div>1コースの艇は 2着 <b>33.1%</b>・3着 <b>19.4%</b></div>'));
+  // リポジトリの実物: 欄が無い間は出さない・ある時は 24 場とも出す
+  const ctx = ctxWith([], real());
+  for (let sid = 1; sid <= 24; sid++) assert.strictEqual(ctx._venueTraitsHtml(sid).includes('1コースが負けた時'), !!REAL.venues[sid].lose1, 'sid ' + sid);
+});
+t('1 コースが負けた時: 形の違う値・数値でない値・文字列の細工は出さない', () => {
+  const evil = '<img src=x onerror=alert(1)>';
+  const d = withLose1(tiny());
+  const L = d.venues[1].lose1;
+  L.c1 = [33.1, '19.4'];
+  L.pat = [
+    { c: 1, k: 1, n: 999, p: 50, s: [[2, 50]] },                    // 1 コースの勝ち（負けた時の欄に出さない）
+    { c: 7, k: 2, n: 999, p: 50, s: [[1, 50]] },                    // コースが範囲外
+    { c: 2.5, k: 2, n: 999, p: 50, s: [[1, 50]] },
+    { c: 2, k: 7, n: 999, p: 50, s: [[1, 50]] },                    // 決まり手が範囲外
+    { c: 2, k: 2, n: 999, p: '50', s: [[1, 50]] },                  // 割合が文字列
+    { c: 2, k: evil, n: 999, p: 50, s: [[1, 50]] },
+    null,
+    evil,
+    { c: 3, k: 4, n: 300, p: 9.9, s: [[3, 40], [7, 30], [1, '20'], evil, [2, 10], [4, 5], [5, 3]] },   // 2 着: 勝ったコース・範囲外・文字列は飛ばし、2 つまで
+    { c: 5, k: 4, n: 200, p: 6.6, s: evil },
+  ];
+  L.tri = [[evil, 5], ['2-1-7', 4], ['2-1-3', '3'], '2-1-3', ['3-1-4', 3.9], ['2-1-4', 3.8], ['4-1-5', 3.1], ['4-5-1', 2.9]];
+  L.pay = [1610, 'many'];
+  const ctx = ctxWith([], d);
+  const b = (n) => ctx.boatBadge(n);
+  const sec = ctx._venueTraitsHtml(1).split('<div class="vt-h">1コースが負けた時')[1].split('<div class="vt-h">季節ごとの')[0];
+  assert.ok(!sec.includes('<img') && !sec.includes('onerror') && !sec.includes('alert'), sec);
+  assert.ok(!sec.includes('1コースの艇は'), '2 着・3 着の片方が数値でなければ書かない');
+  const rows = sec.split('<tr><th>勝ち方</th><th>割合</th><th>2着に多い</th></tr>')[1].split('</table>')[0];
+  assert.strictEqual(rows, '<tr><th>' + b(3) + ' まくり差し</th><td>9.9%</td><td>' + b(2) + ' 10%・' + b(4) + ' 5%</td></tr><tr><th>' + b(5) + ' まくり差し</th><td>6.6%</td><td>—</td></tr>');
+  assert.ok(sec.includes('<div>多い3連単: <b>3-1-4</b> 3.9%・<b>2-1-4</b> 3.8%・<b>4-1-5</b> 3.1%</div>'), '形の違う並びは飛ばし、3 つまで');
+  assert.ok(!sec.includes('配当'), '片方が数値でなければ書かない');
+  // 勝つコースの表が無い・数が足りない時は、欄ごと出さない
+  const d2 = withLose1(tiny());
+  d2.venues[1].lose1.win = [27, 31, 24.3, 13.2];
+  assert.ok(!ctxWith([], d2)._venueTraitsHtml(1).includes('1コースが負けた時'));
+  const d3 = withLose1(tiny());
+  d3.venues[1].lose1 = evil;
+  assert.ok(!ctxWith([], d3)._venueTraitsHtml(1).includes('1コースが負けた時'));
+  // 勝ち方・3 連単・配当が無くても、勝つコースの表は出す
+  const d4 = withLose1(tiny());
+  delete d4.venues[1].lose1.pat;
+  delete d4.venues[1].lose1.tri;
+  delete d4.venues[1].lose1.pay;
+  const h4 = ctxWith([], d4)._venueTraitsHtml(1);
+  assert.ok(h4.includes('勝つコース（%）') && !h4.includes('多い勝ち方') && !h4.includes('多い3連単') && !h4.includes('配当（中央値）'));
+  // 配当が 0 以下は書かない
+  const d5 = withLose1(tiny());
+  d5.venues[1].lose1.pay = [0, 5420];
+  assert.ok(!ctxWith([], d5)._venueTraitsHtml(1).includes('配当（中央値）'));
+});
+t('1 コースが負けた時: 新しい集計の実物（フィクスチャ）の 24 場で、数字の抜け・化けが無い', () => {
+  const ctx = ctxWith([], l1());
+  for (let sid = 1; sid <= 24; sid++) {
+    const v = L1.venues[sid];
+    const L = v.lose1;
+    const html = ctx._venueTraitsHtml(sid);
+    ['NaN', 'undefined', 'null', 'Infinity', '[object'].forEach((bad) => assert.ok(!html.includes(bad), sid + ' has ' + bad));
+    const sec = html.split('<div class="vt-h">1コースが負けた時')[1].split('<div class="vt-h">季節ごとの')[0];
+    assert.ok(sec.startsWith('（全レースの ' + Math.round(100 - v.win[0]) + '%）'), sid);
+    const row = '<tr><th>この場</th>' + L.win.map((x) => '<td(?: class="vt-(?:up|dn)")?>' + fix1(x).replace('.', '\\.') + '</td>').join('') + '</tr>';
+    assert.ok(new RegExp(row).test(sec), sid + ' 勝つコースの行');
+    assert.ok(sec.includes('<tr class="vt-nat"><th>全国</th>' + L1.national.lose1.win.map((x) => '<td>' + fix1(x) + '</td>').join('') + '</tr>'), sid);
+    assert.ok(sec.includes('1コースの艇は 2着 <b>' + fix1(L.c1[0]) + '%</b>・3着 <b>' + fix1(L.c1[1]) + '%</b>'), sid);
+    const rows = sec.split('<th>2着に多い</th></tr>')[1].split('</table>')[0];
+    assert.strictEqual((rows.match(/<tr>/g) || []).length, L.pat.length, sid + ' 勝ち方の行数');
+    L.pat.forEach((p) => assert.ok(rows.includes('<td>' + fix1(p.p) + '%</td>'), sid + ' 勝ち方 ' + p.c + '-' + p.k));
+    L.tri.forEach(([combo, pct]) => assert.ok(sec.includes('<b>' + combo + '</b> ' + fix1(pct) + '%'), sid + ' ' + combo));
+    assert.ok(sec.includes('1コースが勝つと <b>' + L.pay[0].toLocaleString('ja-JP') + '円</b>・負けると <b>' + L.pay[1].toLocaleString('ja-JP') + '円</b>'), sid);
+    assert.strictEqual((html.match(/class="boat-badge"/g) || []).length, 6 + 3 + loseBadges(v), sid + ' 艇番の印');
+    assert.ok(html.length < 16000, sid + ' size ' + html.length);
+  }
+  // 戸田（1 コースがいちばん弱い場）: 負ける割合は全国より高い
+  assert.ok(Math.round(100 - L1.venues[2].win[0]) > Math.round(100 - L1.national.win[0]));
+});
+
 t('欄が欠けていても落ちず、ある分だけ出す', () => {
   const base = tiny().venues[1];
   const cut = (keys, natCut) => {

@@ -6,6 +6,7 @@
   - 風向の番号 → 追い風 / 向かい風 / 右横風 / 左横風（公式ページのコース図の上の矢印）と、強さの区分
   - 上流の 1 日分の応答（実物）→ 集計に使う欄 / 成立していないレース（欠場・中止）は数えない
   - 集計（コース別・決まり手・万舟・枠なり・季節・風）
+  - 1 コースが負けた時（2026-12-04。勝つコース・1 コースの艇の 2・3 着・多い勝ち方とその時の 2 着・多い 3 連単・配当の中央値）
   - ロジスティック回帰（純 Python）が、作ったデータの係数を戻せる
   - 場ごとの係数を全国の値へ縮める（レースの少ない風ほど全国の値に近い）
   - 取得: 1 件ずつ・続きから・上流に無い日 (404) と失敗を区別する
@@ -51,6 +52,18 @@ def row(sid=1, rno=1, d="2026-05-10", w=1, wd=17, win=1, courses=(1, 2, 3, 4, 5,
             nxt += 1
         boats.append([lane, c, 0.15, pl])
     return {"d": d, "s": sid, "r": rno, "w": w, "wd": wd, "wv": wv, "k": k, "b": boats, "p3": p3}
+
+
+def finish(order, sid=1, rno=1, d="2026-05-10", k=2, p3=3000, w=1, wd=17, lanes=None):
+    """着順を決めた控えの 1 行。order = 1 着から 6 着までのコース（None は着順なし = F・失格）。lanes = コースごとの枠。"""
+    lanes = lanes or {c: c for c in range(1, 7)}
+    pl = {}
+    for i, c in enumerate(order):
+        if c is not None:
+            pl[c] = i + 1
+    rest = [c for c in range(1, 7) if c not in pl]
+    boats = [[lanes[c], c, 0.15, pl.get(c)] for c in sorted(pl)] + [[lanes[c], c, 0.15, None] for c in rest]
+    return {"d": d, "s": sid, "r": rno, "w": w, "wd": wd, "wv": 1, "k": k, "b": boats, "p3": p3}
 
 
 def synth(seed=7, per_venue=4200, fx=None, venue_fx=None):
@@ -238,6 +251,23 @@ class ReadRaceTest(unittest.TestCase):
         self.assertIsNone(got["place"][1])
         self.assertIsNone(got["place"][6])
 
+    def test_second_and_third_by_course(self):
+        x = G.read_race(finish([3, 1, 5, 2, 4, 6]))
+        self.assertEqual((x["win"], x["sec"], x["thi"]), (3, 1, 5))
+        # 進入が枠と違っても、コースで読む（2 号艇が 1 コース = 4-1-… の 1 は「1 コース」）
+        lanes = {1: 2, 2: 1, 3: 3, 4: 4, 5: 5, 6: 6}
+        y = G.read_race(finish([4, 1, 2, 3, 5, 6], lanes=lanes))
+        self.assertEqual((y["win"], y["sec"], y["thi"], y["waku"]), (4, 1, 2, False))
+
+    def test_tied_or_missing_second_and_third_are_none(self):
+        tie = finish([2, 1, 3, 4, 5, 6])
+        tie["b"][2][3] = 2                                  # 3 コースも 2 着（2 着が 2 艇 = 同着）
+        x = G.read_race(tie)
+        self.assertEqual((x["win"], x["sec"]), (2, None))
+        self.assertIsNone(x["thi"])                         # 3 着の艇がいない
+        y = G.read_race(finish([2, 1, None, None, None, None]))
+        self.assertEqual((y["win"], y["sec"], y["thi"]), (2, 1, None))
+
     def test_payout_and_technique_are_optional(self):
         got = G.read_race(dict(row(), p3=None, k=None))
         self.assertIsNone(got["p3"])
@@ -324,6 +354,108 @@ class TallyTest(unittest.TestCase):
         self.assertEqual(b["win"], [None] * 6)
         self.assertEqual(b["wind"]["dirs"], [None] * 4)
         self.assertIsNone(b["man"])
+
+
+class Lose1Test(unittest.TestCase):
+    """1 コースが負けた時（2026-12-04）。朝の調べ（docs/history/2026-12-2.md）を場ごとに数える。"""
+
+    def setUp(self):
+        self.rows = [
+            finish([1, 2, 3, 4, 5, 6], k=1, p3=1000),                 # 1 コースの逃げ（負けた時の数には入らない）
+            finish([1, 3, 2, 4, 5, 6], k=1, p3=1400),
+            finish([2, 1, 3, 4, 5, 6], k=2, p3=3000),                 # 2 コースの差し → 1 コースが 2 着
+            finish([2, 1, 4, 3, 5, 6], k=2, p3=5000),
+            finish([2, 3, 1, 4, 5, 6], k=2, p3=6000),                 # 1 コースが 3 着
+            finish([3, 4, 5, 1, 2, 6], k=3, p3=20000),                # 3 コースのまくり → すぐ外の 4 コースが 2 着
+            finish([4, 5, 1, 2, 3, 6], k=None, p3=None),              # 決まり手・払戻なし
+            finish([2, 1, 3, None, None, None], k=2, p3=2500, sid=2),  # 場 2（全国には入る）
+        ]
+        self.t = G.tally([G.read_race(r) for r in self.rows])
+
+    def test_counts(self):
+        v = self.t[1]
+        self.assertEqual(v.l_n, 5)
+        self.assertEqual(v.l_win, [0, 3, 1, 1, 0, 0])
+        self.assertEqual(v.l_c1, [2, 2])                            # 2 着: 3〜4 行目 / 3 着: 5 行目・7 行目
+        self.assertEqual(v.l_k, 4)                                  # 決まり手の無い 1 レースは、勝ち方に入れない
+        self.assertEqual(v.l_pat[(2, 2)], [3, [2, 0, 1, 0, 0, 0], 3])
+        self.assertEqual(v.l_pat[(3, 3)], [1, [0, 0, 0, 1, 0, 0], 1])
+        self.assertEqual((v.l_tri_n, v.l_tri[(2, 1, 3)], v.l_tri[(2, 1, 4)]), (5, 1, 1))
+        self.assertEqual(v.pay, ([1000, 1400], [3000, 5000, 6000, 20000]))
+        self.assertEqual(self.t[0].l_n, 6)                          # 全国 = 場 1 + 場 2
+        self.assertEqual(self.t[2].l_win, [0, 1, 0, 0, 0, 0])
+
+    def test_output(self):
+        old = G.LOSE_PAT_MIN_N
+        G.LOSE_PAT_MIN_N = 1
+        try:
+            L = G._lose1(self.t[1])
+        finally:
+            G.LOSE_PAT_MIN_N = old
+        self.assertEqual(L["n"], 5)
+        self.assertEqual(L["win"], [60.0, 20.0, 20.0, 0.0, 0.0])    # 2〜6 コース
+        self.assertEqual(L["c1"], [40.0, 40.0])
+        # 多い順（同じ数なら、コース・決まり手の小さい方から）。p は決まり手の分かる 4 レースの中の割合
+        self.assertEqual(L["pat"], [
+            {"c": 2, "k": 2, "n": 3, "p": 75.0, "s": [[1, 66.7], [3, 33.3]]},
+            {"c": 3, "k": 3, "n": 1, "p": 25.0, "s": [[4, 100.0]]},
+        ])
+        self.assertEqual(L["tri"][0], ["2-1-3", 20.0])
+        self.assertEqual([t[0] for t in L["tri"]], ["2-1-3", "2-1-4", "2-3-1"])   # 同じ数は、コースの並びの順
+        self.assertEqual(L["pay"], [1200, 5500])                    # 中央値（偶数個は真ん中 2 つの平均）
+
+    def test_rare_patterns_are_not_shown_and_the_list_is_short(self):
+        L = G._lose1(self.t[1])
+        self.assertEqual(L["pat"], [])                              # 3 年で 100 レースに満たない勝ち方は出さない
+        many = [finish([c, 1, (c % 6) + 1 if (c % 6) + 1 != 1 else 3, 4, 5, 6][:2] + [x for x in (3, 4, 5, 6, 2) if x not in (c, 1)][:4], k=k)
+                for c in (2, 3, 4, 5, 6) for k in (2, 3) for _ in range(G.LOSE_PAT_MIN_N)]
+        t = G.tally([G.read_race(r) for r in many])
+        pats = G._lose1(t[1])["pat"]
+        self.assertEqual(len(pats), G.LOSE_PATS)
+        self.assertEqual([(p["c"], p["k"]) for p in pats], [(2, 2), (2, 3), (3, 2), (3, 3)])
+        for p in pats:
+            self.assertEqual(p["n"], G.LOSE_PAT_MIN_N)
+            self.assertEqual(p["s"], [[1, 100.0]])
+
+    def test_tri_is_by_course_not_lane(self):
+        lanes = {1: 2, 2: 1, 3: 3, 4: 4, 5: 5, 6: 6}                 # 2 号艇が 1 コース
+        t = G.tally([G.read_race(finish([2, 1, 3, 4, 5, 6], lanes=lanes))])
+        self.assertEqual(G._lose1(t[1])["tri"], [["2-1-3", 100.0]])
+
+    def test_unknown_second_or_third_are_left_out(self):
+        tie = finish([2, 1, 3, 4, 5, 6])
+        tie["b"][2][3] = 2                                          # 3 コースも 2 着（同着）→ 2 着・3 着は分からない
+        rows = [finish([2, 1, 3, 4, 5, 6]), tie, finish([2, 3, None, None, None, None])]  # 3 行目は 3 着なし
+        v = G.tally([G.read_race(r) for r in rows])[1]
+        # 勝ち方（2 コースの差し）は 3 レース。その時の 2 着の割合の分母は、2 着が 1 艇に決まった 2 レース
+        self.assertEqual(v.l_pat[(2, 2)], [3, [1, 0, 1, 0, 0, 0], 2])
+        # 3 連単は、1〜3 着が 1 艇ずつ決まった 1 レースだけ
+        self.assertEqual((v.l_tri_n, v.l_tri), (1, {(2, 1, 3): 1}))
+        old = G.LOSE_PAT_MIN_N
+        G.LOSE_PAT_MIN_N = 1
+        try:
+            L = G._lose1(v)
+        finally:
+            G.LOSE_PAT_MIN_N = old
+        self.assertEqual(L["pat"][0]["s"], [[1, 50.0], [3, 50.0]])  # 3 レースで割らない
+        self.assertEqual(L["tri"], [["2-1-3", 100.0]])              # 負けた 3 レースで割らない
+
+    def test_tri_most_common_first(self):
+        rows = [finish([2, 1, 3, 4, 5, 6])] + [finish([3, 1, 4, 2, 5, 6])] * 2
+        L = G._lose1(G.tally([G.read_race(r) for r in rows])[1])
+        self.assertEqual(L["tri"], [["3-1-4", 66.7], ["2-1-3", 33.3]])  # 多い順（並びの順ではない）
+
+    def test_no_losses(self):
+        t = G.tally([G.read_race(finish([1, 2, 3, 4, 5, 6]))])
+        self.assertIsNone(G._lose1(t[1]))
+        self.assertIsNone(G._lose1(t[3]))                           # レースの無い場
+        self.assertIsNone(G._base(t[3])["lose1"])
+
+    def test_median_yen(self):
+        self.assertIsNone(G._median_yen([]))
+        self.assertEqual(G._median_yen([1230]), 1230)
+        self.assertEqual(G._median_yen([1000, 1235]), 1120)         # 1,117.5 → 10 円単位
+        self.assertEqual(G._median_yen([9000, 100, 2000]), 2000)    # 並べ替えてから
 
 
 class LogitTest(unittest.TestCase):
@@ -922,6 +1054,33 @@ class BuildTest(unittest.TestCase):
             self.assertGreaterEqual(e["n"], G.MIN_SHOW_N)
             self.assertIsInstance(e["c1"], float)
 
+    def test_lose1_fields(self):
+        for key in ["national"] + ["venue %d" % i for i in (1, 12, 24)]:
+            v = self.doc["national"] if key == "national" else self.doc["venues"][key.split()[1]]
+            L = v["lose1"]
+            # 1 コースが負けたレースの数 = 全体 × (100 − 1 コースの 1 着率)。1 着率は小数 1 桁に丸めてあるので、その分だけずれる
+            self.assertAlmostEqual(L["n"], v["n"] * (100 - v["win"][0]) / 100, delta=v["n"] * 0.0006, msg=key)
+            self.assertEqual(len(L["win"]), 5)
+            self.assertAlmostEqual(sum(L["win"]), 100.0, delta=0.3, msg=key)
+            self.assertEqual(len(L["c1"]), 2)
+            # 作ったデータは、負けた 1 コースの艇がいつも 2 着（勝った艇以外を進入の順に 2〜6 着にしている）
+            self.assertEqual(L["c1"], [100.0, 0.0], key)
+            self.assertLessEqual(len(L["pat"]), G.LOSE_PATS)
+            for p in L["pat"]:
+                self.assertIn(p["c"], range(2, 7))
+                self.assertIn(p["k"], range(1, 7))
+                self.assertGreaterEqual(p["n"], G.LOSE_PAT_MIN_N)
+                self.assertTrue(1 <= len(p["s"]) <= 2)
+                self.assertNotIn(p["c"], [c for c, _ in p["s"]])   # 2 着は、勝ったコースではない
+            self.assertEqual([p["n"] for p in L["pat"]], sorted((p["n"] for p in L["pat"]), reverse=True))
+            self.assertTrue(1 <= len(L["tri"]) <= G.LOSE_TRIS)
+            for combo, pct in L["tri"]:
+                a, b, c = (int(x) for x in combo.split("-"))
+                self.assertTrue(a != 1 and len({a, b, c}) == 3, combo)
+                self.assertTrue(0 < pct <= 100)
+            self.assertEqual(len(L["pay"]), 2)
+        self.assertEqual(self.doc["national"]["lose1"]["n"], sum(v["lose1"]["n"] for v in self.doc["venues"].values()))
+
     def test_rank_is_by_course_1_win_rate(self):
         vs = self.doc["venues"]
         ranks = sorted((v["rank"], -v["win"][0]) for v in vs.values())
@@ -972,6 +1131,15 @@ class BuildTest(unittest.TestCase):
         d = json.loads(json.dumps(self.doc))
         d["venues"]["3"]["win"][0] = None
         self.assertTrue(any("100% でない" in p for p in G.problems(d)))
+        # 1 コースが負けた時の欄: ある時だけ確かめる（前の版のファイルには無い）
+        d = json.loads(json.dumps(self.doc))
+        d["venues"]["3"]["lose1"]["win"][0] += 5
+        self.assertEqual(G.problems(d), ["3: 1 コースが負けた時の、勝ったコースの割合の合計が 100% でない ({})".format(d["venues"]["3"]["lose1"]["win"])])
+        d["venues"]["3"]["lose1"] = None
+        self.assertTrue(any("1 コースが負けた時" in p for p in G.problems(d)))
+        for v in d["venues"].values():
+            del v["lose1"]
+        self.assertEqual(G.problems(d), [])
 
     def test_problems_include_the_score_table(self):
         # 採点の表が無い・壊れている中身では、データを書かない（アプリに埋め込む表の元になるので）
@@ -1248,6 +1416,23 @@ class RealFileTest(unittest.TestCase):
                 self.assertTrue(-25 < e["c1"] < 15, (sid, b, e))
         self.assertEqual(sorted(v["rank"] for v in self.doc["venues"].values()), list(range(1, 25)))
 
+    def test_lose1_when_present(self):
+        # 2026-12-04 に足した欄。月に 1 回の作り直し（集計を変えた時はマージの直後）までは、リポジトリのファイルに無い
+        nat = self.doc["national"].get("lose1")
+        if nat is None:
+            self.assertTrue(all("lose1" not in v for v in self.doc["venues"].values()))
+            self.skipTest("まだ作り直されていない（lose1 が無い）")
+        self.assertTrue(25 < nat["win"][0] < 40, nat["win"])          # 1 コースが負けた時は 2 コースがいちばん勝つ（約 30%）
+        self.assertTrue(nat["win"][0] > nat["win"][2] > nat["win"][4])
+        self.assertTrue(30 < nat["c1"][0] < 50, nat["c1"])            # 負けても 1 コースの艇は 2 着が約 4 割
+        self.assertEqual((nat["pat"][0]["c"], nat["pat"][0]["k"], nat["pat"][0]["s"][0][0]), (2, 2, 1))   # 2 コースの差し → 2 着は 1 コース
+        self.assertLess(nat["pay"][0], nat["pay"][1])                 # 1 コースが負けると配当が高い
+        for sid, v in self.doc["venues"].items():
+            L = v["lose1"]
+            self.assertAlmostEqual(sum(L["win"]), 100.0, delta=0.6, msg=sid)
+            self.assertTrue(1 <= len(L["pat"]) <= G.LOSE_PATS, sid)
+            self.assertTrue(1 <= len(L["tri"]) <= G.LOSE_TRIS, sid)
+
     def test_national_numbers_are_in_the_known_range(self):
         nat = self.doc["national"]
         self.assertTrue(50 < nat["win"][0] < 60, nat["win"])          # 1 コース 1 着率は 55% 前後
@@ -1261,6 +1446,22 @@ class RealFileTest(unittest.TestCase):
         self.assertLess(eff["tail5"]["c"][0], eff["tail34"]["c"][0])
         self.assertLess(eff["tail34"]["c"][0], 0)
         self.assertGreater(eff["head5"]["c"][3], 0)                   # 向かい風で 4〜6 コースが増える
+
+
+class Lose1FixtureTest(RealFileTest):
+    """1 コースが負けた時の欄（lose1）が入った実物（2026-12-04）。tests/fixtures/venue_traits_lose1.json は、この集計で
+    上流の 2023-12-01〜2026-11-29 の結果から作ったもの（--no-fetch。表示側のテスト test_venue_traits.js も同じファイルを使う）。
+    リポジトリの data/db/venue_traits.json は、マージの後の作り直しまで lose1 が無いので、その間もここで確かめる。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.doc = json.loads((ROOT / "tests" / "fixtures" / "venue_traits_lose1.json").read_text(encoding="utf-8"))
+
+    def test_has_lose1(self):
+        self.assertIn("lose1", self.doc["national"])
+        self.assertEqual(sorted(self.doc["venues"], key=int), [str(i) for i in range(1, 25)])
+        self.assertTrue(all(v.get("lose1") for v in self.doc["venues"].values()))
+        self.assertEqual(self.doc["period"]["from"], "2023-12-01")
 
 
 class WorkflowTest(unittest.TestCase):
