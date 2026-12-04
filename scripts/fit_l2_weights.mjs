@@ -15,9 +15,11 @@
  *      長い期間は、いくつかに分けて流せる（--form に、その区間の始めの状態を渡す。--form-out で終わりの状態を書ける）。
  *   2) 当てはめる — 条件付きロジット（レースごとの softmax）を、コースごとの重みで。1 着・2 着・3 着 × 展示あり・朝 の 6 回
  *        node scripts/fit_l2_weights.mjs fit-model --in <full.jsonl>[,<次の区間>…] --in-morning <morning.jsonl>[,…] \
- *             --from 20180101 --to 20261129 --half-life-years 3 --save <model.json>
+ *             --from 20180101 --to 20261129 --half-life-years 3 --t2-half-life-years 1 --save <model.json>
  *      --half-life-years <年> = 新しいレースを重く当てはめる（重み = 0.5^(いちばん新しいレースからの日数 ÷ (365 × 年))。
  *      付けなければ、どのレースも同じ重み）。アプリに入っている重みは 3 年（2026-12-03。場ごとの傾向は年で動くので）。
+ *      --t2-half-life-years <年> = 2 着の重みを当てはめた後、重みを固めたまま、2 着の表（1 着のコース × 自分のコース）と
+ *      定数項だけを、この半減期で当てはめ直す（refitTables。2026-12-04。2 着の並びの傾向は、重みより速く動くので）。
  *   3) アプリのソースにする
  *        node scripts/fit_l2_weights.mjs emit --model <model.json> --out src/analysis/l2_weights.js
  *        （そのあと npx prettier --write src/analysis/l2_weights.js → ビルド）
@@ -133,7 +135,8 @@ function emitWeightsModule(model) {
     '// L2 の重み（1 着）と、2 着・3 着の計算の重みと表。並びは src/utils/features.js の特徴量と同じ:',
     '//   先頭 ' + model.head + ' 個 + 12 組（展示あり × コース 1〜6、朝 × コース 1〜6）× ' + model.nb + ' 項目 = ' + model.weights.length + ' 個。',
     '// 当てはめ: ' + (info.period || '') + (info.races ? '（展示あり ' + info.races[0] + '・朝 ' + info.races[1] + ' レース）' : '') + '。'
-      + (info.halfLifeYears ? '新しいレースを重く（半減期 ' + info.halfLifeYears + ' 年）。' : ''),
+      + (info.halfLifeYears ? '新しいレースを重く（半減期 ' + info.halfLifeYears + ' 年）。' : '')
+      + (info.t2HalfLifeYears ? '2 着の表と定数項は、重みを固めて、もっと新しいレースに寄せて当てはめ直した（半減期 ' + info.t2HalfLifeYears + ' 年）。' : ''),
     '//   式と検証は docs/BACKTEST.md「全データの集計 (form)」。',
     '//',
     '// assets/app.js の L2_INIT_WEIGHTS（起動時は空の配列）に値を入れ、ORDER_MODEL（src/analysis/bet_generation.js が読む）を置く。',
@@ -252,6 +255,7 @@ function recencyWeights(dates, halfLifeYears) {
 /**
  * 当てはめのデータを作る（clogit_bc.mjs の fitByCourse に渡す形）。rows = readModelRows の戻り値、keep(i) = 使うレースか。
  *   rows.w（レースごとの重み。Float64Array(rows.n)）があれば、使うレースの分を w に入れる。
+ *   idx = 使うレースの、rows の中の番号（同じ順）。
  *   stage 1: 6 艇から 1 着（オフセット = コースの事前分布）
  *   stage 2: 1 着の艇を除いた 5 艇から 2 着。表 = (1 着のコース, 自分のコース)
  *   stage 3: 1・2 着の艇を除いた 4 艇から 3 着。表 = (1 着のコース, 自分のコース) と (2 着のコース, 自分のコース)
@@ -287,7 +291,30 @@ function stageData(rows, stage, keep) {
       a++;
     }
   }
-  return { n, A, K: NB, X, c, y, off, tabs, tabSize: 36, w: wt };
+  return { n, A, K: NB, X, c, y, off, tabs, tabSize: 36, w: wt, idx: Int32Array.from(idx) };
+}
+
+/**
+ * 重み (W・x) を固めたまま、表と定数項だけを当てはめ直す（2026-12-04）。fit = data で当てはめた fitByCourse の戻り値、
+ *   w = レースごとの重み（data のレースの順）。戻り値 = fit と同じ形（W はそのまま・bias は足した値・T は当てはめ直した表）+ refit = { loss, iters, converged }。
+ *   使い道: 2 着の表（1 着のコース × 自分のコース）は年で動く（2 コースが勝った時に 1 コースが 2 着: 2018〜24 年 46.5% →
+ *   2025〜26 年 44.4%）。重みも含めて新しい年に寄せると、使えるレースが減って直近の当たりが悪くなる。表と定数項（42 個）だけなら足りる。
+ */
+function refitTables(fit, data, w, { l2 = FIT_L2, maxIter = 800 } = {}) {
+  const { n, A, K, X, c } = data;
+  const off = new Float64Array(n * A);
+  for (let r = 0; r < n * A; r++) {
+    const cc = c[r], W = fit.W[cc], o = r * K;
+    let s = fit.bias[cc] + (data.off ? data.off[r] : 0);
+    for (let k = 0; k < K; k++) s += W[k] * X[o + k];
+    off[r] = s;
+  }
+  const f2 = fitByCourse({ n, A, K: 0, X: new Float32Array(0), c, y: data.y, off, tabs: data.tabs, tabSize: data.tabSize, w }, { l2, maxIter });
+  return Object.assign({}, fit, {
+    bias: fit.bias.map((b, cc) => b + f2.bias[cc]),
+    T: f2.T,
+    refit: { loss: f2.loss, iters: f2.iters, converged: f2.converged },
+  });
 }
 
 // コースごとの重み + 定数項 → アプリの並びの 1 組ぶん（定数項は、いつも 1 の項目 'one' の重みに入れる）
@@ -304,7 +331,8 @@ function blockWeights(fit, names) {
 /**
  * 1 着・2 着・3 着を、展示あり / 朝 のそれぞれで当てはめて、アプリの並びにする。
  *   a = { files: [展示ありの記録…], filesMorning: [朝の記録…], from, to, head（先頭の数 = アプリの L2_HEAD）, log,
- *         halfLifeYears（新しいレースを重くする半減期。無ければ、どのレースも同じ重み）}
+ *         halfLifeYears（新しいレースを重くする半減期。無ければ、どのレースも同じ重み）,
+ *         t2HalfLifeYears（2 着の表と定数項だけを、この半減期で当てはめ直す = refitTables。無ければ、当てはめ直さない）}
  *   戻り値 = { names, head, nb, dim, weights, order: { t2, t3a, t3b, w2, w3 }, info }
  */
 function runFitModel(a) {
@@ -328,8 +356,15 @@ function runFitModel(a) {
     const fits = [];
     for (const stage of [1, 2, 3]) {
       const t0 = Date.now();
-      const fit = fitByCourse(stageData(rows, stage, a.keep), { l2: FIT_L2, maxIter: a.maxIter || 1500 });
+      const data = stageData(rows, stage, a.keep);
+      let fit = fitByCourse(data, { l2: FIT_L2, maxIter: a.maxIter || 1500 });
       log('  ' + stage + ' 着: 損失 ' + fit.loss.toFixed(4) + '（' + fit.iters + ' 回' + (fit.converged ? '' : '・収束していない') + '・' + Math.round((Date.now() - t0) / 1000) + ' 秒）');
+      if (stage === 2 && a.t2HalfLifeYears != null) {
+        const wAll = recencyWeights(rows.d, a.t2HalfLifeYears);
+        fit = refitTables(fit, data, Float64Array.from(data.idx, (i) => wAll[i]), { maxIter: a.maxIter || 800 });
+        const rf = fit.refit;
+        log('     表と定数項を当てはめ直した（半減期 ' + a.t2HalfLifeYears + ' 年）: 損失 ' + rf.loss.toFixed(4) + '（' + rf.iters + ' 回' + (rf.converged ? '' : '・収束していない') + '）');
+      }
       // まれな印として重みを 0 にした所（項目ごとに、コースの番号を並べる）
       const byName = {};
       for (const [cc, k] of fit.rare) (byName[rows.names[k]] = byName[rows.names[k]] || []).push(cc + 1);
@@ -362,6 +397,7 @@ function runFitModel(a) {
     info: {
       period: a.from + '〜' + a.to, races: per.map((p) => p.rows), loss: per.map((p) => p.fits.map((f) => f.loss)),
       halfLifeYears: a.halfLifeYears != null ? a.halfLifeYears : null,
+      t2HalfLifeYears: a.t2HalfLifeYears != null ? a.t2HalfLifeYears : null,
       // まれな印として重みを 0 にした所: [組（0 = 展示あり・1 = 朝）][着（0 = 1 着…）] = [[コース 0〜5, 項目の名前]]
       rare: per.map((p) => p.fits.map((f) => f.rare.map(([cc, k]) => [cc, names[k]]))),
     },
@@ -623,6 +659,10 @@ function parseArgs(argv) {
       a.halfLifeYears = +argv[++i];
       if (!(Number.isFinite(a.halfLifeYears) && a.halfLifeYears > 0)) throw new Error('--half-life-years は正の数（年）');
     }
+    else if (t === '--t2-half-life-years') {
+      a.t2HalfLifeYears = +argv[++i];
+      if (!(Number.isFinite(a.t2HalfLifeYears) && a.t2HalfLifeYears > 0)) throw new Error('--t2-half-life-years は正の数（年）');
+    }
     else if (t === '--handbook') {
       const v = argv[++i] || '';
       const k = v.indexOf(':');
@@ -665,7 +705,10 @@ function main(argv) {
   }
   if (a.cmd === 'fit-model') {
     if (!a.in || !a.inMorning || !a.save) throw new Error('fit-model: --in <展示ありの記録,…> --in-morning <朝の記録,…> --save <model.json> が要る');
-    const r = runFitModel({ files: a.in.split(','), filesMorning: a.inMorning.split(','), from: a.from, to: a.to, halfLifeYears: a.halfLifeYears, log: console.log });
+    const r = runFitModel({
+      files: a.in.split(','), filesMorning: a.inMorning.split(','), from: a.from, to: a.to,
+      halfLifeYears: a.halfLifeYears, t2HalfLifeYears: a.t2HalfLifeYears, log: console.log,
+    });
     fs.writeFileSync(a.save, JSON.stringify(r));
     console.log('重み ' + r.dim + ' 個（先頭 ' + r.head + ' + 12 組 × ' + r.nb + ' 項目）→ ' + a.save);
     return r;
@@ -696,6 +739,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 
 export {
   COURSE_WIN_RATE, FIT_L2, BET_METHODS, STADIUM_WINDOW_DAYS, RECENT_KEEP,
-  evalRows, isOrderModel, emitWeightsModule, eachLine, readModelRows, dayNumber, recencyWeights, stageData, blockWeights, runFitModel,
+  evalRows, isOrderModel, emitWeightsModule, eachLine, readModelRows, dayNumber, recencyWeights, stageData, refitTables, blockWeights, runFitModel,
   datesInRange, mergeHandbook, stadiumCountsOfDay, stadiumDbFromWindow, pushRecentResults, runFeatures, parseArgs, main,
 };

@@ -28,6 +28,7 @@ const require = createRequire(import.meta.url);
 const { makeCtx, emptyForm } = require('./_vm_harness.js');
 const FU = require('../form_update.js');
 const tool = await import('../fit_l2_weights.mjs');
+const { fitByCourse } = await import('../clogit_bc.mjs');
 
 let pass = 0, fail = 0;
 function t(name, fn) {
@@ -37,8 +38,9 @@ function t(name, fn) {
 const near = (a, b, msg, eps) => assert.ok(Math.abs(a - b) < (eps || 1e-9), (msg || '') + ' got ' + a + ' / want ' + b);
 const QUIET = { log() {}, warn() {}, error() {}, info() {}, debug() {} };
 const realConsole = globalThis.console;
-function quietly(fn) {
-  globalThis.console = QUIET;
+// sink（配列）を渡すと、console.log の行をそこに集める
+function quietly(fn, sink) {
+  globalThis.console = sink ? Object.assign({}, QUIET, { log: (...a) => sink.push(a.join(' ')) }) : QUIET;
   try { return fn(); } finally { globalThis.console = realConsole; }
 }
 
@@ -637,6 +639,11 @@ t('stageData: 1 着は 6 艇から・2 着は 1 着の艇を除いた 5 艇か�
   assert.deepStrictEqual(Array.from(tool.stageData(wrows, 2).w), [0.3, 0.7]);
   assert.deepStrictEqual(Array.from(tool.stageData(wrows, 3).w), [0.3], '3 着の無いレースの重みは入れない');
   assert.deepStrictEqual(Array.from(tool.stageData(wrows, 1, (i) => i === 1).w), [0.7], 'keep で絞ったレースの重み');
+  // idx = 使うレースの、rows の中の番号（同じ順）。2 着の表の当てはめ直しで、レースの重みを引くのに使う
+  assert.deepStrictEqual(Array.from(s1.idx), [0, 1]); assert.deepStrictEqual(Array.from(s2.idx), [0, 1]);
+  assert.deepStrictEqual(Array.from(s3.idx), [0], '3 着の無いレースは入れない');
+  assert.deepStrictEqual(Array.from(tool.stageData(rows, 2, (i) => i === 1).idx), [1], 'keep で絞ったレース');
+  assert.deepStrictEqual(Array.from(tool.stageData(bad, 2).idx), [1], '2 着が 1 着と同じ艇のレース（0）は入れない');
 });
 t('新しいレースを重くする重み (recencyWeights): いちばん新しい日が 1・半減期ごとに半分。並びに依らない', () => {
   assert.strictEqual(tool.dayNumber('19700101'), 0);
@@ -845,6 +852,148 @@ t('--half-life-years: 新しいレースを重く当てはめる（古いレー�
   assert.throws(() => tool.runFitModel(Object.assign({ halfLifeYears: 0 }, args)), /半減期/);
 });
 
+console.log('[2 着の表と定数項だけを当てはめ直す (refitTables・--t2-half-life-years。2026-12-04)]');
+// 前半（6 年前の日付）と後半（今年）で、2 着の表だけが違うデータ。重みは同じ。
+//   後半の表 = 乱数で作った別の表（tabOf は種を変えても似た形になる）+ 「1 コースの艇は 2 着に来にくい」
+//   （列 0 を −0.6。2025 年からの本物の傾向に似せた）
+const randTab = (seed) => { const r = rng(seed); return [0, 1, 2, 3, 4, 5].map((i) => [0, 1, 2, 3, 4, 5].map((j) => (i === j ? 0 : 1.6 * (r() - 0.5) - (j === 0 ? 0.6 : 0)))); };
+const NEW_T2 = [randTab(71), randTab(72)];
+const T2N = 6000, T2_OLD = '20200815', T2_NEW = '20260815';
+const T2F = path.join(TMP, 'drift_t2.jsonl'), T2M = path.join(TMP, 'drift_t2_m.jsonl');
+const t2opt = (mode) => ({ date: (n) => (n < T2N / 2 ? T2_OLD : T2_NEW), truth: (n) => (n < T2N / 2 ? TRUTH[mode] : Object.assign({}, TRUTH[mode], { t2: NEW_T2[mode] })) });
+synthModel(T2F, 0, T2N, 31, t2opt(0));
+synthModel(T2M, 1, T2N, 32, t2opt(1));
+// 表の比べ方: 4 つの升がどれも対角でない「2 重の差」（行ごとの定数と、自分のコースの定数項で決まらない分を除く）
+const ddAll = (t) => {
+  const out = [];
+  for (let a = 0; a < 6; a++) for (let a2 = a + 1; a2 < 6; a2++) for (let b = 0; b < 6; b++) for (let b2 = b + 1; b2 < 6; b2++) {
+    if (a === b || a === b2 || a2 === b || a2 === b2) continue;
+    out.push(t[a][b] - t[a][b2] - t[a2][b] + t[a2][b2]);
+  }
+  return out;
+};
+const corrOf = (x, y) => { const n = x.length, mx = x.reduce((s, v) => s + v, 0) / n, my = y.reduce((s, v) => s + v, 0) / n; let sxy = 0, sxx = 0, syy = 0; for (let i = 0; i < n; i++) { sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx) ** 2; syy += (y[i] - my) ** 2; } return sxy / Math.sqrt(sxx * syy); };
+const as6 = (T) => [0, 1, 2, 3, 4, 5].map((i) => T.slice(i * 6, i * 6 + 6));
+// 当てはめの形（定数項 bias + 重み W・x + 表 T）で、2 着の確率を出す（data = stageData の戻り値）
+function stageProbs(data, W, bias, T) {
+  const P = new Float64Array(data.n * data.A);
+  for (let q = 0; q < data.n; q++) {
+    const u = [];
+    for (let a = 0; a < data.A; a++) {
+      const r = q * data.A + a, cc = data.c[r];
+      let s = bias[cc] + (data.off ? data.off[r] : 0);
+      for (let k = 0; k < data.K; k++) s += W[cc][k] * data.X[r * data.K + k];
+      data.tabs.forEach((col, ti) => { s += T[ti][col[r]]; });
+      u.push(s);
+    }
+    softmax(u).forEach((p, a) => { P[q * data.A + a] = p; });
+  }
+  return P;
+}
+const meanNll = (data, P, pick) => { let s = 0, n = 0; for (let q = 0; q < data.n; q++) { if (!pick(q)) continue; s -= Math.log(P[q * data.A + data.y[q]]); n++; } return s / n; };
+t('refitTables: 重みは固めたまま、表と定数項だけを当てはめ直す（同じ重みなら元と同じ所・後半だけなら後半の表）', () => {
+  const rows = tool.readModelRows([T2F], 0, '20200101', '20261231');
+  const data = tool.stageData(rows, 2);
+  const fit = fitByCourse(data, { l2: tool.FIT_L2, maxIter: 1500 });
+  const keep = JSON.stringify({ W: fit.W, bias: fit.bias, T: fit.T });
+  const late = (q) => rows.d[data.idx[q]] === T2_NEW, early = (q) => !late(q);
+  const P0 = stageProbs(data, fit.W, fit.bias, fit.T);
+  // 同じ重み → 元の当てはめと同じ所（重みを固めた時の、表と定数項のいちばん良い所 = 元の答え）
+  const same = tool.refitTables(fit, data, new Float64Array(data.n).fill(1));
+  assert.deepStrictEqual(same.W, fit.W, '重みは変えない');
+  assert.ok(same.refit.converged, '当てはめ直しが収束していない');
+  near(same.refit.loss, fit.loss, '同じ重みの損失', 1e-5);
+  const Ps = stageProbs(data, same.W, same.bias, same.T);
+  let dmax = 0;
+  for (let i = 0; i < Ps.length; i++) dmax = Math.max(dmax, Math.abs(Ps[i] - P0[i]));
+  assert.ok(dmax < 2e-3, '同じ重みで確率が変わった: ' + dmax);
+  assert.strictEqual(JSON.stringify({ W: fit.W, bias: fit.bias, T: fit.T }), keep, '渡した fit を書き換えない');
+  // 後半だけ（前半の重み 0）→ 後半の表に寄る。損失 = 後半のレースを、返した形（bias + W・x + T）で測った値
+  const r = tool.refitTables(fit, data, Float64Array.from(data.idx, (i) => (rows.d[i] === T2_NEW ? 1 : 0)));
+  assert.deepStrictEqual(r.W, fit.W, '重みは変えない');
+  assert.strictEqual(r.T.length, 1); assert.strictEqual(r.T[0].length, 36);
+  const Pr = stageProbs(data, r.W, r.bias, r.T);
+  near(meanNll(data, Pr, late), r.refit.loss, '後半の損失', 1e-8);
+  assert.ok(meanNll(data, Pr, late) < meanNll(data, P0, late) - 0.02, '後半: ' + meanNll(data, Pr, late) + ' / 元 ' + meanNll(data, P0, late));
+  assert.ok(meanNll(data, Pr, early) > meanNll(data, P0, early) + 0.05, '前半は悪くなる（前半の表から離れた）');
+  const cNew = corrOf(ddAll(as6(r.T[0])), ddAll(NEW_T2[0])), cOld = corrOf(ddAll(as6(r.T[0])), ddAll(TRUTH[0].t2));
+  const cBase = corrOf(ddAll(as6(fit.T[0])), ddAll(NEW_T2[0]));
+  assert.ok(cNew > 0.9 && cNew > cOld + 0.3 && cNew > cBase + 0.1, '後半の表 ' + cNew.toFixed(2) + ' / 前半の表 ' + cOld.toFixed(2) + ' / 元の当てはめ ' + cBase.toFixed(2));
+  // 1 着（表なし・オフセット = コースの事前分布）にも使える。同じ重みなら定数項は変わらない（オフセットを入れ忘れると、事前分布の分だけずれる）
+  const d1 = tool.stageData(rows, 1);
+  const f1 = fitByCourse(d1, { l2: tool.FIT_L2, maxIter: 1500 });
+  const r1 = tool.refitTables(f1, d1, new Float64Array(d1.n).fill(1));
+  assert.deepStrictEqual(r1.T, []);
+  r1.bias.forEach((b, cc) => near(b, f1.bias[cc], '1 着・定数項 ' + cc, 2e-3));
+});
+// アプリの式（表 + 2 着の重み × 項目。定数項は one の重み）で、後半のレースの 2 着の −log p の平均。pick(i) = 数えるレース
+function lateNll2(order, mode, rows, pick) {
+  let s = 0, n = 0;
+  for (let i = 0; i < rows.n; i++) {
+    if (rows.d[i] !== T2_NEW || rows.sec[i] < 0 || rows.sec[i] === rows.win[i] || (pick && !pick(i))) continue;
+    const ci = rows.c[i * 6 + rows.win[i]], alt = [], u = [];
+    for (let b = 0; b < 6; b++) {
+      if (b === rows.win[i]) continue;
+      const cb = rows.c[i * 6 + b];
+      let v = order.t2[mode][ci][cb];
+      for (let k = 0; k < 4; k++) v += at(order.w2, mode, cb, k) * rows.X[(i * 6 + b) * 4 + k];
+      alt.push(b); u.push(v);
+    }
+    s -= Math.log(softmax(u)[alt.indexOf(rows.sec[i])]); n++;
+  }
+  return s / n;
+}
+t('--t2-half-life-years: 2 着の表と定数項だけを、新しいレースに寄せる（1 着・3 着と、2 着の重みは同じ）', () => {
+  const args = { files: [T2F], filesMorning: [T2M], from: '20200101', to: '20261231' };
+  const base = tool.runFitModel(args);
+  const logs = [];
+  const rt = tool.runFitModel(Object.assign({ t2HalfLifeYears: 0.5, log: (s) => logs.push(s) }, args));
+  assert.deepStrictEqual(rt.weights, base.weights, '1 着の重みは同じ');
+  for (const k of ['w3', 't3a', 't3b']) assert.deepStrictEqual(rt.order[k], base.order[k], k + ' は同じ');
+  // 2 着の重み: 変わるのは定数項（いつも 1 の項目 one の重み）だけ
+  const ONE = M_NAMES.indexOf('one');
+  let moved = 0;
+  for (const mode of [0, 1]) for (let cc = 0; cc < 6; cc++) for (let k = 0; k < 4; k++) {
+    if (k === ONE) moved = Math.max(moved, Math.abs(at(rt.order.w2, mode, cc, k) - at(base.order.w2, mode, cc, k)));
+    else assert.strictEqual(at(rt.order.w2, mode, cc, k), at(base.order.w2, mode, cc, k), '2 着の重み 組 ' + mode + ' コース ' + (cc + 1) + ' 項目 ' + k);
+  }
+  assert.ok(moved > 0.05, '定数項が動いていない: ' + moved);
+  assert.ok(tool.isOrderModel(rt.order, rt.dim));
+  // アプリの式（表 + 2 着の重み × 項目。定数項は one の重み）で、後半のレースの 2 着の損失を測る:
+  //   当てはめ直した方が良い / ログの損失（重み 0.5^12 の前半を含む）とほぼ同じ / 表は後半の表に寄る
+  const losses = logs.map((s) => /^ {5}表と定数項を当てはめ直した（半減期 0\.5 年）: 損失 (\d+\.\d{4})（\d+ 回）$/.exec(s)).filter(Boolean).map((m) => +m[1]);
+  assert.strictEqual(losses.length, 2, logs.join('\n'));
+  for (const [mode, file] of [[0, T2F], [1, T2M]]) {
+    const rows = tool.readModelRows([file], mode, '20200101', '20261231');
+    const nll = (order) => lateNll2(order, mode, rows);
+    const lr = nll(rt.order), lb = nll(base.order);
+    assert.ok(lr < lb - 0.02, '組 ' + mode + ': 当てはめ直し ' + lr + ' / 元 ' + lb);
+    near(lr, losses[mode], '組 ' + mode + ' のログの損失', 3e-4);
+    const c = corrOf(ddAll(rt.order.t2[mode]), ddAll(NEW_T2[mode]));
+    assert.ok(c > 0.85 && c > corrOf(ddAll(base.order.t2[mode]), ddAll(NEW_T2[mode])) + 0.1, '組 ' + mode + ' の表 ' + c.toFixed(2));
+  }
+  // 記録
+  assert.strictEqual(rt.info.t2HalfLifeYears, 0.5);
+  assert.strictEqual(base.info.t2HalfLifeYears, null); assert.strictEqual(MODEL.info.t2HalfLifeYears, null, '付けなければ当てはめ直さない');
+  assert.strictEqual(rt.info.halfLifeYears, null, '重み全体の半減期とは別');
+  // 使うレースを絞った時（keep = 偶数番目だけ）も、レースの重みは、そのレースの日付で引く（絞った後の並びの番号で引くと、
+  //   前半の重みが後半のレースに付いて、表が後半に寄らない）
+  const keep = (i) => i % 2 === 0;
+  const baseK = tool.runFitModel(Object.assign({ keep }, args)), rtK = tool.runFitModel(Object.assign({ keep, t2HalfLifeYears: 0.5 }, args));
+  for (const [mode, file] of [[0, T2F], [1, T2M]]) {
+    const rows = tool.readModelRows([file], mode, '20200101', '20261231');
+    const lr = lateNll2(rtK.order, mode, rows, keep), lb = lateNll2(baseK.order, mode, rows, keep);
+    assert.ok(lr < lb - 0.02, '絞った時・組 ' + mode + ': 当てはめ直し ' + lr + ' / 元 ' + lb);
+  }
+  // 半減期が長ければ、当てはめ直さない時とほぼ同じ（確率で比べる。表は行ごとの定数が決まらない）
+  const slow = tool.runFitModel(Object.assign({ t2HalfLifeYears: 1000 }, args));
+  for (const mode of [0, 1]) {
+    const dSlow = ddAll(slow.order.t2[mode]), dBase = ddAll(base.order.t2[mode]);
+    dSlow.forEach((v, i) => near(v, dBase[i], '半減期 1,000 年・組 ' + mode, 0.02));
+  }
+  assert.throws(() => tool.runFitModel(Object.assign({ t2HalfLifeYears: 0, maxIter: 3 }, args)), /半減期/);
+});
+
 console.log('[アプリのソースにする (emit)]');
 t('emitWeightsModule: 読み込むと、アプリの L2_INIT_WEIGHTS（同じ配列）に値が入り、ORDER_MODEL が置かれる', () => {
   const src = tool.emitWeightsModule(MODEL);
@@ -854,6 +1003,9 @@ t('emitWeightsModule: 読み込むと、アプリの L2_INIT_WEIGHTS（同じ配
   assert.ok(!src.includes('半減期'));
   const srcHl = tool.emitWeightsModule(Object.assign({}, MODEL, { info: Object.assign({}, MODEL.info, { halfLifeYears: 3 }) }));
   assert.ok(srcHl.includes('当てはめ: 20260101〜20261231（展示あり 5000・朝 5000 レース）。新しいレースを重く（半減期 3 年）。\n'));
+  const srcT2 = tool.emitWeightsModule(Object.assign({}, MODEL, { info: Object.assign({}, MODEL.info, { halfLifeYears: 3, t2HalfLifeYears: 1 }) }));
+  assert.ok(srcT2.includes('新しいレースを重く（半減期 3 年）。2 着の表と定数項は、重みを固めて、もっと新しいレースに寄せて当てはめ直した（半減期 1 年）。\n'));
+  assert.ok(!srcHl.includes('2 着の表と定数項は'));
   const r3 = (v) => { const x = Math.round(v * 1000) / 1000; return Object.is(x, -0) ? 0 : x; };
   // アプリと同じ順: 先に空の配列があり（assets/app.js）、あとからこのファイルが値を入れる。
   //   アプリでは、このファイルは関数の中に包まれて読み込まれる（build が IIFE にする）ので、ここでも包む
@@ -893,6 +1045,8 @@ t('アプリに入っている重み (src/analysis/l2_weights.js) は、この�
   assert.ok(/^\/\/ 自動生成: scripts\/fit_l2_weights\.mjs emit。手で直さない/.test(src));
   assert.ok(src.includes('先頭 ' + HEAD + ' 個 + 12 組（展示あり × コース 1〜6、朝 × コース 1〜6）× ' + NB + ' 項目 = ' + DIM + ' 個'), '重みの数の説明');
   assert.ok(/当てはめ: \d{8}〜\d{8}（展示あり \d+・朝 \d+ レース）。新しいレースを重く（半減期 3 年）。/.test(src), '当てはめの期間とレース数・半減期');
+  // 2 着の表は、直近に寄せて当てはめ直したもの（2026-12-04。--t2-half-life-years 1。付け忘れると 2 着の見すぎが戻る）
+  assert.ok(src.includes('2 着の表と定数項は、重みを固めて、もっと新しいレースに寄せて当てはめ直した（半減期 1 年）。'), '2 着の表の当てはめ直し');
   const ctx = vm.createContext({ L2_INIT_WEIGHTS: [] });
   ctx.globalThis = ctx;
   vm.runInContext('(function () {' + src + '\n})();', ctx);
@@ -959,6 +1113,11 @@ t('引数: --handbook は <YYYYMMDD>:<json>。集計・重み・朝・ファイ�
   assert.strictEqual(tool.parseArgs(['fit-model', '--half-life-years', '1.5']).halfLifeYears, 1.5);
   for (const bad of ['0', '-2', 'x']) assert.throws(() => tool.parseArgs(['fit-model', '--half-life-years', bad]), /--half-life-years は正の数/);
   assert.throws(() => tool.parseArgs(['fit-model', '--half-life-years']), /--half-life-years は正の数/);
+  assert.strictEqual(b.t2HalfLifeYears, undefined);
+  assert.strictEqual(tool.parseArgs(['fit-model', '--t2-half-life-years', '1']).t2HalfLifeYears, 1);
+  assert.strictEqual(tool.parseArgs(['fit-model', '--t2-half-life-years', '0.5']).t2HalfLifeYears, 0.5);
+  for (const bad of ['0', '-1', 'x']) assert.throws(() => tool.parseArgs(['fit-model', '--t2-half-life-years', bad]), /--t2-half-life-years は正の数/);
+  assert.throws(() => tool.parseArgs(['fit-model', '--t2-half-life-years']), /--t2-half-life-years は正の数/);
   const c = tool.parseArgs(['features', '--order', 'm.json', '--no-order']);
   assert.strictEqual(c.orderFile, 'm.json'); assert.strictEqual(c.noOrder, true);
   assert.throws(() => tool.parseArgs(['features', '--handbook', 'a.json']), /--handbook/);
@@ -1007,6 +1166,22 @@ t('コマンド: features（展示あり・朝）→ fit-model → emit → そ�
   assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'model_hl.json'), 'utf8')).info.halfLifeYears, 3);
   assert.ok(fs.readFileSync(path.join(dir, 'hl.js'), 'utf8').includes('新しいレースを重く（半減期 3 年）'));
   assert.ok(!fs.readFileSync(js, 'utf8').includes('半減期'));
+  assert.strictEqual(m.info.t2HalfLifeYears, null); assert.strictEqual(mh.info.t2HalfLifeYears, null);
+  // --t2-half-life-years: 2 着の表を当てはめ直す。記録に残り、emit の見出しに出る。1 着・3 着の重みは変わらない
+  let mt;
+  const tlog = [];
+  quietly(() => {
+    mt = tool.main(['fit-model', '--in', full, '--in-morning', morning, '--from', '20260801', '--to', '20260804', '--half-life-years', '3', '--t2-half-life-years', '0.01', '--save', path.join(dir, 'model_t2.json')]);
+    tool.main(['emit', '--model', path.join(dir, 'model_t2.json'), '--out', path.join(dir, 't2.js')]);
+  }, tlog);
+  assert.strictEqual(mt.info.t2HalfLifeYears, 0.01);
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'model_t2.json'), 'utf8')).info.t2HalfLifeYears, 0.01);
+  assert.ok(fs.readFileSync(path.join(dir, 't2.js'), 'utf8').includes('新しいレースを重く（半減期 3 年）。2 着の表と定数項は、重みを固めて、もっと新しいレースに寄せて当てはめ直した（半減期 0.01 年）。'));
+  assert.ok(!fs.readFileSync(path.join(dir, 'hl.js'), 'utf8').includes('2 着の表と定数項は'));
+  assert.strictEqual(tlog.filter((s) => /表と定数項を当てはめ直した（半減期 0\.01 年）: 損失 /.test(s)).length, 2, tlog.join('\n'));
+  assert.deepStrictEqual(mt.weights, mh.weights); assert.deepStrictEqual(mt.order.w3, mh.order.w3);
+  assert.deepStrictEqual(mt.order.t3a, mh.order.t3a); assert.deepStrictEqual(mt.order.t3b, mh.order.t3b);
+  assert.notDeepStrictEqual(mt.order.t2, mh.order.t2, '2 着の表が当てはめ直されていない');
   const saved = JSON.parse(fs.readFileSync(model, 'utf8'));
   assert.strictEqual(saved.weights.length, DIM); assert.ok(tool.isOrderModel(saved.order, DIM));
   assert.deepStrictEqual(saved.names, RUN.features);
