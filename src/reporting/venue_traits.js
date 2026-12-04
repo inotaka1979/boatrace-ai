@@ -5,8 +5,11 @@
 //   場のレース一覧の見出し（#racesTitle）の下に出す。
 //
 //   - たたんだ状態: 1〜2 行（インの強さ・1 コース 1 着率と順位・風の吹きやすさ）
-//   - 「くわしく」で開く: コース別（1 着率・2 連対率・3 連対率）/ 決まり手 / 季節 / 万舟率・枠なり率 /
+//   - 「くわしく」で開く: コース別（1 着率・2 連対率・3 連対率）/ 決まり手 / 1 コースが負けた時 / 季節 / 万舟率・枠なり率 /
 //     風（吹きやすさ・向き・風ごとの 1 コース 1 着率・全国の傾向）/ 水面
+//   - 1 コースが負けた時（2026-12-04。利用者の依頼「朝調べた情報も場ごとにして場の特徴に追加して」）: 勝つコース /
+//     1 コースの艇の 2 着・3 着 / 多い勝ち方とその時の 2 着 / 多い 3 連単（コースの並び）/ 3 連単の配当の中央値。
+//     集計の lose1 欄（月に 1 回の作り直しで入る。無いデータの時は、この欄を出さない）
 //
 // 風の数字は「レース番号と季節の違いをそろえ、全国の傾向へ寄せた推定」。場ごとの素の集計は標本が少なく、
 //   検証期間では全国共通の値より当たらなかった（docs/history/2026-11-5.md の「場の特徴」の節）。
@@ -15,7 +18,7 @@
 //   見出しは場を開くたび・定期更新のたびに書き直されるので、開閉の状態は globalThis._vtOpen に持つ。
 //   データは外から来る JSON なので、数値は数値であることを確かめてから出し、文字列は決まった値だけを出す。
 //
-// Public: _venueTraitsHtml / _vtRefresh / _vtToggle / _vtLead / _vtInLabel / _vtWindRows
+// Public: _venueTraitsHtml / _vtRefresh / _vtToggle / _vtLead / _vtInLabel / _vtWindRows / _vtLoseHtml
 
 /* global boatBadge, STADIUMS, ACTION_HANDLERS, currentStadium */
 'use strict';
@@ -24,6 +27,7 @@ var VT_DIR_JA = { tail: '追い風', head: '向かい風', right: '右横風', l
 var VT_DIRS = ['tail', 'head', 'right', 'left'];
 var VT_SPEED_JA = { 34: '3〜4m', 5: '5m以上' };
 var VT_KIMARITE = ['逃げ', '差し', 'まくり', 'まくり差し']; // data の並びの先頭 4 つ（抜き・恵まれは出さない）
+var VT_KIMARITE6 = ['逃げ', '差し', 'まくり', 'まくり差し', '抜き', '恵まれ']; // 決まり手の番号 1〜6
 var VT_SEASONS = ['春', '夏', '秋', '冬'];
 var VT_WATER = ['淡水', '海水', '汽水'];
 var VT_MINUS = '−';
@@ -139,6 +143,95 @@ function _vtKimariteHtml(v, nat) {
   h += '</tr>' + _vtRow('この場', k, 4, nk, 2);
   if (nk) h += _vtRow('全国', nk, 4, null, 0, 'vt-nat');
   return h + '</table></div>';
+}
+
+// 1 コースが負けた時（2026-12-04）。lose1 = { win: [2〜6 コース], c1: [2 着, 3 着], pat: [{c, k, p, s: [[コース, 割合]…]}],
+//   tri: [['2-1-3', 割合]…], pay: [1 コースが勝った時, 負けた時] }。割合は、1 コースが負けたレースの中での値（%）
+function _vtCourseOk(c, lo) {
+  return c !== null && c === Math.round(c) && c >= lo && c <= 6;
+}
+
+function _vtLoseHtml(v, nat) {
+  var L = v && v.lose1 && typeof v.lose1 === 'object' ? v.lose1 : null;
+  var w = L ? _vtArr(L.win, 5) : null;
+  if (!w) return '';
+  var NL = nat && nat.lose1 && typeof nat.lose1 === 'object' ? nat.lose1 : null;
+  var c1 = _vtNum(v.win[0]);
+  var h =
+    '<div class="vt-h">1コースが負けた時' +
+    (c1 !== null && c1 <= 100 ? '（全レースの ' + Math.round(100 - c1) + '%）' : '') +
+    '</div>';
+  // 勝つコース
+  var nw = NL ? _vtArr(NL.win, 5) : null;
+  h += '<div class="vt-h2">勝つコース（%）</div><div class="vt-scroll"><table class="vt-t"><tr><th></th>';
+  for (var c = 2; c <= 6; c++) h += '<th>' + _vtBadge(c) + '</th>';
+  h += '</tr>' + _vtRow('この場', w, 5, nw, 2);
+  if (nw) h += _vtRow('全国', nw, 5, null, 0, 'vt-nat');
+  h += '</table></div>';
+  // 1 コースの艇の着
+  var p2 = _vtArr(L.c1, 2);
+  if (p2 && _vtNum(p2[0]) !== null && _vtNum(p2[1]) !== null) {
+    var n2 = NL ? _vtArr(NL.c1, 2) : null;
+    h += '<div>1コースの艇は 2着 <b>' + _vtFix(p2[0]) + '%</b>・3着 <b>' + _vtFix(p2[1]) + '%</b>';
+    if (n2 && _vtNum(n2[0]) !== null && _vtNum(n2[1]) !== null)
+      h += '（全国 ' + _vtFix(n2[0]) + '%・' + _vtFix(n2[1]) + '%）';
+    h += '</div>';
+  }
+  // 多い勝ち方と、その時の 2 着
+  var rows = '';
+  (Array.isArray(L.pat) ? L.pat : []).forEach(function (p) {
+    if (!p || typeof p !== 'object') return;
+    var pc = _vtNum(p.c);
+    var pk = _vtNum(p.k);
+    var pp = _vtNum(p.p);
+    if (!_vtCourseOk(pc, 2) || !(pk !== null && pk === Math.round(pk) && pk >= 1 && pk <= 6) || pp === null) return;
+    var sec = [];
+    (Array.isArray(p.s) ? p.s : []).forEach(function (x) {
+      var sc = Array.isArray(x) ? _vtNum(x[0]) : null;
+      var sp = Array.isArray(x) ? _vtNum(x[1]) : null;
+      if (_vtCourseOk(sc, 1) && sc !== pc && sp !== null && sec.length < 2)
+        sec.push(_vtBadge(sc) + ' ' + Math.round(sp) + '%');
+    });
+    rows +=
+      '<tr><th>' +
+      _vtBadge(pc) +
+      ' ' +
+      VT_KIMARITE6[pk - 1] +
+      '</th><td>' +
+      _vtFix(pp) +
+      '%</td><td>' +
+      (sec.length ? sec.join('・') : '—') +
+      '</td></tr>';
+  });
+  if (rows)
+    h +=
+      '<div class="vt-h2">多い勝ち方と、その時の2着</div><div class="vt-scroll"><table class="vt-t">' +
+      '<tr><th>勝ち方</th><th>割合</th><th>2着に多い</th></tr>' +
+      rows +
+      '</table></div>';
+  // 多い 3 連単（コースの並び）
+  var tris = [];
+  (Array.isArray(L.tri) ? L.tri : []).forEach(function (x) {
+    var combo = Array.isArray(x) && typeof x[0] === 'string' && /^[1-6]-[1-6]-[1-6]$/.test(x[0]) ? x[0] : null;
+    var tp = Array.isArray(x) ? _vtNum(x[1]) : null;
+    if (combo && tp !== null && tris.length < 3) tris.push('<b>' + combo + '</b> ' + _vtFix(tp) + '%');
+  });
+  if (tris.length) h += '<div>多い3連単: ' + tris.join('・') + '</div>';
+  // 配当の中央値
+  var pay = _vtArr(L.pay, 2);
+  var pw = pay ? _vtNum(pay[0]) : null;
+  var pl = pay ? _vtNum(pay[1]) : null;
+  if (pw !== null && pl !== null && pw > 0 && pl > 0)
+    h +=
+      '<div>3連単の配当（中央値）: 1コースが勝つと <b>' +
+      _vtInt(pw) +
+      '円</b>・負けると <b>' +
+      _vtInt(pl) +
+      '円</b></div>';
+  h +=
+    '<div class="vt-note">コースは実際の進入で数えています（艇番ではありません）。割合は、1コースが負けたレースの中での値。' +
+    '勝ち方は、3年で100レース以上あるものだけ。</div>';
+  return h;
 }
 
 function _vtSeasonHtml(v, nat) {
@@ -329,6 +422,7 @@ function _venueTraitsHtml(sid) {
     '>' +
     _vtCourseHtml(d.v, d.nat) +
     _vtKimariteHtml(d.v, d.nat) +
+    _vtLoseHtml(d.v, d.nat) +
     _vtSeasonHtml(d.v, d.nat) +
     _vtRoughHtml(d.v, d.nat) +
     _vtWindHtml(d.v, d.nat) +
@@ -373,3 +467,4 @@ globalThis._vtToggle = _vtToggle;
 globalThis._vtLead = _vtLead;
 globalThis._vtInLabel = _vtInLabel;
 globalThis._vtWindRows = _vtWindRows;
+globalThis._vtLoseHtml = _vtLoseHtml;

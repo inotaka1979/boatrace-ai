@@ -1169,6 +1169,7 @@
   var VT_DIRS = ["tail", "head", "right", "left"];
   var VT_SPEED_JA = { 34: "3\u301C4m", 5: "5m\u4EE5\u4E0A" };
   var VT_KIMARITE = ["\u9003\u3052", "\u5DEE\u3057", "\u307E\u304F\u308A", "\u307E\u304F\u308A\u5DEE\u3057"];
+  var VT_KIMARITE6 = ["\u9003\u3052", "\u5DEE\u3057", "\u307E\u304F\u308A", "\u307E\u304F\u308A\u5DEE\u3057", "\u629C\u304D", "\u6075\u307E\u308C"];
   var VT_SEASONS = ["\u6625", "\u590F", "\u79CB", "\u51AC"];
   var VT_WATER = ["\u6DE1\u6C34", "\u6D77\u6C34", "\u6C7D\u6C34"];
   var VT_MINUS = "\u2212";
@@ -1257,6 +1258,63 @@
     h += "</tr>" + _vtRow("\u3053\u306E\u5834", k, 4, nk, 2);
     if (nk) h += _vtRow("\u5168\u56FD", nk, 4, null, 0, "vt-nat");
     return h + "</table></div>";
+  }
+  function _vtCourseOk(c, lo) {
+    return c !== null && c === Math.round(c) && c >= lo && c <= 6;
+  }
+  function _vtLoseHtml(v, nat) {
+    var L = v && v.lose1 && typeof v.lose1 === "object" ? v.lose1 : null;
+    var w = L ? _vtArr(L.win, 5) : null;
+    if (!w) return "";
+    var NL = nat && nat.lose1 && typeof nat.lose1 === "object" ? nat.lose1 : null;
+    var c1 = _vtNum(v.win[0]);
+    var h = '<div class="vt-h">1\u30B3\u30FC\u30B9\u304C\u8CA0\u3051\u305F\u6642' + (c1 !== null && c1 <= 100 ? "\uFF08\u5168\u30EC\u30FC\u30B9\u306E " + Math.round(100 - c1) + "%\uFF09" : "") + "</div>";
+    var nw = NL ? _vtArr(NL.win, 5) : null;
+    h += '<div class="vt-h2">\u52DD\u3064\u30B3\u30FC\u30B9\uFF08%\uFF09</div><div class="vt-scroll"><table class="vt-t"><tr><th></th>';
+    for (var c = 2; c <= 6; c++) h += "<th>" + _vtBadge(c) + "</th>";
+    h += "</tr>" + _vtRow("\u3053\u306E\u5834", w, 5, nw, 2);
+    if (nw) h += _vtRow("\u5168\u56FD", nw, 5, null, 0, "vt-nat");
+    h += "</table></div>";
+    var p2 = _vtArr(L.c1, 2);
+    if (p2 && _vtNum(p2[0]) !== null && _vtNum(p2[1]) !== null) {
+      var n2 = NL ? _vtArr(NL.c1, 2) : null;
+      h += "<div>1\u30B3\u30FC\u30B9\u306E\u8247\u306F 2\u7740 <b>" + _vtFix(p2[0]) + "%</b>\u30FB3\u7740 <b>" + _vtFix(p2[1]) + "%</b>";
+      if (n2 && _vtNum(n2[0]) !== null && _vtNum(n2[1]) !== null)
+        h += "\uFF08\u5168\u56FD " + _vtFix(n2[0]) + "%\u30FB" + _vtFix(n2[1]) + "%\uFF09";
+      h += "</div>";
+    }
+    var rows = "";
+    (Array.isArray(L.pat) ? L.pat : []).forEach(function(p) {
+      if (!p || typeof p !== "object") return;
+      var pc = _vtNum(p.c);
+      var pk = _vtNum(p.k);
+      var pp = _vtNum(p.p);
+      if (!_vtCourseOk(pc, 2) || !(pk !== null && pk === Math.round(pk) && pk >= 1 && pk <= 6) || pp === null) return;
+      var sec = [];
+      (Array.isArray(p.s) ? p.s : []).forEach(function(x) {
+        var sc = Array.isArray(x) ? _vtNum(x[0]) : null;
+        var sp = Array.isArray(x) ? _vtNum(x[1]) : null;
+        if (_vtCourseOk(sc, 1) && sc !== pc && sp !== null && sec.length < 2)
+          sec.push(_vtBadge(sc) + " " + Math.round(sp) + "%");
+      });
+      rows += "<tr><th>" + _vtBadge(pc) + " " + VT_KIMARITE6[pk - 1] + "</th><td>" + _vtFix(pp) + "%</td><td>" + (sec.length ? sec.join("\u30FB") : "\u2014") + "</td></tr>";
+    });
+    if (rows)
+      h += '<div class="vt-h2">\u591A\u3044\u52DD\u3061\u65B9\u3068\u3001\u305D\u306E\u6642\u306E2\u7740</div><div class="vt-scroll"><table class="vt-t"><tr><th>\u52DD\u3061\u65B9</th><th>\u5272\u5408</th><th>2\u7740\u306B\u591A\u3044</th></tr>' + rows + "</table></div>";
+    var tris = [];
+    (Array.isArray(L.tri) ? L.tri : []).forEach(function(x) {
+      var combo = Array.isArray(x) && typeof x[0] === "string" && /^[1-6]-[1-6]-[1-6]$/.test(x[0]) ? x[0] : null;
+      var tp = Array.isArray(x) ? _vtNum(x[1]) : null;
+      if (combo && tp !== null && tris.length < 3) tris.push("<b>" + combo + "</b> " + _vtFix(tp) + "%");
+    });
+    if (tris.length) h += "<div>\u591A\u30443\u9023\u5358: " + tris.join("\u30FB") + "</div>";
+    var pay = _vtArr(L.pay, 2);
+    var pw = pay ? _vtNum(pay[0]) : null;
+    var pl = pay ? _vtNum(pay[1]) : null;
+    if (pw !== null && pl !== null && pw > 0 && pl > 0)
+      h += "<div>3\u9023\u5358\u306E\u914D\u5F53\uFF08\u4E2D\u592E\u5024\uFF09: 1\u30B3\u30FC\u30B9\u304C\u52DD\u3064\u3068 <b>" + _vtInt(pw) + "\u5186</b>\u30FB\u8CA0\u3051\u308B\u3068 <b>" + _vtInt(pl) + "\u5186</b></div>";
+    h += '<div class="vt-note">\u30B3\u30FC\u30B9\u306F\u5B9F\u969B\u306E\u9032\u5165\u3067\u6570\u3048\u3066\u3044\u307E\u3059\uFF08\u8247\u756A\u3067\u306F\u3042\u308A\u307E\u305B\u3093\uFF09\u3002\u5272\u5408\u306F\u30011\u30B3\u30FC\u30B9\u304C\u8CA0\u3051\u305F\u30EC\u30FC\u30B9\u306E\u4E2D\u3067\u306E\u5024\u3002\u52DD\u3061\u65B9\u306F\u30013\u5E74\u3067100\u30EC\u30FC\u30B9\u4EE5\u4E0A\u3042\u308B\u3082\u306E\u3060\u3051\u3002</div>';
+    return h;
   }
   function _vtSeasonHtml(v, nat) {
     var s = _vtArr(v.season, 4);
@@ -1382,7 +1440,7 @@
     }
     var open = globalThis._vtOpen === true;
     var name = typeof STADIUMS !== "undefined" && STADIUMS[d.sid] || "";
-    return '<div class="vt"><button type="button" class="vt-head" id="vtHead" data-action="vtToggle" aria-expanded="' + (open ? "true" : "false") + '" aria-controls="vtBody"><span class="vt-lead"><span class="vt-tag">\u5834\u306E\u7279\u5FB4</span>' + _vtLead(d.v, d.nat) + '</span><span class="vt-more" id="vtMore">' + (open ? "\u9589\u3058\u308B \u25B4" : "\u304F\u308F\u3057\u304F \u25BE") + '</span></button><div class="vt-body" id="vtBody" role="region" aria-label="' + name + '\u306E\u7279\u5FB4"' + (open ? "" : " hidden") + ">" + _vtCourseHtml(d.v, d.nat) + _vtKimariteHtml(d.v, d.nat) + _vtSeasonHtml(d.v, d.nat) + _vtRoughHtml(d.v, d.nat) + _vtWindHtml(d.v, d.nat) + _vtFootHtml(d) + "</div></div>";
+    return '<div class="vt"><button type="button" class="vt-head" id="vtHead" data-action="vtToggle" aria-expanded="' + (open ? "true" : "false") + '" aria-controls="vtBody"><span class="vt-lead"><span class="vt-tag">\u5834\u306E\u7279\u5FB4</span>' + _vtLead(d.v, d.nat) + '</span><span class="vt-more" id="vtMore">' + (open ? "\u9589\u3058\u308B \u25B4" : "\u304F\u308F\u3057\u304F \u25BE") + '</span></button><div class="vt-body" id="vtBody" role="region" aria-label="' + name + '\u306E\u7279\u5FB4"' + (open ? "" : " hidden") + ">" + _vtCourseHtml(d.v, d.nat) + _vtKimariteHtml(d.v, d.nat) + _vtLoseHtml(d.v, d.nat) + _vtSeasonHtml(d.v, d.nat) + _vtRoughHtml(d.v, d.nat) + _vtWindHtml(d.v, d.nat) + _vtFootHtml(d) + "</div></div>";
   }
   function _vtRefresh() {
     if (typeof document === "undefined") return;
@@ -1414,6 +1472,7 @@
   globalThis._vtLead = _vtLead;
   globalThis._vtInLabel = _vtInLabel;
   globalThis._vtWindRows = _vtWindRows;
+  globalThis._vtLoseHtml = _vtLoseHtml;
 })();
 
 /* BUILD:REPORTING_VENUE_TRAITS:END */

@@ -16,7 +16,11 @@
 
 集計するもの（場ごと・全国）:
   コース別の 1 着率・2 連対率・3 連対率 / 決まり手 / 万舟率 / 枠なり率 / 季節ごとの 1 コース 1 着率 /
-  風の吹き方（3m 以上・5m 以上の割合、向き）/ 風による 1 コース 1 着率の変化
+  風の吹き方（3m 以上・5m 以上の割合、向き）/ 風による 1 コース 1 着率の変化 /
+  1 コースが負けた時（lose1。2026-12-04）: 勝つコース・1 コースの艇の 2 着と 3 着・多い勝ち方（勝ったコース × 決まり手）と
+  その時の 2 着・多い 3 連単（コースの並び）・3 連単の配当の中央値（1 コースが勝った時 / 負けた時）
+  （利用者の依頼「朝調べた情報も場ごとにして場の特徴に追加して」。全国の数字は docs/history/2026-12-2.md の
+  「1 コースが負ける時に、どの艇が絡むか」）
 
 風による変化の出し方（docs/history/2026-11-5.md の「場の特徴」の節に検証の結果）:
   - 風の強い日と弱い日では、レース番号（番組）と季節の構成が違う（1 コース 1 着率は 1R 59% → 3R 46% → 12R 71%）。
@@ -83,6 +87,9 @@ MAN_YEN = 10000       # 万舟 = 3 連単 1 万円以上
 MIN_DAYS_RATIO = 0.97  # 取れた日がこれ未満なら書かない
 MIN_VENUE_RACES = 1500  # どの場もこれ以上のレースが要る（3 年で 1 場 6,000〜7,500）
 SHRINK_RATIO = 0.9    # 前回の総レース数のこの割合を下回る結果では上書きしない
+LOSE_PATS = 4         # 1 コースが負けた時の「多い勝ち方」を出す数
+LOSE_PAT_MIN_N = 100  # 勝ち方を出す最少レース数（3 年で 100）。2 着の割合が ±5 ポイントほどに収まる
+LOSE_TRIS = 3         # 1 コースが負けた時の「多い 3 連単」を出す数
 
 
 # ───────────────────────── 風の区分 ─────────────────────────
@@ -229,7 +236,8 @@ def load_history(cache, start, end):
 def read_race(x):
     """控えの 1 行 → 集計用の値。成立していないレース（6 艇そろわない・1 着が 1 艇でない）は None。
 
-    返す: {'s','r','d','se','win','place': {コース: 着順}, 'waku': 枠なりか, 'bucket', 'w', 'wdir', 'k', 'p3'}
+    返す: {'s','r','d','se','win','place': {コース: 着順}, 'waku': 枠なりか, 'sec','thi': 2 着・3 着のコース,
+           'bucket', 'w', 'wdir', 'k', 'p3'}
     """
     s, r, d = x.get("s"), x.get("r"), x.get("d")
     if not (isinstance(s, int) and 1 <= s <= 24 and isinstance(r, int) and 1 <= r <= 12):
@@ -253,11 +261,15 @@ def read_race(x):
     winners = [c for c, pl in place.items() if pl == 1]
     if len(winners) != 1:
         return None                        # 不成立・同着
+    seconds = [c for c, pl in place.items() if pl == 2]
+    thirds = [c for c, pl in place.items() if pl == 3]
     w = x.get("w")
     k = x.get("k")
     p3 = x.get("p3")
     return {
         "s": s, "r": r, "d": d, "se": season_idx(d), "win": winners[0], "place": place, "waku": waku,
+        # 2 着・3 着のコース（同着・着順の無いレースは None）
+        "sec": seconds[0] if len(seconds) == 1 else None, "thi": thirds[0] if len(thirds) == 1 else None,
         "bucket": wind_bucket(w, x.get("wd")), "w": w if isinstance(w, (int, float)) else None,
         "wdir": wind_dir(x.get("wd")), "k": k if isinstance(k, int) and 1 <= k <= 6 else None,
         "p3": p3 if isinstance(p3, (int, float)) and p3 > 0 else None,
@@ -291,6 +303,15 @@ class Tally:
         self.calm_win = [0] * 6
         self.bucket_n = {}
         self.cells = {}                    # (レース番号, 季節, 風の区分) → [n, 1c, 2c, 3c, 4c, 5c, 6c が 1 着の数]
+        # 1 コースが負けた時（2026-12-04）
+        self.l_n = 0                       # 1 コースが負けたレース
+        self.l_win = [0] * 6               # その時に勝ったコース
+        self.l_c1 = [0, 0]                 # 1 コースの艇が 2 着・3 着
+        self.l_k = 0                       # 決まり手の分かるレース
+        self.l_pat = {}                    # (勝ったコース, 決まり手) → [数, 2 着のコース別の数 ×6, 2 着の分かる数]
+        self.l_tri_n = 0                   # 2・3 着まで分かるレース
+        self.l_tri = {}                    # (1 着, 2 着, 3 着のコース) → 数
+        self.pay = ([], [])                # 3 連単の払戻（1 コースが勝った時 / 負けた時）
 
     def add(self, x):
         self.n += 1
@@ -334,6 +355,32 @@ class Tally:
         cell = self.cells.setdefault((x["r"], se, b), [0] * 7)
         cell[0] += 1
         cell[win] += 1
+        if x["p3"] is not None:
+            self.pay[0 if win == 1 else 1].append(x["p3"])
+        if win != 1:
+            self.add_lose1(x)
+
+    def add_lose1(self, x):
+        """1 コースが負けたレース。2 着・3 着は read_race の sec / thi（同着・着順なしは None = 数えない）。"""
+        win, sec, thi = x["win"], x.get("sec"), x.get("thi")
+        self.l_n += 1
+        self.l_win[win - 1] += 1
+        c1 = x["place"].get(1)
+        if c1 == 2:
+            self.l_c1[0] += 1
+        elif c1 == 3:
+            self.l_c1[1] += 1
+        if x["k"] is not None:
+            self.l_k += 1
+            pat = self.l_pat.setdefault((win, x["k"]), [0, [0] * 6, 0])
+            pat[0] += 1
+            if sec is not None:
+                pat[1][sec - 1] += 1
+                pat[2] += 1
+        if sec is not None and thi is not None:
+            self.l_tri_n += 1
+            key = (win, sec, thi)
+            self.l_tri[key] = self.l_tri.get(key, 0) + 1
 
 
 def tally(races):
@@ -694,6 +741,44 @@ def _pcts(ks, n):
     return [_pct(k, n) for k in ks]
 
 
+def _median_yen(xs):
+    """払戻の中央値（10 円単位に丸める）。無ければ None。"""
+    if not xs:
+        return None
+    v = sorted(xs)
+    n = len(v)
+    m = v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2.0
+    return int(round(m / 10.0)) * 10
+
+
+def _lose1(t):
+    """1 コースが負けた時（2026-12-04）。割合の分母は、それぞれ数えられたレース（1 コースが負けたレースの中）。
+
+    win = 勝ったコース 2〜6 / c1 = 1 コースの艇が 2 着・3 着 / pat = 多い勝ち方（勝ったコース c × 決まり手 k。
+    p = 決まり手の分かるレースの中の割合・s = その時に 2 着が多いコース 2 つ [[コース, 割合]…]。まくりの時は、1 コースの
+    艇とすぐ外の艇が並ぶ場が多い）/ tri = 多い 3 連単（コースの並び）/ pay = 3 連単の配当の中央値（1 コースが勝った時・
+    負けた時。円）
+    """
+    if not t.l_n:
+        return None
+    pats = []
+    for (c, k), (n, sec, sec_n) in sorted(t.l_pat.items(), key=lambda kv: (-kv[1][0], kv[0])):
+        if len(pats) >= LOSE_PATS or n < LOSE_PAT_MIN_N:
+            break
+        order = sorted((i for i in range(6) if sec[i] > 0), key=lambda i: (-sec[i], i))[:2]
+        pats.append({"c": c, "k": k, "n": n, "p": _pct(n, t.l_k),
+                     "s": [[i + 1, _pct(sec[i], sec_n)] for i in order]})
+    tris = sorted(t.l_tri.items(), key=lambda kv: (-kv[1], kv[0]))[:LOSE_TRIS]
+    return {
+        "n": t.l_n,
+        "win": [_pct(t.l_win[c - 1], t.l_n) for c in range(2, 7)],
+        "c1": [_pct(t.l_c1[0], t.l_n), _pct(t.l_c1[1], t.l_n)],
+        "pat": pats,
+        "tri": [["%d-%d-%d" % key, _pct(cnt, t.l_tri_n)] for key, cnt in tris],
+        "pay": [_median_yen(t.pay[0]), _median_yen(t.pay[1])],
+    }
+
+
 def _base(t):
     dir_known = sum(t.dir3)
     return {
@@ -713,6 +798,7 @@ def _base(t):
             "calm_n": t.calm_n,                              # 弱い風（0〜2m）のレース数と、その時の 1 コース 1 着率
             "calm_c1": _pct(t.calm_win[0], t.calm_n),
         },
+        "lose1": _lose1(t),                                  # 1 コースが負けた時（2026-12-04）
     }
 
 
@@ -775,6 +861,11 @@ def problems(doc, prev=None):
         win = v.get("win") or []
         if len(win) != 6 or any(not isinstance(x, (int, float)) for x in win) or abs(sum(win) - 100.0) > 0.6:
             out.append(f"{sid}: コース別 1 着率の合計が 100% でない ({win})")
+        # 1 コースが負けた時（2026-12-04 に足した欄。前の版のファイルには無いので、ある時だけ確かめる）
+        if "lose1" in v:
+            lw = (v.get("lose1") or {}).get("win") or []
+            if len(lw) != 5 or any(not isinstance(x, (int, float)) for x in lw) or abs(sum(lw) - 100.0) > 0.6:
+                out.append(f"{sid}: 1 コースが負けた時の、勝ったコースの割合の合計が 100% でない ({lw})")
     out += score_problems(doc)
     races = (doc.get("period") or {}).get("races") or 0
     if prev:
