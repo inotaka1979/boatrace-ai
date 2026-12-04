@@ -11,7 +11,7 @@
 // 依存 (globalThis 経由): TUNING / _plackettLuceTrifectaProb / _plackettLuceExactaProb
 //
 // Public: selectBetsByEV / calcOddsDivergence / placeScores / buildTrifectaProbDist /
-//         buildExactaProbDist / _pickAnaCandidates / resolveBetMethod / generateBetsV2
+//         buildExactaProbDist / pickAnaBets・ANA_MIN_ODDS / resolveBetMethod / generateBetsV2
 
 'use strict';
 
@@ -292,29 +292,31 @@ function buildExactaProbDist(marks) {
   return dist;
 }
 
+// 🔥穴予想に使う組のオッズの下限（倍）。
+var ANA_MIN_ODDS = 15;
+
 /**
- * 高 EV 穴買い目を抽出（レースタイプ非依存、全レースで詳細画面に表示）
- * 主候補: オッズ ≥ minOdds かつ EV ≥ minEV
- * フォールバック: 主候補が無いときは オッズ ≥ minOddsLoose の中から EV 降順で topN
- *                （EV<1 でも候補を出して「穴予想0件」を回避）
- * @param {Array} marks - sorted marks (each {boat, prob})
- * @param {Object} oddsMap - { "1-2-3": odds, ... }
- * @param {Object} opts - { minOdds:30, minEV:1.0, minOddsLoose:15, topN:3 }
- * @returns {{primary:Array, fallback:Array}} EV 降順
+ * 🔥穴予想の組を選ぶ（2026-12-04）。predictRace の bets.ana（履歴・成績に入る）と、レース詳細の 🔥 の欄で同じ選び方にする。
+ * 推奨の 3 連単（opts.excludeCombos）を除いた組から:
+ *   - オッズがある時（oddsMap。呼ぶ側が 10 分以内のものだけ渡す）: オッズ ANA_MIN_ODDS 倍以上の組を、AI の確率の高い順に topN 点
+ *   - 無い時: 1 着が◎（marks[0]）でない組を、AI の確率の高い順に topN 点
+ * 2026-12-04 までは、オッズがある時は「30 倍以上かつ 確率 × オッズ（EV）≥ 1.0」を EV の高い順に選んでいた。当てはめに使っていない
+ *   1,574 レース（保存した締切前のオッズ）で、EV ≥ 1.0 の組はほぼ全レースにあり（1 レースに中央値 15 組）、選んだ組の EV
+ *   （中央値 1.75）は実際の回収率（約 0.8）より大きく出ていた（AI の確率が市場より高い組だけを選ぶので、AI が高く見すぎた組が
+ *   集まる）。同じレースで、15 倍以上を確率順に選ぶと 的中 2.4% → 7.1%・回収率 0.81 のまま（docs/history/2026-12-2.md）。
+ * B13 (2026-05-16): 推奨の買い目と同じ組は穴に入れない（「推奨と穴予想が同じになる」の報告）。
+ * @param {Array} marks - 確率の高い順の印（{boat, prob, …}。buildTrifectaProbDist に渡す）
+ * @param {Object|null} oddsMap - 3 連単のオッズ { "1-2-3": 倍, … }。古い・無い時は null
+ * @param {Object} opts - { topN:3, minOdds:ANA_MIN_ODDS, excludeCombos:[…] }
+ * @returns {{mode:string, picks:Array<{combo:string, prob:number, odds:(number|null)}>}} mode = 'odds' | 'ai'
  */
-function _pickAnaCandidates(marks, oddsMap, opts) {
-  if (!Array.isArray(marks) || marks.length < 3 || !oddsMap || typeof oddsMap !== 'object') {
-    return { primary: [], fallback: [] };
-  }
+function pickAnaBets(marks, oddsMap, opts) {
   var o = opts || {};
-  var minOdds = o.minOdds != null ? o.minOdds : 30;
-  var minEV = o.minEV != null ? o.minEV : 1.0;
-  var minOddsLoose = o.minOddsLoose != null ? o.minOddsLoose : 15;
   var topN = o.topN != null ? o.topN : 3;
-  // B13 (2026-05-16): 推奨買い目との重複を排除するための除外 set。
-  //   ユーザ報告「推奨と穴予想が同じになる」現象は、prob×odds が両方とも高い
-  //   combo (例 1-2-3 odds=35) が両方のリストに出ることが原因。
-  //   exclude に含まれる combo は primary/fallback どちらにも入れない。
+  var minOdds = o.minOdds != null ? o.minOdds : ANA_MIN_ODDS;
+  var hasOdds = !!(oddsMap && typeof oddsMap === 'object' && Object.keys(oddsMap).length > 0);
+  var res = { mode: hasOdds ? 'odds' : 'ai', picks: [] };
+  if (!Array.isArray(marks) || marks.length < 3 || !(topN > 0)) return res;
   var excludeSet = {};
   if (Array.isArray(o.excludeCombos)) {
     o.excludeCombos.forEach(function (c) {
@@ -322,30 +324,27 @@ function _pickAnaCandidates(marks, oddsMap, opts) {
     });
   }
   var dist = buildTrifectaProbDist(marks);
-  var primary = [],
-    loose = [];
+  var top1 = String(marks[0].boat);
+  var cands = [];
   for (var combo in dist) {
     if (!Object.prototype.hasOwnProperty.call(dist, combo)) continue;
-    if (excludeSet[combo]) continue; // B13: 推奨と重複したら穴からは除外
-    var odds = oddsMap[combo];
-    if (odds == null) continue;
+    if (excludeSet[combo]) continue;
     var prob = dist[combo];
-    if (prob <= 0) continue;
-    var ev = prob * odds;
-    var pick = { combo: combo, prob: prob, odds: odds, ev: ev };
-    if (odds >= minOdds && ev >= minEV) primary.push(pick);
-    if (odds >= minOddsLoose) loose.push(pick);
+    if (!(prob > 0)) continue;
+    if (hasOdds) {
+      var odds = Number(oddsMap[combo]);
+      if (!(odds >= minOdds)) continue;
+      cands.push({ combo: combo, prob: prob, odds: odds });
+    } else {
+      if (combo.split('-')[0] === top1) continue;
+      cands.push({ combo: combo, prob: prob, odds: null });
+    }
   }
-  primary.sort(function (a, b) {
-    return b.ev - a.ev;
+  cands.sort(function (a, b) {
+    return b.prob - a.prob;
   });
-  loose.sort(function (a, b) {
-    return b.ev - a.ev;
-  });
-  return {
-    primary: primary.slice(0, topN),
-    fallback: loose.slice(0, topN),
-  };
+  res.picks = cands.slice(0, topN);
+  return res;
 }
 
 // 設定の「買い目方式」→ 実際に使う方式。「自動」(auto) は確率順（EV を使える時は EV）。
@@ -500,6 +499,7 @@ globalThis.calcOddsDivergence = calcOddsDivergence;
 globalThis.placeScores = placeScores;
 globalThis.buildTrifectaProbDist = buildTrifectaProbDist;
 globalThis.buildExactaProbDist = buildExactaProbDist;
-globalThis._pickAnaCandidates = _pickAnaCandidates;
+globalThis.pickAnaBets = pickAnaBets;
+globalThis.ANA_MIN_ODDS = ANA_MIN_ODDS;
 globalThis.resolveBetMethod = resolveBetMethod;
 globalThis.generateBetsV2 = generateBetsV2;

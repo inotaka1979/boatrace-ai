@@ -30,7 +30,7 @@
 ```
 index.html / manifest.json / sw.js / icon-*.png   アプリの殻・PWA・service worker
 assets/app.js                  ソース（src/** の部品が BUILD: の目印の間に注入される）
-assets/app-critical.min.js     起動に要る分（上限 100,000B）
+assets/app-critical.min.js     起動に要る分
 assets/app-rest.min.js         残り（critical の次に読む）。必要な時だけ読む分: app-rest-{detail,stats,racer}.min.js
 assets/worker.js / worker_predictor.js   予測用 Web Worker（worker_predictor.js は自動生成 + 学習だけ手書き）
 src/{utils,context,discovery,analysis,reporting,types}/   部品。discovery = 取得 / analysis = 計算 /
@@ -169,6 +169,7 @@ GitHub:
   - 一覧と詳細は、展示タイムが届くまで「番組表だけの予想」(`predictRaceProgram`) を出す。履歴への保存・お気に入り選手の印・
     「まもなく締切」の◎は、いつも `predictRace`。
 - 買い目: 3 連単 0〜12 点・2 連単 0〜10 点・穴 0〜6 点（0 = 買わない）。方式「自動」は確率順。オッズが 10 分より古い時は EV を使わない。
+  穴は推奨以外の 15 倍以上を確率順（オッズが無い・古い時は 1 着が◎以外。`pickAnaBets`）。
 - 選手: お気に入り（★。100 人まで）/ 選手タブ（お気に入り・本日の出走・検索）/ 選手詳細（プロフィール・今後の出場予定・
   過去 3 節・コース別・出走ログ・明日の出走）。出場予定と過去 3 節は Worker `/racer-proxy` が公式ページから取る。
 - 通知: お気に入り選手の出るレースの締切 N 分前。開いている間は画面の下に、閉じている間は Web Push で届く
@@ -179,8 +180,7 @@ GitHub:
   （`scripts/build_venue_traits.py`。月に 1 回）。同じ JSON の `score` が、予想の風の表の元。
 - 監視と自己復旧: sentinel（本体の `/health?strict=1` を 5 分毎に見て、失敗なら `/api/refresh-now`）、`worker-watchdog.yml`、
   `data-freshness-monitor.yml`、取得元に拒否された時の issue `source-blocked`、`data/_status.json`（取得の成否と応答時間）。
-- 予備の置き場: https://boatrace-oracle.inotaka1979.workers.dev（2026-11-29 朝の版。
-  作り方は `scripts/make_standby_site.py`、RUNBOOK §17.4）。
+- 予備の置き場: https://boatrace-oracle.inotaka1979.workers.dev（11/29 朝の版。RUNBOOK §17.4）。
 - 端末の保存 (localStorage。読み書きは `safeParse` / `safeSet`): `boatrace_history`（予想の履歴）、`_learned`（学習済みの控え）、
   `_racerDB` `_stadiumDB`、`_settings`、`_fav_racers` `_fav_notified` `_push`、`_platt` `_isotonic`、`_errors` `_diag`（ロゴを 5 回続けて押すと診断の画面）。
 
@@ -206,7 +206,7 @@ GitHub:
   登録すると定時に起動できる（任意・未登録）。`TRIGGER_SECRET` も任意。
 - 朝、上流が切り替わる前に GitHub が止まると、Worker は前の晩の番組表（raw）を読めない。
 - レース詳細の選手写真の `onerror`（属性のハンドラ）は CSP で動かず、写真の無い選手は灰色の枠が残る。
-- rest（約 231KB）・worker_predictor.js（約 203KB）・app-rest-detail（約 48KB）は、予算の警告を超えている。
+- rest・worker_predictor.js・app-rest-{detail,stats} は、予算の警告を超えている。
 - 安定板・進入固定の表示と、結果ページの気象は読んでいない。レース名は、通知の文面と選手ページに出していない。
 
 ## 8. 記録の場所

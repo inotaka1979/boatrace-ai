@@ -212,6 +212,10 @@ step "Bet count zero / exacta options" \
 step "Review quick wins (leak / EV settings / ana / TOP ROI)" \
      "node scripts/tests/test_review_quickwins.js"
 
+# 2026-12-04: 🔥穴予想の選び方（15 倍以上を確率順・古いオッズは使わない・保存と画面が同じ組・EV を出さない）
+step "Ana bets (odds >= 15 by probability / fresh odds only / same as detail view)" \
+     "node scripts/tests/test_ana_bets.js"
+
 # 2026-11-20: L1 確率変換の当てはめ / 校正の対象 / backtest の確率ベースライン
 step "L1 fit / calibration scope / backtest probability baselines" \
      "node scripts/tests/test_l1_calibration_fit.js"

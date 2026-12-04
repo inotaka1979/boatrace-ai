@@ -193,15 +193,14 @@
     }
     return dist;
   }
-  function _pickAnaCandidates(marks, oddsMap, opts) {
-    if (!Array.isArray(marks) || marks.length < 3 || !oddsMap || typeof oddsMap !== "object") {
-      return { primary: [], fallback: [] };
-    }
+  var ANA_MIN_ODDS = 15;
+  function pickAnaBets(marks, oddsMap, opts) {
     var o = opts || {};
-    var minOdds = o.minOdds != null ? o.minOdds : 30;
-    var minEV = o.minEV != null ? o.minEV : 1;
-    var minOddsLoose = o.minOddsLoose != null ? o.minOddsLoose : 15;
     var topN = o.topN != null ? o.topN : 3;
+    var minOdds = o.minOdds != null ? o.minOdds : ANA_MIN_ODDS;
+    var hasOdds = !!(oddsMap && typeof oddsMap === "object" && Object.keys(oddsMap).length > 0);
+    var res = { mode: hasOdds ? "odds" : "ai", picks: [] };
+    if (!Array.isArray(marks) || marks.length < 3 || !(topN > 0)) return res;
     var excludeSet = {};
     if (Array.isArray(o.excludeCombos)) {
       o.excludeCombos.forEach(function(c) {
@@ -209,29 +208,27 @@
       });
     }
     var dist = buildTrifectaProbDist(marks);
-    var primary = [], loose = [];
+    var top1 = String(marks[0].boat);
+    var cands = [];
     for (var combo in dist) {
       if (!Object.prototype.hasOwnProperty.call(dist, combo)) continue;
       if (excludeSet[combo]) continue;
-      var odds = oddsMap[combo];
-      if (odds == null) continue;
       var prob = dist[combo];
-      if (prob <= 0) continue;
-      var ev = prob * odds;
-      var pick = { combo, prob, odds, ev };
-      if (odds >= minOdds && ev >= minEV) primary.push(pick);
-      if (odds >= minOddsLoose) loose.push(pick);
+      if (!(prob > 0)) continue;
+      if (hasOdds) {
+        var odds = Number(oddsMap[combo]);
+        if (!(odds >= minOdds)) continue;
+        cands.push({ combo, prob, odds });
+      } else {
+        if (combo.split("-")[0] === top1) continue;
+        cands.push({ combo, prob, odds: null });
+      }
     }
-    primary.sort(function(a, b) {
-      return b.ev - a.ev;
+    cands.sort(function(a, b) {
+      return b.prob - a.prob;
     });
-    loose.sort(function(a, b) {
-      return b.ev - a.ev;
-    });
-    return {
-      primary: primary.slice(0, topN),
-      fallback: loose.slice(0, topN)
-    };
+    res.picks = cands.slice(0, topN);
+    return res;
   }
   function resolveBetMethod(method, evUsable) {
     if (method && method !== "auto") return method;
@@ -355,7 +352,8 @@
   globalThis.placeScores = placeScores;
   globalThis.buildTrifectaProbDist = buildTrifectaProbDist;
   globalThis.buildExactaProbDist = buildExactaProbDist;
-  globalThis._pickAnaCandidates = _pickAnaCandidates;
+  globalThis.pickAnaBets = pickAnaBets;
+  globalThis.ANA_MIN_ODDS = ANA_MIN_ODDS;
   globalThis.resolveBetMethod = resolveBetMethod;
   globalThis.generateBetsV2 = generateBetsV2;
 })();
@@ -6181,40 +6179,10 @@
       var excludeCombos = (bets.trifecta || []).map(function(t) {
         return t.combo;
       });
-      if (raceOddsForEV && raceOddsForEV.trifecta && Object.keys(raceOddsForEV.trifecta).length > 0) {
-        var anaRes = _pickAnaCandidates(marks, raceOddsForEV.trifecta, {
-          minOdds: 30,
-          minEV: 1,
-          minOddsLoose: 15,
-          topN: anaTopN,
-          excludeCombos
-        });
-        return anaRes.primary.map(function(p) {
-          return p.combo;
-        });
-      }
-      if (marks && marks.length >= 3) {
-        var dist = buildTrifectaProbDist(marks);
-        var top1Boat = marks[0].boat;
-        var excludeSet = {};
-        excludeCombos.forEach(function(c) {
-          if (c) excludeSet[String(c)] = true;
-        });
-        var cands = [];
-        for (var k in dist) {
-          if (!Object.prototype.hasOwnProperty.call(dist, k)) continue;
-          if (k.split("-")[0] === String(top1Boat)) continue;
-          if (excludeSet[k]) continue;
-          cands.push({ combo: k, prob: dist[k] });
-        }
-        cands.sort(function(a, b) {
-          return b.prob - a.prob;
-        });
-        return cands.slice(0, anaTopN).map(function(c) {
-          return c.combo;
-        });
-      }
-      return [];
+      var anaOdds = oddsFreshForEV && raceOddsForEV && raceOddsForEV.trifecta ? raceOddsForEV.trifecta : null;
+      return pickAnaBets(marks, anaOdds, { topN: anaTopN, excludeCombos }).picks.map(function(p) {
+        return p.combo;
+      });
     }();
     return bets;
   }

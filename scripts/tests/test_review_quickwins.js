@@ -4,7 +4,7 @@
  *   - 学習を DB 更新より先に行う / DB 適用済みのレースは学習しない（当該レースの着順が特徴量に混ざるリーク）
  *   - EV モードの KPI プリセットがユーザーの点数（0 点含む）と EV 閾値を緩めない
  *   - Kelly「0（均等配分）」が既定 0.25 に化けない / 設定画面の既定表示が実際の既定と一致
- *   - 🔥穴の買い目は EV≥1.0 の主候補だけ（EV<1 の代わり候補を買い目・履歴に入れない）
+ *   - 🔥穴の買い目は EV で選ばない（2026-12-04 から: 推奨を除いた 15 倍以上の組を確率順。くわしくは test_ana_bets.js）
  *   - BOX が全組数に満たないときは表示名でそれと分かる
  *   - 払戻の頭が「¥」（従来はバックスラッシュ）・組番を escape
  *   - escText が引用符も変換し、main と worker で同一
@@ -145,12 +145,16 @@ t('設定画面の Kelly 既定表示は 0.25（実際の既定）', () => {
 
 // ---------------------------------------------------------------------------
 console.log('[穴・BOX]');
-t('🔥穴の買い目は EV≥1.0 の主候補だけ', () => {
+// 2026-12-04: 以前は「EV≥1.0 の主候補だけ」。選んだ組の EV が実際の回収率より大きく出ていたので、確率順にした。
+t('🔥穴の買い目は EV で選ばない: 推奨を除いた 15 倍以上の組を確率の高い順', () => {
   const ctx = makeCtx();
   const b = predictWith(ctx, { evMode: false, betMethod: 'prob' });
   const tri = fx.odds.trifecta;
   const dist = ctx.buildTrifectaProbDist(b.marks);
-  b.ana.forEach((c) => assert.ok(dist[c] * tri[c] >= 1.0 - 1e-9, c + ' EV ' + (dist[c] * tri[c]).toFixed(2)));
+  const reco = new Set(b.trifecta.map((x) => x.combo));
+  const want = Object.keys(tri).filter((c) => tri[c] >= 15 && !reco.has(c) && dist[c] > 0).sort((x, y) => dist[y] - dist[x]).slice(0, 3);
+  assert.ok(want.length > 0, 'この fixture に候補が無い');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(b.ana)), want);
 });
 t('BOX の点数が全組数に満たなければ「上位N点」と表示', () => {
   const ctx = makeCtx();
