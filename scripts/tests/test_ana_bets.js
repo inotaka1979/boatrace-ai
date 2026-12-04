@@ -92,6 +92,10 @@ t('点数: 0 点は空・6 点は 6 点・印が 3 艇未満は空', () => {
   assert.strictEqual(ctx.pickAnaBets(MARKS, odds, { topN: 6 }).picks.length, 6);
   assert.strictEqual(ctx.pickAnaBets(MARKS, null, { topN: 6 }).picks.length, 6);
   assert.deepStrictEqual(plain(ctx.pickAnaBets(MARKS.slice(0, 2), odds, { topN: 3 }).picks), []);
+  // 印が無い（予想が作れなかった）時も、落ちずに空を返す
+  [[], null, undefined].forEach((m) => {
+    [odds, null].forEach((o) => assert.deepStrictEqual(plain(ctx.pickAnaBets(m, o, { topN: 3 }).picks), [], String(m)));
+  });
   assert.strictEqual(ctx.pickAnaBets(MARKS, odds).picks.length, 3, '既定は 3 点');
 });
 t('オッズの値: 文字列の数は数として読む・無い組や数でない値は選ばない', () => {
