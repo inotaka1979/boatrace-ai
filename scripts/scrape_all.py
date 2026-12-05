@@ -283,6 +283,22 @@ BACKFILL_MIN_BUDGET_SEC = 60
 FORM_TIMEOUT_SEC = 120
 
 
+# 2026-12-06: 選手・モーターの月別集計（aggregate_racer_stats.py）は、まだ畳んでいない日を上流の過去日で埋める
+#   （レース詳細の「12 か月」の欄。1 回 110 秒まで取り始め、最も遅くて約 150 秒）。job の予算の残りが
+#   AGG_BACKFILL_MIN_LEFT_SEC より少ない時は取りに行かず（--no-backfill。手元の日を畳むだけで数秒）、次の run に任せる。
+AGG_TIMEOUT_SEC = 180
+AGG_BACKFILL_MIN_LEFT_SEC = 180
+
+
+def _aggregate_racer_stats() -> int:
+    left = JOB_BUDGET_SEC - (time.monotonic() - _RUN_STARTED)
+    args = None
+    if left < AGG_BACKFILL_MIN_LEFT_SEC:
+        log.info("  aggregate_racer_stats: job の残り時間が無い → 上流の後追いはこの run では行わない")
+        args = ["--no-backfill"]
+    return _run_subprocess("aggregate_racer_stats.py", args, timeout_sec=AGG_TIMEOUT_SEC)
+
+
 def _backfill_archive() -> int:
     # 2026-11-20: 確定済みレースの展示・オッズを日付付きアーカイブへ後追い（scripts/backfill_archive.py）。
     # 2026-11-26: 内部期限を 150 → 1200 秒に伸ばしたのに合わせて 240 → 1320 秒。
@@ -597,8 +613,9 @@ def main() -> int:
 
     # 2026-11-20: 確定した日を選手・モーターの月別集計へ畳む（data/db/racer_stats*.json）。
     #   日次アーカイブは 45〜180 日で消えるため、長期の数字はここで残す。補助タスクなので失敗は数えない。
+    #   2026-12-06: まだ畳んでいない日は上流の過去日で埋める（job の残り時間がある時だけ。_aggregate_racer_stats）。
     try:
-        agg = _run_subprocess("aggregate_racer_stats.py", timeout_sec=180)
+        agg = _aggregate_racer_stats()
         if agg != 0:
             log.warning("  aggregate_racer_stats exit=%d (non-fatal)", agg)
     except Exception as e:  # noqa: BLE001

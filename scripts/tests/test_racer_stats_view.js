@@ -63,7 +63,7 @@ t('1 コース: 1着率・逃げ率・負け方、モーター 2連率', async (
   await tick(); await tick(); await tick();
   const html = s.ctx._racerStatsRows(s.boatMap, {}, 15);
   assert.ok(html.includes('<td>60%<br><span class="fs-9">2連75% (20)</span></td>'), '1 号艇のコース成績');
-  assert.ok(html.includes('逃げ55%<br><span class="fs-9">差され20% 捲られ10%</span>'), '逃げ率と負け方');
+  assert.ok(html.includes('逃げ55%<br><span class="fs-9">差され20%<br>捲られ10%</span>'), '逃げ率と負け方（1 行に 1 つ）');
   assert.ok(html.includes('<td>44%<br><span class="fs-9">(50)</span></td>'), 'モーター 22/50');
   assert.ok(html.includes('0.14<br><span class="fs-9">展示比+0.03</span>'), 'ST と展示比');
   assert.ok(/F1<\/span>/.test(html), 'F 回数');

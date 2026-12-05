@@ -17480,7 +17480,7 @@ async function _loadNextOpen(){
           }).slice(0, 2).forEach(function(k) {
             parts.push((LOSS_SHORT[k] || "\u4ED6") + _pct(l1[k], c[0]));
           });
-          if (parts.length) tech += '<br><span class="fs-9">' + parts.join(" ") + "</span>";
+          if (parts.length) tech += '<br><span class="fs-9">' + parts.join("<br>") + "</span>";
         } else {
           var ks = Object.keys(kw).sort(function(a, b) {
             return kw[b] - kw[a];
