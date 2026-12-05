@@ -123,6 +123,32 @@ class TestJobLength(unittest.TestCase):
         self.assertEqual(floor, 120)
         self.assertGreaterEqual(job_sec - scrape_all.JOB_BUDGET_SEC, floor + 300)
 
+    def test_racer_stats_backfill_only_when_the_job_has_time(self):
+        """2026-12-06: 選手の月別集計の、上流の過去日の後追い（最も遅くて約 150 秒）は、job の予算が残っている時だけ"""
+        import aggregate_racer_stats as ag
+
+        def call(left):
+            calls = []
+            with mock.patch.object(scrape_all, "_run_subprocess",
+                                   side_effect=lambda script, args=None, timeout_sec=600: calls.append(
+                                       (script, args, timeout_sec)) or 0), \
+                 mock.patch.object(scrape_all.time, "monotonic", return_value=90000.0), \
+                 mock.patch.object(scrape_all, "_RUN_STARTED", 90000.0 - (scrape_all.JOB_BUDGET_SEC - left)):
+                self.assertEqual(scrape_all._aggregate_racer_stats(), 0)
+            self.assertEqual(len(calls), 1)
+            return calls[0]
+        self.assertEqual(call(1500), ("aggregate_racer_stats.py", None, scrape_all.AGG_TIMEOUT_SEC), "ふだんは取りに行く")
+        self.assertEqual(call(scrape_all.AGG_BACKFILL_MIN_LEFT_SEC)[1], None, "ちょうど残っている時は取りに行く")
+        self.assertEqual(call(scrape_all.AGG_BACKFILL_MIN_LEFT_SEC - 1)[1], ["--no-backfill"], "残りが無い時は手元の日だけ")
+        self.assertEqual(call(-600)[1], ["--no-backfill"])
+        worst = ag.BACKFILL_SEC + ag.BACKFILL_GRACE_SEC + ag.FETCH_TIMEOUT  # 取り始めの上限 + 猶予 + 取りかけの 1 件
+        self.assertLessEqual(worst, scrape_all.AGG_BACKFILL_MIN_LEFT_SEC, "後追いは job の予算の中で終わる")
+        self.assertLess(worst + 15, scrape_all.AGG_TIMEOUT_SEC, "集計と書き出しの時間を残して、kill の timeout より短い")
+        with open(scrape_all.__file__, encoding="utf-8") as f:
+            src = f.read()
+        self.assertEqual(src.count('"aggregate_racer_stats.py"'), 1, "集計を呼ぶのは _aggregate_racer_stats だけ")
+        self.assertIn("agg = _aggregate_racer_stats()", src)
+
 
 def step_names(text: str) -> list[str]:
     """steps の並び（uses: の action 名か、name:）。コメント行は除く。"""

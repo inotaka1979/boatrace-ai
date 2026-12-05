@@ -539,7 +539,8 @@ function _racerStatsRows(boatMap, pvMap, sid) {
           .forEach(function (k) {
             parts.push((LOSS_SHORT[k] || '他') + _pct(l1[k], c[0]));
           });
-        if (parts.length) tech += '<br><span class="fs-9">' + parts.join(' ') + '</span>';
+        // 2026-12-06: 負け方は 1 行に 1 つ（12 か月分そろうと、ほぼ全員が 2 つ持つ。横に並べると 1 号艇の列だけ広がる）
+        if (parts.length) tech += '<br><span class="fs-9">' + parts.join('<br>') + '</span>';
       } else {
         var ks = Object.keys(kw).sort(function (a, b) {
           return kw[b] - kw[a];
