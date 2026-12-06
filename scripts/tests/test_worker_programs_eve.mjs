@@ -713,17 +713,87 @@ await t('KV が古いと判定された時: 上流の日付の無い行と同じ
   const r = await get(worker, kv, ctx, '/api/previews');
   assert.deepStrictEqual(keys(r.body.previews), ['10-1', '14-1', '23-1']);
 }));
-await t('KV が古い時の後ろの補完も、上流にも KV にも行の無い今日のレース（三国 1R・唐津 2R）を取りに行く', quiet(async () => {
+await t('KV が古い時の後ろの補完も、上流にも KV にも行の無い今日のレース（三国 1R・唐津 2R。窓を過ぎた唐津 1R も）を取りに行く', quiet(async () => {
   const kv = karatsu('08:50');
   seed(kv, 'previews:today', { previews: [richRow(14, 1)] }, 20); // KV は鳴門の行だけ
   src.previews = { previews: [pvRow(14, 1, DAY, true)] };
   const worker = await load();
   const ctx = makeCtx();
   await get(worker, kv, ctx, '/api/previews');
-  assert.deepStrictEqual(pages(), [`beforeinfo:10-1@${HD}`, `beforeinfo:23-2@${HD}`], '締切の窓の中の 2 レース');
+  assert.deepStrictEqual(pages(), [`beforeinfo:10-1@${HD}`, `beforeinfo:23-1@${HD}`, `beforeinfo:23-2@${HD}`],
+    '締切の窓の中の 2 レース + 窓を過ぎた唐津 1R（8:43 の 7 分後。補完の枠 3 件の残り 1 件）');
   const pv = doc(kv, 'previews:today').data;
-  assert.deepStrictEqual(exRaces(pv), [`10-1@${DAY}`, `14-1@${DAY}`, `23-2@${DAY}`]);
+  assert.deepStrictEqual(exRaces(pv), [`10-1@${DAY}`, `14-1@${DAY}`, `23-1@${DAY}`, `23-2@${DAY}`]);
   assert.deepStrictEqual(days(pv.previews), [DAY]);
+}));
+
+// =============================================================================================
+console.log('[締切が遅れた日（2026-12-06 の唐津は全レース 22 分遅れ。番組表の締切時刻は変わらない）]');
+// 9:15: 唐津 1R（番組表 8:43・実際 9:05）と 2R（9:09・実際 9:31）は元の締切の窓（5 分後まで）を過ぎた。3R（9:35）は窓の中。
+//   鳴門 1R（8:35）も窓を過ぎているが、展示がもうある
+function late(hhmm = '09:15') {
+  const kv = karatsu(hhmm);
+  src.previews = { previews: [pvRow(14, 1, DAY, true)] };
+  src.eve = ownDoc(DAY, [...src.eve.programs, Object.assign(progRow(23, 3, 0, DAY), { race_closed_at: `${DAY} 09:35:00` })]);
+  return kv;
+}
+await t('cron: 窓を過ぎても、展示がまだ無いレースは元の締切の 45 分後まで取り直す', quiet(async () => {
+  const kv = late('09:15');
+  const worker = await load();
+  const ctx = makeCtx();
+  await cron(worker, kv, ctx);
+  assert.deepStrictEqual(pages(), [`beforeinfo:10-1@${HD}`, `beforeinfo:23-1@${HD}`, `beforeinfo:23-2@${HD}`, `beforeinfo:23-3@${HD}`],
+    '唐津 1R・2R（窓の後）、3R（窓の中）、三国 1R（8:51 の 24 分後）。展示のある鳴門 1R は取らない');
+  const pv = doc(kv, 'previews:today').data;
+  assert.deepStrictEqual(exRaces(pv), [`10-1@${DAY}`, `14-1@${DAY}`, `23-1@${DAY}`, `23-2@${DAY}`, `23-3@${DAY}`]);
+  const ex = lastRefresh().exhibition_scrape;
+  assert.strictEqual(ex.late, 3, '窓の後の取り直しの対象 = 唐津 1R・2R・三国 1R');
+  assert.strictEqual(ex.late_scraped, 3);
+  assert.strictEqual(ex.scraped, 4);
+}));
+await t('cron: 元の締切の 45 分を過ぎたレースは取りに行かない（45 分ちょうどまでは取る）', quiet(async () => {
+  const worker = await load();
+  const ctx = makeCtx();
+  await cron(worker, late('09:28'), ctx); // 唐津 1R は 8:43 の 45 分後ちょうど
+  assert.deepStrictEqual(pages(), [`beforeinfo:10-1@${HD}`, `beforeinfo:23-1@${HD}`, `beforeinfo:23-2@${HD}`, `beforeinfo:23-3@${HD}`]);
+  await cron(worker, late('09:29'), ctx); // 唐津 1R は 46 分後、2R は 9:09 の 20 分後
+  assert.deepStrictEqual(pages(), [`beforeinfo:10-1@${HD}`, `beforeinfo:23-2@${HD}`, `beforeinfo:23-3@${HD}`]);
+}));
+await t('cron: 遅れの取り直しは、窓の中のレースを取った残りの枠で 1 回 4 件まで（締切の新しい順）', quiet(async () => {
+  const kv = karatsu('12:00');
+  const row = (sid, rno, t) => Object.assign(progRow(sid, rno, 0, DAY), { race_closed_at: `${DAY} ${t}:00` });
+  // 窓の後（展示なし）6 レース: 11:20〜11:45。窓の中 10 レース: 12:05〜12:25
+  const lateRows = [['11:20', 1], ['11:25', 2], ['11:30', 3], ['11:35', 4], ['11:40', 5], ['11:45', 6]].map(([t, s]) => row(s, 1, t));
+  const inRows = [...Array(10)].map((_, i) => row(11 + i, 2, `12:${String(5 + 2 * i).padStart(2, '0')}`));
+  src.eve = ownDoc(DAY, [...lateRows, ...inRows]);
+  src.programs = openapiDoc([]);
+  src.previews = { previews: [] };
+  const worker = await load();
+  const ctx = makeCtx();
+  await cron(worker, kv, ctx);
+  const got = pages();
+  assert.strictEqual(got.length, 12, '1 回 12 件まで');
+  assert.strictEqual(got.filter((h) => /:(1[1-9]|20)-2@/.test(h)).length, 10, '窓の中の 10 レースはすべて取る');
+  assert.deepStrictEqual(got.filter((h) => /:0[1-6]-1@/.test(h)), [`beforeinfo:05-1@${HD}`, `beforeinfo:06-1@${HD}`], '残り 2 枠 = 締切の新しい 2 レース');
+  assert.deepStrictEqual([lastRefresh().exhibition_scrape.late, lastRefresh().exhibition_scrape.late_scraped], [6, 2]);
+  // 窓の中が 2 レースだけなら、窓の後は 4 件まで
+  const kv2 = karatsu('12:00');
+  src.eve = ownDoc(DAY, [...lateRows, ...inRows.slice(0, 2)]);
+  src.programs = openapiDoc([]);
+  src.previews = { previews: [] };
+  await cron(worker, kv2, ctx);
+  assert.deepStrictEqual(pages().filter((h) => /:0[1-6]-1@/.test(h)),
+    [`beforeinfo:03-1@${HD}`, `beforeinfo:04-1@${HD}`, `beforeinfo:05-1@${HD}`, `beforeinfo:06-1@${HD}`]);
+  assert.deepStrictEqual([lastRefresh().exhibition_scrape.late, lastRefresh().exhibition_scrape.late_scraped], [6, 4]);
+  // 窓の中が 14 レースなら、締切の近い 12 レースだけを取り、取り直しは無し
+  const kv3 = karatsu('12:00');
+  const inRows14 = [...Array(14)].map((_, i) => row(11 + i, 2, `12:${String(5 + i).padStart(2, '0')}`)).reverse();
+  src.eve = ownDoc(DAY, [...lateRows, ...inRows14]);
+  src.programs = openapiDoc([]);
+  src.previews = { previews: [] };
+  await cron(worker, kv3, ctx);
+  assert.deepStrictEqual(pages(), [...Array(12)].map((_, i) => `beforeinfo:${11 + i}-2@${HD}`), '締切 12:05〜12:16 の 12 レース');
+  assert.deepStrictEqual([lastRefresh().exhibition_scrape.late, lastRefresh().exhibition_scrape.late_scraped], [6, 0]);
 }));
 
 globalThis.Date = RealDate;

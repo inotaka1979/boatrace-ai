@@ -170,6 +170,12 @@ async function _markRefreshDone() {
 // 展示窓: 締切時刻の 30 分前 〜 5 分後 (この間に boatrace.jp に展示データ有)
 const EXHIBITION_WINDOW_BEFORE_MIN = 30;
 const EXHIBITION_WINDOW_AFTER_MIN  = 5;
+// 2026-12-06: 締切が遅れた日の取り直し。番組表の締切時刻は、その場が遅れても変わらない（公式の締切予定時刻だけが
+//   繰り下がる。この日の唐津は全レース 22 分遅れ）。窓が元の締切の 5 分後で閉じ、展示が公式ページに出る前に
+//   取りに行かなくなっていた（唐津の展示が出なかった）。展示がまだ無いレースは、元の締切の 45 分後まで取り直す。
+//   1 回に取るのは、窓の中のレースを先に取った残りの枠で EXHIBITION_LATE_MAX_PER_RUN 件まで（締切の新しい順）。
+const EXHIBITION_WINDOW_LATE_MIN = 45;
+const EXHIBITION_LATE_MAX_PER_RUN = 4;
 // 2026-05-24: 12 → 24 へ (= 同時開催最大場数)。CF subrequest 上限 50/invocation:
 //   3 openapi fetch + 3 KV writes + exhibition(24) + results(24) = 54 → 50 超
 //   → exhibition と results に分けて 20 ずつ (実測 fail なら 18 に下げる)。
@@ -933,6 +939,14 @@ async function scrapeBeforeinfoFull(sid, rno, hd, closeMin) {
   return { boats, weather: fits ? parseBeforeinfoWeather(html) : null, absent: parseBeforeinfoAbsent(html) };
 }
 
+// 2026-12-06: 遅れの取り直しの窓: now が (close + 5min, close + 45min] にあるか（EXHIBITION_WINDOW_LATE_MIN の説明）
+function isInLateExhibitionWindow(closedAtStr, nowMs) {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(String(closedAtStr || ''));
+  if (!m) return false;
+  const closeJstMs = Date.UTC(+m[1], +m[2]-1, +m[3], +m[4]-9, +m[5], +m[6]);
+  return nowMs > closeJstMs + EXHIBITION_WINDOW_AFTER_MIN * 60_000 && nowMs <= closeJstMs + EXHIBITION_WINDOW_LATE_MIN * 60_000;
+}
+
 // JST 「YYYYMMDD」を Date の race_closed_at "YYYY-MM-DD HH:MM:SS" から導出
 // 展示窓判定: now が [close - 30min, close + 5min] にあるか
 function isInExhibitionWindow(closedAtStr, nowMs) {
@@ -1279,7 +1293,9 @@ async function mergeBoatraceJpExhibition(programs, previews, nowMs, maxScrapes =
   for (const p of (programs.programs || [])) {
     const sid = p.race_stadium_number, rno = p.race_number;
     progByKey.set(`${sid}-${rno}`, p);
-    if (!isInExhibitionWindow(p.race_closed_at, nowMs)) continue;
+    // 2026-12-06: 窓を過ぎた後も、展示がまだ無いレースは元の締切の 45 分後まで取り直す（late。締切が遅れた日）
+    const late = !isInExhibitionWindow(p.race_closed_at, nowMs) && isInLateExhibitionWindow(p.race_closed_at, nowMs);
+    if (!late && !isInExhibitionWindow(p.race_closed_at, nowMs)) continue;
     // hd を抽出 ("2026-05-17" → "20260517")
     const hd = String(p.race_date || '').replace(/-/g, '');
     if (!hd) continue;
@@ -1293,16 +1309,17 @@ async function mergeBoatraceJpExhibition(programs, previews, nowMs, maxScrapes =
     const boats = pv.boats;
     const hasEx = Object.values(boats).some(b => (b.racer_exhibition_time||0) > 0);
     if (hasEx) continue;   // 既に展示あり → スキップ
-    scrapeTargets.push({ sid, rno, hd, pv });
+    scrapeTargets.push({ sid, rno, hd, pv, late });
   }
 
-  // CPU 安全圏 (12 件まで)、締切が近い順
-  scrapeTargets.sort((a, b) => {
-    const ca = progByKey.get(`${a.sid}-${a.rno}`).race_closed_at;
-    const cb = progByKey.get(`${b.sid}-${b.rno}`).race_closed_at;
-    return ca < cb ? -1 : 1;
-  });
-  const picks = scrapeTargets.slice(0, maxScrapes);
+  // CPU 安全圏 (12 件まで)、締切が近い順。窓の中のレースを先に取り、残りの枠で遅れの取り直し（締切の新しい順に
+  //   EXHIBITION_LATE_MAX_PER_RUN 件まで。中止のレースなど展示が来ないレースが、窓の中のレースの枠を食わないように）
+  const closeOf = (t) => progByKey.get(`${t.sid}-${t.rno}`).race_closed_at;
+  const onTime = scrapeTargets.filter((t) => !t.late).sort((a, b) => (closeOf(a) < closeOf(b) ? -1 : 1));
+  const lateTargets = scrapeTargets.filter((t) => t.late).sort((a, b) => (closeOf(a) > closeOf(b) ? -1 : 1));
+  const picks = onTime.slice(0, maxScrapes);
+  const latePicks = lateTargets.slice(0, Math.max(0, Math.min(EXHIBITION_LATE_MAX_PER_RUN, maxScrapes - picks.length)));
+  for (const t of latePicks) picks.push(t);
 
   let mergedCount = 0;
   let weatherCount = 0;
@@ -1342,7 +1359,11 @@ async function mergeBoatraceJpExhibition(programs, previews, nowMs, maxScrapes =
   }
   // weather = 展示と一緒に気象も入れられたレース数（0 が続く時は、公式ページの気象の欄の形が変わった可能性）
   //   absent = 欠場の印が新しく付いたレース数（merged が 0 でも、これが 1 以上なら呼ぶ側は KV に書く）
-  return { targets: scrapeTargets.length, scraped: picks.length, merged: mergedCount, weather: weatherCount, absent: absentCount };
+  //   late = 窓を過ぎた後の取り直しの対象の数（その回に取りに行った数は late_scraped。targets・scraped に含む）
+  return {
+    targets: scrapeTargets.length, scraped: picks.length, merged: mergedCount, weather: weatherCount, absent: absentCount,
+    late: lateTargets.length, late_scraped: latePicks.length,
+  };
 }
 
 // -----------------------------------------------------------------------

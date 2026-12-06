@@ -492,9 +492,10 @@ await t('更新の結果に、気象も入れられたレース数が出る（�
     return (await res.json()).refreshed.exhibition_scrape;
   };
   // absent = 欠場の印が新しく付いたレース数（2026-11-29。test_absent_worker.mjs）
-  assert.deepStrictEqual(await refresh(PAGE), { targets: 1, scraped: 1, merged: 1, weather: 1, absent: 0 });
-  assert.deepStrictEqual(await refresh(PAGE.replace(/weather1_body/g, 'weatherX_body')), { targets: 1, scraped: 1, merged: 1, weather: 0, absent: 0 });
-  assert.deepStrictEqual(await refresh(PAGE_PRE), { targets: 1, scraped: 1, merged: 0, weather: 0, absent: 0 });
+  //   late / late_scraped = 窓を過ぎた後の取り直し（2026-12-06。test_worker_programs_eve.mjs）
+  assert.deepStrictEqual(await refresh(PAGE), { targets: 1, scraped: 1, merged: 1, weather: 1, absent: 0, late: 0, late_scraped: 0 });
+  assert.deepStrictEqual(await refresh(PAGE.replace(/weather1_body/g, 'weatherX_body')), { targets: 1, scraped: 1, merged: 1, weather: 0, absent: 0, late: 0, late_scraped: 0 });
+  assert.deepStrictEqual(await refresh(PAGE_PRE), { targets: 1, scraped: 1, merged: 0, weather: 0, absent: 0, late: 0, late_scraped: 0 });
 });
 await t('次の回: 上流は空のまま → 展示と気象を引き継ぐ。公式ページは取り直さない', async () => {
   upstreamPreviews = { previews: [nativeRow(14, 1), nativeRow(14, 12)] };
