@@ -145,6 +145,13 @@ step "Official programs source loader tests" \
 # オリジナル展示(鳴門 一周/まわり足/直線)パーサ回帰テスト
 step "Original exhibition parser tests (naruto)" \
      "python3 -m unittest scripts.tests.test_orig_exhibition_parse -v"
+# 2026-12-06: 唐津のサイトの作り替えで、オリジナル展示を「展示タイム」のページ（日付付き）から取る。
+#   Worker /orig-exhibition-proxy の取りに行く先（アプリの読み取りは E2E smoke の _parseKiryu）
+step "Worker /orig-exhibition-proxy: upstream URL (karatsu tenjitime / kiryu / fukuoka)" \
+     "node scripts/tests/test_orig_exhibition_proxy.mjs"
+#   レース詳細: 対応している場でまだ取れていない時は「未対応」でなく「まだ届いていません」
+step "Race detail: original exhibition note (not yet / measured / unsupported)" \
+     "node scripts/tests/test_orig_exhibition_note.js"
 
 # Epic 12 (P1-B1): 特徴量パイプラインの新旧同一性
 step "Features pipeline regression tests (P1-B1)" \

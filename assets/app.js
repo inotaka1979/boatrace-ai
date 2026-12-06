@@ -1656,6 +1656,10 @@ function _parseMiyajimaReload(html){
 //   td.col1=枠 / td.col4=展示 / col5-1=半(一)周 / col5-2=まわり足 / col5-3=直線。展示前は col5-7
 //   (データ無し merge セル)があるため時刻 0 のまま。col5-N が無ければ col4 の後ろ3セルにフォールバック。
 //   桐生は「半周」を独自計測するが順位ベース加点に使うので lap_time に格納(Python parse_kiryu_cyokuzen と一致)。
+//   唐津は 2026-12-06 から「展示タイム」のページ（yosou-tenjitime。Worker が取る）。表は同じ形で、
+//   本体セルは col5/col6/col7（col4 の後ろ 3 セル）。展示前は「表示するデータがありません」の merge セル。
+//   2026-12-06: 一周・まわり足・直線が 1 つも無い（展示前）時は null を返す。時刻 0 の表を入れると
+//   _oeLiveTried が残り、展示の後に開き直しても取り直さず、一周・まわり足・直線が出ないままだった。
 function _parseKiryu(html){
   try{
     var doc=new DOMParser().parseFromString(html,'text/html');
@@ -1685,8 +1689,16 @@ function _parseKiryu(html){
       }
       bymap[waku]=rec;
     }
-    return Object.keys(bymap).length?bymap:null;
+    return _oeHasLapTimes(bymap)?bymap:null;
   }catch(e){ return null; }
+}
+// bymap に一周・まわり足・直線の正の時刻が 1 つでもあるか（展示タイムだけの表は、まだ届いていない扱い）。
+function _oeHasLapTimes(bymap){
+  for(var k in bymap){
+    var b=bymap[k];
+    if(b&&((b.lap_time||0)>0||(b.turn_time||0)>0||(b.straight_time||0)>0)) return true;
+  }
+  return false;
 }
 // 児島 kyogi yoso05RR.htm → bymap。住之江と同じ kyogi 配信だがヘッダが 2 行
 //   (枠/体重/チルト/展示タイム/オリジナル展示データ + 調整/一周/まわり足/直線)の変種。
@@ -16626,8 +16638,11 @@ async function _loadNextOpen(){
         exhHtml += "</tr>";
       }
       exhHtml += "</tbody></table></div>";
+      var _oeSupported = !!(globalThis._OE_VENUES && globalThis._OE_VENUES[sid]) || !!(globalThis._OE_FMT && globalThis._OE_FMT[sid]);
       if (_hasOe) {
         exhHtml += '<div style="font-size:11px;color:var(--text-dim);margin-top:4px">' + _lapLabel + "\u30FB\u307E\u308F\u308A\u8DB3\u30FB\u76F4\u7DDA\u306F\u5F53\u8A72\u5834\u30AA\u30D5\u30A3\u30B7\u30E3\u30EB\u30B5\u30A4\u30C8\u306E\u30AA\u30EA\u30B8\u30CA\u30EB\u5C55\u793A\uFF08\u5B9F\u6E2C\uFF09</div>";
+      } else if (_oeSupported) {
+        exhHtml += '<div style="font-size:11px;color:var(--text-dim);margin-top:4px">\u203B ' + _lapLabel + "\u30FB\u307E\u308F\u308A\u8DB3\u30FB\u76F4\u7DDA\uFF08\u5834\u306E\u30B5\u30A4\u30C8\u306E\u30AA\u30EA\u30B8\u30CA\u30EB\u5C55\u793A\uFF09\u306F\u3001\u307E\u3060\u5C4A\u3044\u3066\u3044\u307E\u305B\u3093\uFF08\u5C55\u793A\u306E\u5F8C\u306B\u53D6\u308A\u307E\u3059\uFF09</div>";
       } else {
         exhHtml += '<div style="font-size:11px;color:var(--text-dim);margin-top:4px">\u203B \u3053\u306E\u5834\u306F\u4E00\u5468\u30FB\u307E\u308F\u308A\u8DB3\u30FB\u76F4\u7DDA\u306E\u30AA\u30EA\u30B8\u30CA\u30EB\u5C55\u793A\u306B\u672A\u5BFE\u5FDC\uFF08boatrace.jp \u516C\u5F0F\u306B\u306F\u975E\u63B2\u8F09\uFF09</div>';
       }

@@ -235,9 +235,11 @@ class TestKaratsuYosouCyokuzen(unittest.TestCase):
     """唐津(yosou-cyokuzen フルページ)の回帰テスト。
 
     唐津は ajax_cyokuzen.php が 404 で、同ベンダーの表を含むフルページ
-    /sp/index.php?page=yosou-cyokuzen&race=N から取得する(probe 2026-07-02)。
+    /sp/index.php?page=yosou-cyokuzen&race=N から取得していた(probe 2026-07-02)。
     本体セルが col5-1/col5-2/col5-3 の主経路で解析できることを固定
     (桐生実データは col4 後ろ3セルのフォールバック経路のみカバー)。
+    ※ 唐津のこのページは 2026-11-30 ごろに無くなった（今は TestKaratsuTenjitime のページ）。
+      主経路のテストとして残す。
     """
 
     @classmethod
@@ -264,6 +266,114 @@ class TestKaratsuYosouCyokuzen(unittest.TestCase):
 
     def test_has_times(self):
         self.assertTrue(S._has_times(self.race))
+
+
+_KARATSU_TENJI = os.path.join(
+    os.path.dirname(__file__), 'fixtures', 'karatsu_yosou_tenjitime_R05.html'
+)
+_KARATSU_TENJI_PRE = os.path.join(
+    os.path.dirname(__file__), 'fixtures', 'karatsu_yosou_tenjitime_R12_pre.html'
+)
+
+
+@unittest.skipUnless(_HAVE_DEPS and os.path.exists(_KARATSU_TENJI) and os.path.exists(_KARATSU_TENJI_PRE),
+                     'bs4 or sample HTML missing')
+class TestKaratsuTenjitime(unittest.TestCase):
+    """唐津の「展示タイム」のページ（2026-12-06 から取る所）の回帰テスト。
+
+    唐津のサイトの作り替え（2026-11-30 ごろ）で page=yosou-cyokuzen&race=N は「404 NOT FOUND」の
+    ページ（HTTP は 200）になり、同じ表（オリジナル展示データ = 一周/まわり足/直線）は
+    page=yosou-tenjitime&nthday=YYYYMMDD&race=N に移った。本体セルは col5/col6/col7
+    （col4 の後ろ 3 セル）。展示の前は「表示するデータがありません」の merge セル。
+    実ページ: 2026-12-06 唐津 5R（展示の後）・12R（展示の前）。アプリの _parseKiryu の確認
+    （tests/e2e/critical_flow.smoke.spec.mjs）と同じフィクスチャ。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        with open(_KARATSU_TENJI, encoding='utf-8', errors='replace') as f:
+            cls.html = f.read()
+        with open(_KARATSU_TENJI_PRE, encoding='utf-8', errors='replace') as f:
+            cls.pre_html = f.read()
+        cls.race = S.parse_kiryu_cyokuzen(cls.html, 23, 5)
+        cls.pre = S.parse_kiryu_cyokuzen(cls.pre_html, 23, 12)
+
+    def test_all_boats(self):
+        got = [(b['racer_boat_number'], b['ex_time'], b['lap_time'], b['turn_time'], b['straight_time'])
+               for b in self.race['boats']]
+        self.assertEqual(got, [
+            (1, 6.75, 37.46, 5.30, 7.89),
+            (2, 6.76, 36.80, 5.33, 7.83),
+            (3, 6.76, 37.03, 5.51, 7.89),
+            (4, 6.86, 37.77, 5.57, 7.81),
+            (5, 6.80, 37.59, 5.40, 7.73),
+            (6, 6.84, 37.93, 5.68, 7.80),
+        ])
+
+    def test_has_times(self):
+        self.assertEqual(self.race['race_stadium_number'], 23)
+        self.assertEqual(self.race['race_number'], 5)
+        self.assertTrue(S._has_times(self.race))
+
+    def test_before_exhibition_has_no_times(self):
+        self.assertEqual([b['racer_boat_number'] for b in self.pre['boats']], [1, 2, 3, 4, 5, 6])
+        for b in self.pre['boats']:
+            self.assertEqual((b['ex_time'], b['lap_time'], b['turn_time'], b['straight_time']), (0.0, 0.0, 0.0, 0.0))
+        self.assertFalse(S._has_times(self.pre))
+
+
+@unittest.skipUnless(_HAVE_DEPS and os.path.exists(_KARATSU_TENJI) and os.path.exists(_KARATSU_TENJI_PRE),
+                     'bs4 or sample HTML missing')
+class TestKaratsuUrl(unittest.TestCase):
+    """唐津は日付付きの「展示タイム」のページを取る。桐生・福岡は ajax_cyokuzen.php のまま。"""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(_KARATSU_TENJI, encoding='utf-8', errors='replace') as f:
+            cls.html = f.read()
+        with open(_KARATSU_TENJI_PRE, encoding='utf-8', errors='replace') as f:
+            cls.pre_html = f.read()
+
+    def _with_fetch(self, fake, fn):
+        orig = S.fetch_text
+        S.fetch_text = fake
+        try:
+            return fn()
+        finally:
+            S.fetch_text = orig
+
+    def test_venue_path(self):
+        cfg = S.VENUES[23]
+        self.assertEqual(cfg['base'] + cfg['path'].format(rno=5, ymd='20261206'),
+                         'https://www.boatrace-karatsu.jp/sp/index.php?page=yosou-tenjitime&nthday=20261206&race=5')
+
+    def test_scrape_passes_the_date_and_keeps_only_exhibited_races(self):
+        seen = []
+
+        def fake(url, **kw):
+            seen.append(url)
+            return self.html if url.endswith('&race=5') else self.pre_html
+
+        cfg = S.VENUES[23]
+        races = self._with_fetch(fake, lambda: S.scrape_venue(23, cfg, '20261206'))
+        self.assertEqual(len(seen), 12)
+        self.assertEqual(seen[4], 'https://www.boatrace-karatsu.jp/sp/index.php?page=yosou-tenjitime&nthday=20261206&race=5')
+        self.assertTrue(all('nthday=20261206&race=' in u for u in seen), seen)
+        self.assertEqual([r['race_number'] for r in races], [5])
+        self.assertEqual(races[0]['boats'][0]['lap_time'], 37.46)
+
+    def test_kiryu_and_fukuoka_paths_unchanged(self):
+        seen = []
+
+        def fake(url, **kw):
+            seen.append(url)
+            return self.pre_html
+
+        for jcd in (1, 22):
+            cfg = S.VENUES[jcd]
+            self._with_fetch(fake, lambda: S._fetch_one_cyokuzen(cfg['base'], jcd, 8, cfg.get('path'), ymd='20261206'))
+        self.assertEqual(seen, ['https://www.kiryu-kyotei.com/sp/ajax/ajax_cyokuzen.php?race=8',
+                                'https://www.boatrace-fukuoka.com/sp/ajax/ajax_cyokuzen.php?race=8'])
 
 
 _KOJIMA = os.path.join(

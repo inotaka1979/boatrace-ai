@@ -88,9 +88,12 @@ VENUES = {
     7: {"platform": G, "base": "https://www.gamagori-kyotei.com"},     # 蒲郡(予想紙htm)
     17: {"platform": M, "base": "https://www.boatrace-miyajima.com"},  # 宮島(POST dt[8])
     22: {"platform": C, "base": "https://www.boatrace-fukuoka.com"},   # 福岡(同ベンダー)
-    # 唐津: ajax_cyokuzen.php は 404。同ベンダーの表を含むフルページから取得(probe 2026-07-02)
+    # 唐津: ajax_cyokuzen.php は 404。同ベンダーの表を含むフルページから取得(probe 2026-07-02)。
+    #   2026-12-06: サイトの作り替え（11/30 ごろ）で前のページ page=yosou-cyokuzen&race=N は
+    #   「404 NOT FOUND」のページ（HTTP は 200）になり、11/30 から 0 レースだった。同じ表は
+    #   「展示タイム」のタブ page=yosou-tenjitime&nthday=YYYYMMDD&race=N にある（日付が要る）。
     23: {"platform": C, "base": "https://www.boatrace-karatsu.jp",
-         "path": "/sp/index.php?page=yosou-cyokuzen&race={rno}"},
+         "path": "/sp/index.php?page=yosou-tenjitime&nthday={ymd}&race={rno}"},
     5: {"platform": A, "base": "https://www.boatrace-tamagawa.com"},   # 多摩川 ✓
     6: {"platform": A, "base": "https://www.boatrace-hamanako.jp"},    # 浜名湖(同ベンダー)
     8: {"platform": A, "base": "https://www.boatrace-tokoname.jp"},    # 常滑(同ベンダー)
@@ -472,11 +475,12 @@ def _roster(html):
     return tuple(_TOBAN_RE.findall(html)[:6])
 
 
-def _fetch_one_cyokuzen(base, jcd, rno, path_fmt=None):
+def _fetch_one_cyokuzen(base, jcd, rno, path_fmt=None, ymd=""):
     """桐生/福岡型: ajax_cyokuzen.php?race=N を直接取得(race別データ)。
 
     path_fmt で URL パターンを差し替え可能(唐津は ajax が 404 で、同ベンダー表を
-    含むフルページ /sp/index.php?page=yosou-cyokuzen&race=N から取得する)。
+    含むフルページ /sp/index.php?page=yosou-tenjitime&nthday=YYYYMMDD&race=N から取得する。
+    {ymd} には開催日 YYYYMMDD が入る。2026-12-06 までは page=yosou-cyokuzen&race=N)。
     旧実装は cookie session(page→ajax)でレースを設定していたが、現行サイトでは
     session でレースが切り替わらず全レースが同一データ=roster 重複で全抑止される
     不具合があった。直接 ?race=N を付けると cookie 無しで race 別データが返るため
@@ -487,7 +491,7 @@ def _fetch_one_cyokuzen(base, jcd, rno, path_fmt=None):
     fmts = path_fmt if isinstance(path_fmt, (list, tuple)) else [path_fmt]
     for fmt in fmts:
         try:
-            html = fetch_text(base + fmt.format(rno=rno), timeout=12, retries=1,
+            html = fetch_text(base + fmt.format(rno=rno, ymd=ymd), timeout=12, retries=1,
                               headers={"Referer": base + "/sp/",
                                        "X-Requested-With": "XMLHttpRequest"})
             race = parse_kiryu_cyokuzen(html, jcd, rno)
@@ -511,7 +515,7 @@ def scrape_ajax_cyokuzen(base, jcd, date_str, path_fmt=None):
     # 逐次取得: 並行だと cookie/IP セッションが衝突して全レースが同一データを返し
     #   (roster 重複→全抑止)、桐生/福岡が空になる。1 レースずつ session を確立して取る。
     for rno in range(1, 13):
-        race = _fetch_one_cyokuzen(base, jcd, rno, path_fmt)
+        race = _fetch_one_cyokuzen(base, jcd, rno, path_fmt, ymd=date_str)
         if race:
             out.append(race)
 

@@ -319,8 +319,11 @@
         exhHtml += "</tr>";
       }
       exhHtml += "</tbody></table></div>";
+      var _oeSupported = !!(globalThis._OE_VENUES && globalThis._OE_VENUES[sid]) || !!(globalThis._OE_FMT && globalThis._OE_FMT[sid]);
       if (_hasOe) {
         exhHtml += '<div style="font-size:11px;color:var(--text-dim);margin-top:4px">' + _lapLabel + "\u30FB\u307E\u308F\u308A\u8DB3\u30FB\u76F4\u7DDA\u306F\u5F53\u8A72\u5834\u30AA\u30D5\u30A3\u30B7\u30E3\u30EB\u30B5\u30A4\u30C8\u306E\u30AA\u30EA\u30B8\u30CA\u30EB\u5C55\u793A\uFF08\u5B9F\u6E2C\uFF09</div>";
+      } else if (_oeSupported) {
+        exhHtml += '<div style="font-size:11px;color:var(--text-dim);margin-top:4px">\u203B ' + _lapLabel + "\u30FB\u307E\u308F\u308A\u8DB3\u30FB\u76F4\u7DDA\uFF08\u5834\u306E\u30B5\u30A4\u30C8\u306E\u30AA\u30EA\u30B8\u30CA\u30EB\u5C55\u793A\uFF09\u306F\u3001\u307E\u3060\u5C4A\u3044\u3066\u3044\u307E\u305B\u3093\uFF08\u5C55\u793A\u306E\u5F8C\u306B\u53D6\u308A\u307E\u3059\uFF09</div>";
       } else {
         exhHtml += '<div style="font-size:11px;color:var(--text-dim);margin-top:4px">\u203B \u3053\u306E\u5834\u306F\u4E00\u5468\u30FB\u307E\u308F\u308A\u8DB3\u30FB\u76F4\u7DDA\u306E\u30AA\u30EA\u30B8\u30CA\u30EB\u5C55\u793A\u306B\u672A\u5BFE\u5FDC\uFF08boatrace.jp \u516C\u5F0F\u306B\u306F\u975E\u63B2\u8F09\uFF09</div>';
       }
