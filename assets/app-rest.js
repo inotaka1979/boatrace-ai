@@ -9772,8 +9772,16 @@ function _parseKiryu(html){
       }
       bymap[waku]=rec;
     }
-    return Object.keys(bymap).length?bymap:null;
+    return _oeHasLapTimes(bymap)?bymap:null;
   }catch(e){ return null; }
+}
+
+function _oeHasLapTimes(bymap){
+  for(var k in bymap){
+    var b=bymap[k];
+    if(b&&((b.lap_time||0)>0||(b.turn_time||0)>0||(b.straight_time||0)>0)) return true;
+  }
+  return false;
 }
 
 function _parseKojima(html){

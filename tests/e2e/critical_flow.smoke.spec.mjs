@@ -5,6 +5,12 @@
 // 実行: cd build && npx playwright test --project=webkit-smoke
 
 import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const FIXTURES = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'tests', 'fixtures');
+const fixture = (name) => readFileSync(resolve(FIXTURES, name), 'utf8');
 
 test.beforeEach(async ({ page }) => {
   // FIX: WebKit (iOS Safari) は Playwright の bypassCSP: true を完全には尊重せず、
@@ -104,4 +110,63 @@ test('下メニュー「選手」で選手ページが開き、検索欄が出�
   await expect(page.locator('#racerSearchInput')).toBeVisible();
   // 選手ページの下に設定ページの中身（DB 情報）がはみ出していないこと
   await expect(page.locator('#dbInfo')).toBeHidden();
+});
+
+// 2026-12-06: 唐津のオリジナル展示（一周・まわり足・直線）。唐津のサイトが 11/30 ごろに作りを変え、Worker は
+//   「展示タイム」のページ (page=yosou-tenjitime&nthday=YYYYMMDD&race=N) を取るようになった。アプリの読み取り
+//   (_parseKiryu。DOMParser を使うので実ブラウザで見る) が、その実ページを読めること。展示の前のページ
+//   （時刻が 1 つも無い）は null にして、展示の後に開き直した時に取り直すこと（時刻 0 の表を入れると取り直さなかった）。
+//   フィクスチャは取得側（scripts/tests/test_orig_exhibition_parse.py）と同じ実ページ（12/06 唐津 5R・12R）。
+test('唐津のオリジナル展示: 「展示タイム」の実ページを読み、展示の前は後で取り直す', async ({ page }) => {
+  const post = fixture('karatsu_yosou_tenjitime_R05.html');
+  const pre = fixture('karatsu_yosou_tenjitime_R12_pre.html');
+  let phase = 'pre';
+  const hits = [];
+  await page.route('**/orig-exhibition-proxy?**', async (route) => {
+    const u = new URL(route.request().url());
+    hits.push(u.searchParams.get('jcd') + '-' + u.searchParams.get('race') + ':' + phase);
+    const isTarget = u.searchParams.get('jcd') === '23' && u.searchParams.get('race') === '5';
+    await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: isTarget && phase === 'post' ? post : pre });
+  });
+  await page.goto('/index.html');
+  await page.waitForFunction(
+    () => typeof window._parseKiryu === 'function' && typeof window._loadOrigExhibitionLive === 'function',
+    { timeout: 30_000 }
+  );
+
+  // 展示タイムだけあって一周・まわり足・直線が空のページ（実ページの col5〜col7 を空にしたもの）も、まだ届いていない扱い
+  const exOnly = post.replace(/(<td class="col[567][^"]*" rowspan="2">)[0-9.]+(<\/td>)/g, '$1$2');
+  expect(exOnly).not.toBe(post);
+  const parsed = await page.evaluate(
+    ([a, b, c]) => ({ post: window._parseKiryu(a), pre: window._parseKiryu(b), exOnly: window._parseKiryu(c) }),
+    [post, pre, exOnly]
+  );
+  expect(parsed.pre).toBeNull();
+  expect(parsed.exOnly).toBeNull();
+  expect(Object.keys(parsed.post)).toEqual(['1', '2', '3', '4', '5', '6']);
+  expect(parsed.post[1]).toEqual({ racer_boat_number: 1, ex_time: 6.75, lap_time: 37.46, turn_time: 5.3, straight_time: 7.89 });
+  expect(parsed.post[2]).toEqual({ racer_boat_number: 2, ex_time: 6.76, lap_time: 36.8, turn_time: 5.33, straight_time: 7.83 });
+  expect(parsed.post[6]).toEqual({ racer_boat_number: 6, ex_time: 6.84, lap_time: 37.93, turn_time: 5.68, straight_time: 7.8 });
+
+  // 展示の前に開いた: 表を入れず、取り直せる状態に戻す
+  await page.evaluate(() => {
+    if (window._origExhibIndex[23]) delete window._origExhibIndex[23][5];
+    window._oeLiveTried['23-5'] = false;
+    window._loadOrigExhibitionLive(23, 5);
+  });
+  await expect.poll(() => hits.filter((h) => h === '23-5:pre').length, { timeout: 10_000 }).toBe(1);
+  await expect.poll(() => page.evaluate(() => window._oeLiveTried['23-5']), { timeout: 10_000 }).toBe(false);
+  expect(await page.evaluate(() => !!(window._origExhibIndex[23] && window._origExhibIndex[23][5]))).toBe(false);
+
+  // 展示の後に開き直した: 取り直して一周・まわり足・直線が入る
+  phase = 'post';
+  await page.evaluate(() => window._loadOrigExhibitionLive(23, 5));
+  await expect
+    .poll(() => page.evaluate(() => (window._origExhibIndex[23] && window._origExhibIndex[23][5] && window._origExhibIndex[23][5][1].lap_time) || 0), { timeout: 10_000 })
+    .toBe(37.46);
+  expect(hits.filter((h) => h.startsWith('23-5:'))).toEqual(['23-5:pre', '23-5:post']);
+  // 取れた後は、もう取りに行かない
+  await page.evaluate(() => window._loadOrigExhibitionLive(23, 5));
+  await page.waitForTimeout(300);
+  expect(hits.filter((h) => h.startsWith('23-5:')).length).toBe(2);
 });

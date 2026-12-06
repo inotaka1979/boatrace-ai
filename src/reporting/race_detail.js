@@ -491,11 +491,20 @@ function openRace(sid, rn) {
     }
     exhHtml += '</tbody></table></div>';
     // オリジナル展示(各場サイトの実測 一周/まわり足/直線)が取れた場はその旨、未対応場は注記。
+    //   2026-12-06: 対応している場でまだ取れていない時（展示の前・場のサイトから取れない時）は「未対応」と
+    //   書かない（唐津のサイトの作り替えで取れなかった間、唐津が未対応と出ていた）。
+    var _oeSupported =
+      !!(globalThis._OE_VENUES && globalThis._OE_VENUES[sid]) || !!(globalThis._OE_FMT && globalThis._OE_FMT[sid]);
     if (_hasOe) {
       exhHtml +=
         '<div style="font-size:11px;color:var(--text-dim);margin-top:4px">' +
         _lapLabel +
         '・まわり足・直線は当該場オフィシャルサイトのオリジナル展示（実測）</div>';
+    } else if (_oeSupported) {
+      exhHtml +=
+        '<div style="font-size:11px;color:var(--text-dim);margin-top:4px">※ ' +
+        _lapLabel +
+        '・まわり足・直線（場のサイトのオリジナル展示）は、まだ届いていません（展示の後に取ります）</div>';
     } else {
       exhHtml +=
         '<div style="font-size:11px;color:var(--text-dim);margin-top:4px">※ この場は一周・まわり足・直線のオリジナル展示に未対応（boatrace.jp 公式には非掲載）</div>';

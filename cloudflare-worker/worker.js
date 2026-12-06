@@ -2507,13 +2507,16 @@ export default {
         fetchHeaders.Referer = 'https://omurakyotei.jp/yosou/sp/syussou/';
       } else if (jcdN === 1 || jcdN === 22 || jcdN === 23) {
         // 桐生(1)/福岡(22)/唐津(23): 同ベンダーの直前情報表(col4=展示/col5-1=一周
-        //   (桐生は半周)/col5-2=まわり足/col5-3=直線)。桐生/福岡は ajax_cyokuzen.php?race=N 直接、
-        //   唐津は ajax が 404 のため同じ表を含むフルページ(yosou-cyokuzen)から取得(probe 2026-07-02)。
+        //   (桐生は半周)/col5-2=まわり足/col5-3=直線)。桐生/福岡は ajax_cyokuzen.php?race=N 直接。
+        //   唐津は ajax が 404 のため、同じ表を含むフルページから取る。2026-12-06: 唐津のサイトが
+        //   11/30 ごろに作りを変え、前のページ (page=yosou-cyokuzen&race=N) は「404 NOT FOUND」の
+        //   ページ（HTTP は 200）になった。同じ表（オリジナル展示データ = 一周/まわり足/直線）は
+        //   「展示タイム」のタブ page=yosou-tenjitime&nthday=YYYYMMDD&race=N にある（日付が要る）。
         const cb = jcdN === 1 ? 'https://www.kiryu-kyotei.com'
           : jcdN === 22 ? 'https://www.boatrace-fukuoka.com'
           : 'https://www.boatrace-karatsu.jp';
         upstream = jcdN === 23
-          ? `${cb}/sp/index.php?page=yosou-cyokuzen&race=${parseInt(race)}`
+          ? `${cb}/sp/index.php?page=yosou-tenjitime&nthday=${hd}&race=${parseInt(race)}`
           : `${cb}/sp/ajax/ajax_cyokuzen.php?race=${parseInt(race)}`;
         fetchHeaders.Referer = cb + '/sp/';
         fetchHeaders['X-Requested-With'] = 'XMLHttpRequest';
