@@ -333,7 +333,7 @@ await t('展示の前に欠場の印の付いたページ: その艇に racer_ab
   officialHits = [];
   const kv = makeKV();
   const out = await refresh(kv);
-  assert.deepStrictEqual(out.exhibition_scrape, { targets: 1, scraped: 1, merged: 0, weather: 0, absent: 1 });
+  assert.deepStrictEqual(out.exhibition_scrape, { targets: 1, scraped: 1, merged: 0, weather: 0, absent: 1, late: 0, late_scraped: 0 });
   assert.strictEqual(out.previews.kv_ok, true, '印が付いた回は previews を書き直す');
   const r = kvRow(kv, 14, 12);
   assert.strictEqual(r.boats[3].racer_absent, true);
@@ -362,7 +362,7 @@ await t('欠場の無い展示前のページ: 何も書かない（absent 0・�
   officialPage = { status: 200, body: PAGE_PRE };
   const kv = makeKV();
   const out = await refresh(kv);
-  assert.deepStrictEqual(out.exhibition_scrape, { targets: 1, scraped: 1, merged: 0, weather: 0, absent: 0 });
+  assert.deepStrictEqual(out.exhibition_scrape, { targets: 1, scraped: 1, merged: 0, weather: 0, absent: 0, late: 0, late_scraped: 0 });
   assert.ok(!Object.values(kvRow(kv, 14, 12).boats).some((b) => 'racer_absent' in b));
 });
 await t('展示が出たページ（鳴門 12R の実ページ）: 5 艇の展示 + 1 号艇に racer_absent・進入 null', async () => {
