@@ -389,14 +389,68 @@ function normalizePreviewsDoc(doc) {
   return doc;
 }
 
-function synthesizePreviewsFromPrograms(programs) {
-  const rows = (programs && Array.isArray(programs.programs) ? programs.programs : []).map(p => ({
+function previewRowFromProgram(p) {
+  return {
     race_date: p.race_date,
     race_stadium_number: p.race_stadium_number,
     race_number: p.race_number,
     race_closed_at: p.race_closed_at,
     boats: {},
-  }));
+  };
+}
+
+// 2026-12-06: 番組表にある今日のレースで、previews に行が無いものへ、番組表から空の行を足す。足した数を返す。
+//   上流の previews が今日の分に切り替わっても、今日のすべての場の行があるとは限らない。展示の補完
+//   （mergeBoatraceJpExhibition）は previews に行のあるレースしか取りに行かず、KV の引き継ぎ（carryRicherExhibitions）も
+//   行のあるレースにしか引き継がない。行が無い場は、展示を取りに行かず、前の回に取った展示も消えていた
+//   （2026-12-06 朝、唐津の展示が出なかった。番組表は前の晩に取った分から唐津を出していた。最終日 = 優勝戦の日）。
+//   従来の合成（下の synthesizePreviewsFromPrograms）は、今日の行が 1 つも無い時だけだった。
+function addMissingPreviewRows(previews, programs, today) {
+  if (!isValidPreviewsShape(previews) || !programs || !Array.isArray(programs.programs)) return 0;
+  const have = new Set();
+  for (const r of previews.previews) {
+    // 日付の無い行は今日の行として数える（dropRowsOfOtherDays も残す）。数えないと同じレースが 2 行になる
+    if (r && typeof r === 'object' && (!r.race_date || r.race_date === today)) {
+      have.add(`${r.race_stadium_number}-${r.race_number}`);
+    }
+  }
+  let added = 0;
+  for (const p of programs.programs) {
+    if (!p || typeof p !== 'object' || p.race_date !== today) continue;
+    const key = `${p.race_stadium_number}-${p.race_number}`;
+    if (have.has(key)) continue;
+    have.add(key);
+    previews.previews.push(previewRowFromProgram(p));
+    added++;
+  }
+  return added;
+}
+
+// 2026-12-06: old（前回の KV）にある今日の行で、target に無いものを足す（KV が「古い」と判定された時の経路）。
+//   上流の文書をもとに返すので、上流に行の無い場（上の addMissingPreviewRows）は、この Worker が取った展示ごと
+//   応答から消えていた。足した数を返す。
+function addMissingRowsFromOld(target, old, today) {
+  if (!isValidPreviewsShape(target) || !isValidPreviewsShape(old)) return 0;
+  const have = new Set();
+  for (const r of target.previews) {
+    if (r && typeof r === 'object' && (!r.race_date || r.race_date === today)) {
+      have.add(`${r.race_stadium_number}-${r.race_number}`);
+    }
+  }
+  let added = 0;
+  for (const o of old.previews) {
+    if (!o || typeof o !== 'object' || o.race_date !== today) continue;
+    const key = `${o.race_stadium_number}-${o.race_number}`;
+    if (have.has(key)) continue;
+    have.add(key);
+    target.previews.push(o);
+    added++;
+  }
+  return added;
+}
+
+function synthesizePreviewsFromPrograms(programs) {
+  const rows = (programs && Array.isArray(programs.programs) ? programs.programs : []).map(previewRowFromProgram);
   // 2026-07-19: updated_at は now (合成実行時刻)。旧実装は programs.updated_at を
   //   継承していたが、programs は 1 日数回しか再生成されないため /api/previews の
   //   世代表示が凍結し、展示が 5 分毎に流れていても鮮度 SLO が誤発報した
@@ -1485,6 +1539,12 @@ async function refreshAll(env, opts) {
     out.previews.invalid_shape = !!previews;
     previews = synthesizePreviewsFromPrograms(programs);
   }
+  // 2026-12-06: 上流の今日の previews に行の無い今日のレース（唐津など）にも行を作る（addMissingPreviewRows の説明）。
+  //   KV の引き継ぎ（下）の前に足す。引き継ぎは行のあるレースにしか届かない。
+  if (programsToday && !invalidPreviews) {
+    const added = addMissingPreviewRows(previews, programs, today);
+    if (added) out.previews.added_from_programs = added;
+  }
   // 2026-11-20: 正常な上流 previews でも、前回 KV のほうが展示を多く持つレースは引き継ぐ
   //   （carryRicherExhibitions の説明を参照）。合成 previews は boats が空なので、前回の艇データをそのまま引き継ぐ。
   if (env.BOATRACE_KV && isValidPreviewsShape(previews)) {
@@ -1681,7 +1741,10 @@ async function boundedOnDemandExhibition(env, previews, nowMs) {
     // 2026-11-28: 番組表が今日の分なら、別の日の行には足さない（refreshAll と同じ。足して書くと、前日の行で
     //   KV の今日の分を上書きする）。今日の行が無ければ、足す先が無いので何も書かない。
     const today = _jstDayIso(nowMs);
-    if (rowsByDay(programs, 'programs', today).same > 0) dropRowsOfOtherDays(previews, 'previews', today);
+    if (rowsByDay(programs, 'programs', today).same > 0) {
+      dropRowsOfOtherDays(previews, 'previews', today);
+      addMissingPreviewRows(previews, programs, today); // 2026-12-06: 上流に行の無い今日のレースも取りに行く
+    }
     const stats = await mergeBoatraceJpExhibition(programs, previews, nowMs, MAX_ONDEMAND_SCRAPES);
     // 何も補完できなければ書かない (KV write 枠の節約 + kvWrite のハッシュ diff も効く)
     //   2026-11-29: 欠場の印だけが増えた時も書く（1 レースにつき 1 回きり。印は付いたら外れない）
@@ -1792,6 +1855,8 @@ async function serveFromKV(env, kind, ctx) {
         if (old) mergePreviewsBoatsFrom(data, old);
       } else if (old) {
         carryRicherExhibitions(data, old);
+        // 2026-12-06: 上流に行の無い今日のレース（KV にだけある行）も返す（addMissingRowsFromOld の説明）
+        addMissingRowsFromOld(data, old, _jstDayIso());
       }
     } else if (kind === 'results' && old && isSameJstDay(kvWrapped.updated_at, Date.now())) {
       // この Worker が先に取った確定結果・「レース中止」を、上流の結果に重ねる（cron の refreshAll と同じ）

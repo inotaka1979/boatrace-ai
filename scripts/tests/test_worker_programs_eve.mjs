@@ -444,8 +444,12 @@ await t('上流の previews に今日の行と前日の行が混ざっている�
   const ctx = makeCtx();
   await cron(worker, kv, ctx);
   const pv = doc(kv, 'previews:today').data;
-  assert.deepStrictEqual(pv.previews.map((r) => `${r.race_stadium_number}-${r.race_number}@${r.race_date}`), [`14-1@${DAY}`]);
+  // 2026-12-06: 上流に行の無い今日のレース（14-2・8-1）は、番組表から空の行を作る（前日の行は使わない）
+  assert.deepStrictEqual(pv.previews.map((r) => `${r.race_stadium_number}-${r.race_number}@${r.race_date}`),
+    [`14-1@${DAY}`, `14-2@${DAY}`, `8-1@${DAY}`]);
+  assert.deepStrictEqual(exRaces(pv), [`14-1@${DAY}`], '前日の展示を持ち込まない');
   assert.strictEqual(lastRefresh().previews.other_day, 2);
+  assert.strictEqual(lastRefresh().previews.added_from_programs, 2);
 }));
 await t('日付の無い行は落とさない（previews / results）', quiet(async () => {
   const kv = morning();
@@ -458,7 +462,10 @@ await t('日付の無い行は落とさない（previews / results）', quiet(as
   const worker = await load();
   const ctx = makeCtx();
   await cron(worker, kv, ctx);
-  assert.deepStrictEqual(keys(doc(kv, 'previews:today').data.previews), ['14-1']);
+  // 日付の無い 14-1 の行は残り、同じレースの行を番組表から足さない（2026-12-06: 無い 14-2・8-1 だけ足す）
+  const pv = doc(kv, 'previews:today').data;
+  assert.deepStrictEqual(keys(pv.previews), ['14-1', '14-2', '8-1']);
+  assert.strictEqual(pv.previews.find((r) => r.race_number === 1 && r.race_stadium_number === 14).race_date, undefined);
   assert.deepStrictEqual(keys(doc(kv, 'results:today').data.results), ['8-1']);
   assert.strictEqual(lastRefresh().previews.other_day, 1);
   assert.strictEqual(lastRefresh().results.other_day, 1);
@@ -541,7 +548,7 @@ await t('results: 上流が前日のままなら KV の今日の結果を返し�
   assert.deepStrictEqual(finishedRaces(rs), [`14-1@${DAY}`, `14-2@${DAY}`], '取ってあった 1R は残り、2R が増える');
   assert.deepStrictEqual(days(rs.results), [DAY]);
 }));
-await t('previews: KV がまだ前日の分だけの時は、補完で今日の展示を前日の行に足さない（何も書かない）', quiet(async () => {
+await t('previews: KV がまだ前日の分だけの時は、補完で今日の展示を前日の行に足さない（今日の行を番組表から作って足す）', quiet(async () => {
   const kv = morning();
   clock = at('08:40');
   // 上流の前日の行に、展示の入っていないレースがある（足す先に見えてしまう形）
@@ -550,10 +557,15 @@ await t('previews: KV がまだ前日の分だけの時は、補完で今日の�
   official.beforeinfo = PAGE_EXHIBITION;
   const worker = await load();
   const ctx = makeCtx();
-  const before = kv._store.get('previews:today').value;
   await get(worker, kv, ctx, '/api/previews');
-  assert.strictEqual(kv._store.get('previews:today').value, before);
-  assert.deepStrictEqual(hits.filter((h) => h.startsWith('beforeinfo')), [], '足す先が無いので取りにも行かない');
+  // 2026-12-06 まで: 足す先が無いので取りにも行かず、何も書かなかった（cron が止まっている朝は、今日の展示が出ない）。
+  //   今は cron と同じく、番組表の今日のレースに行を作ってから取る。前日の行は残さない
+  const pv = doc(kv, 'previews:today').data;
+  assert.deepStrictEqual(days(pv.previews), [DAY], '前日の行に足した / 前日の行が残った');
+  assert.deepStrictEqual(keys(pv.previews), ['14-1', '14-2', '8-1']);
+  assert.deepStrictEqual(exRaces(pv), [`14-1@${DAY}`, `14-2@${DAY}`], '締切の窓の中の 2 レース');
+  const hd = DAY.replace(/-/g, '');
+  assert.deepStrictEqual(hits.filter((h) => h.startsWith('beforeinfo')).sort(), [`beforeinfo:14-1@${hd}`, `beforeinfo:14-2@${hd}`]);
 }));
 await t('results: KV に今日の結果がまだ無い時、補完が書くのは今日の結果だけ（前日の行を混ぜない）', quiet(async () => {
   const kv = morning();
@@ -587,6 +599,131 @@ await t('/api/programs: 古いと判定された時も、前の晩の分から�
   assert.deepStrictEqual(days(r.body.programs), [DAY]);
   assert.deepStrictEqual(keys(r.body.programs), ['14-1', '14-2', '8-1']);
   assert.deepStrictEqual(days(doc(kv, 'programs:today').data.programs), [DAY], 'KV も今日の分に書き直す');
+}));
+
+// =============================================================================================
+console.log('[上流の今日の previews に行の無い場（2026-12-06 朝の唐津）]');
+// 番組表は前の晩の分（鳴門 1R 8:35・唐津 1R 8:43・三国 1R 8:51・唐津 2R 9:09）。上流の番組表と previews は今日の分に
+//   切り替わったが、鳴門の行しか無い（唐津はこの日が最終日 = 優勝戦）。従来は、previews に行の無いレースの展示を
+//   取りに行かず、前の回に取った展示も引き継がなかった（行の無いレースは、今日の行が 1 つも無い時にしか作らなかった）。
+function karatsu(hhmm) {
+  const kv = morning();
+  clock = at(hhmm);
+  const row = (sid, rno, t, tag = '') => Object.assign(progRow(sid, rno, 0, DAY, tag), { race_closed_at: `${DAY} ${t}:00` });
+  src.eve = ownDoc(DAY, [row(14, 1, '08:35'), row(23, 1, '08:43'), row(10, 1, '08:51'), row(23, 2, '09:09')]);
+  src.programs = openapiDoc([row(14, 1, '08:35', 'UP')]);
+  src.previews = { previews: [pvRow(14, 1, DAY, false)] };
+  src.results = { results: [] };
+  official = { beforeinfo: PAGE_EXHIBITION, raceresult: null };
+  hits = [];
+  return kv;
+}
+const HD = DAY.replace(/-/g, '');
+const pages = () => hits.filter((h) => h.startsWith('beforeinfo')).sort();
+await t('cron: 上流の今日の previews に行の無いレース（唐津・三国）も、番組表から行を作って展示を取りに行く', quiet(async () => {
+  const kv = karatsu('08:30');
+  const worker = await load();
+  const ctx = makeCtx();
+  await cron(worker, kv, ctx);
+  assert.deepStrictEqual(pages(), [`beforeinfo:10-1@${HD}`, `beforeinfo:14-1@${HD}`, `beforeinfo:23-1@${HD}`], '締切の窓の中の 3 レース');
+  const pv = doc(kv, 'previews:today').data;
+  assert.deepStrictEqual(keys(pv.previews), ['10-1', '14-1', '23-1', '23-2'], '番組表の今日のレースすべてに行がある');
+  assert.deepStrictEqual(days(pv.previews), [DAY]);
+  assert.deepStrictEqual(exRaces(pv), [`10-1@${DAY}`, `14-1@${DAY}`, `23-1@${DAY}`]);
+  assert.strictEqual(lastRefresh().previews.added_from_programs, 3);
+  const r = await get(worker, kv, ctx, '/api/previews');
+  assert.deepStrictEqual(exRaces(r.body), [`10-1@${DAY}`, `14-1@${DAY}`, `23-1@${DAY}`], 'アプリに届く');
+}));
+await t('cron: 上流の今日の previews が空（行 0）でも同じ', quiet(async () => {
+  const kv = karatsu('08:30');
+  src.previews = { previews: [] };
+  const worker = await load();
+  const ctx = makeCtx();
+  await cron(worker, kv, ctx);
+  assert.deepStrictEqual(pages(), [`beforeinfo:10-1@${HD}`, `beforeinfo:14-1@${HD}`, `beforeinfo:23-1@${HD}`]);
+  assert.deepStrictEqual(keys(doc(kv, 'previews:today').data.previews), ['10-1', '14-1', '23-1', '23-2']);
+  assert.strictEqual(lastRefresh().previews.added_from_programs, 4);
+}));
+await t('cron: 番組表に無いレース・別の日の行・上流に行のあるレースは足さない', quiet(async () => {
+  const kv = karatsu('08:30');
+  // 翌日の行と、同じレースの行が 2 つ（唐津 2R）
+  src.eve = ownDoc(DAY, [...src.eve.programs, progRow(23, 3, 60, TOMORROW), src.eve.programs[3]]);
+  src.previews = { previews: [pvRow(14, 1, DAY, false), pvRow(23, 1, DAY, false)] };
+  const worker = await load();
+  const ctx = makeCtx();
+  await cron(worker, kv, ctx);
+  const pv = doc(kv, 'previews:today').data;
+  assert.deepStrictEqual(pv.previews.map((r) => `${r.race_stadium_number}-${r.race_number}@${r.race_date}`).sort(),
+    [`10-1@${DAY}`, `14-1@${DAY}`, `23-1@${DAY}`, `23-2@${DAY}`], '同じレースを 2 行にしない・翌日の行を作らない');
+  assert.strictEqual(lastRefresh().previews.added_from_programs, 2);
+}));
+await t('cron: 番組表（上流の文書をそのまま使う時）に前日の行が混ざっていても、今日の行だけを足す', quiet(async () => {
+  const kv = karatsu('08:30');
+  // 上流の番組表が前の晩の分を全部持っている → 上流の文書をそのまま使う（前日の桐生 1R の行が残っている）
+  src.programs = openapiDoc([...src.eve.programs.map((p) => Object.assign({}, p, { race_title: 'UP' })), progRow(1, 1, 400, YDAY)]);
+  const worker = await load();
+  const ctx = makeCtx();
+  await cron(worker, kv, ctx);
+  assert.strictEqual(lastRefresh().programs.base, 'openapi');
+  const pv = doc(kv, 'previews:today').data;
+  assert.deepStrictEqual(pv.previews.map((r) => `${r.race_stadium_number}-${r.race_number}@${r.race_date}`).sort(),
+    [`10-1@${DAY}`, `14-1@${DAY}`, `23-1@${DAY}`, `23-2@${DAY}`], '前日の行を足した');
+}));
+await t('cron: 前の回に取った唐津の展示は、上流の今日の previews に唐津の行が無くても消えない', quiet(async () => {
+  const kv = karatsu('08:30');
+  src.previews = { previews: [pvRow(14, 1, YDAY, true)] }; // 8:30 は上流がまだ前日のまま → 番組表から作る（従来の形）
+  const worker = await load();
+  const ctx = makeCtx();
+  await cron(worker, kv, ctx);
+  assert.deepStrictEqual(exRaces(doc(kv, 'previews:today').data), [`10-1@${DAY}`, `14-1@${DAY}`, `23-1@${DAY}`]);
+  // 8:50: 上流の previews が今日に切り替わったが、唐津と三国の行が無い。唐津 1R は締切 (8:43) を過ぎ、もう取り直せない
+  clock = at('08:50');
+  src.previews = { previews: [pvRow(14, 1, DAY, false)] };
+  official = { beforeinfo: null, raceresult: null };
+  hits = [];
+  await cron(worker, kv, ctx);
+  const pv = doc(kv, 'previews:today').data;
+  assert.deepStrictEqual(exRaces(pv), [`10-1@${DAY}`, `14-1@${DAY}`, `23-1@${DAY}`], '取ってあった展示が消えた');
+  assert.deepStrictEqual(keys(pv.previews), ['10-1', '14-1', '23-1', '23-2']);
+}));
+await t('KV が古いと判定された時: 上流に行の無い今日のレース（KV にだけある唐津の行）も応答に入れる', quiet(async () => {
+  const kv = karatsu('09:00');
+  const synth = (sid, rno, day = DAY) => ({ race_date: day, race_stadium_number: sid, race_number: rno, race_closed_at: '', boats: {} });
+  seed(kv, 'previews:today', { previews: [richRow(14, 1), richRow(23, 1), synth(23, 2), richRow(23, 4, YDAY)] }, 20);
+  src.previews = { previews: [pvRow(14, 1, DAY, true)] };
+  official = { beforeinfo: null, raceresult: null };
+  const worker = await load();
+  const ctx = makeCtx();
+  const before = kv._store.get('previews:today').value;
+  const r = await get(worker, kv, ctx, '/api/previews');
+  assert.strictEqual(r.body._source, 'live');
+  assert.deepStrictEqual(exRaces(r.body), [`14-1@${DAY}`, `23-1@${DAY}`], '唐津 1R の展示が応答から消えた');
+  assert.deepStrictEqual(keys(r.body.previews), ['14-1', '23-1', '23-2'], 'KV の前日の行は足さない');
+  assert.strictEqual(kv._store.get('previews:today').value, before, '展示が増えていないのに書いた');
+}));
+await t('KV が古いと判定された時: 上流の日付の無い行と同じレースの KV の行は足さない（1 レース 1 行）', quiet(async () => {
+  const kv = karatsu('09:00');
+  seed(kv, 'previews:today', { previews: [richRow(14, 1), richRow(23, 1), richRow(23, 1)] }, 20); // KV に同じレースが 2 行
+  const noDate = pvRow(14, 1, DAY, true);
+  delete noDate.race_date;
+  src.previews = { previews: [noDate, pvRow(10, 1, DAY, false)] };
+  official = { beforeinfo: null, raceresult: null };
+  const worker = await load();
+  const ctx = makeCtx();
+  const r = await get(worker, kv, ctx, '/api/previews');
+  assert.deepStrictEqual(keys(r.body.previews), ['10-1', '14-1', '23-1']);
+}));
+await t('KV が古い時の後ろの補完も、上流にも KV にも行の無い今日のレース（三国 1R・唐津 2R）を取りに行く', quiet(async () => {
+  const kv = karatsu('08:50');
+  seed(kv, 'previews:today', { previews: [richRow(14, 1)] }, 20); // KV は鳴門の行だけ
+  src.previews = { previews: [pvRow(14, 1, DAY, true)] };
+  const worker = await load();
+  const ctx = makeCtx();
+  await get(worker, kv, ctx, '/api/previews');
+  assert.deepStrictEqual(pages(), [`beforeinfo:10-1@${HD}`, `beforeinfo:23-2@${HD}`], '締切の窓の中の 2 レース');
+  const pv = doc(kv, 'previews:today').data;
+  assert.deepStrictEqual(exRaces(pv), [`10-1@${DAY}`, `14-1@${DAY}`, `23-2@${DAY}`]);
+  assert.deepStrictEqual(days(pv.previews), [DAY]);
 }));
 
 globalThis.Date = RealDate;
