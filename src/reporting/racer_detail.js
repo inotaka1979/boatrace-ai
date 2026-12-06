@@ -416,7 +416,8 @@ function _racerRecentCard(info) {
 // ─── 5'. 出走ログ（前日まで。日付・場・枠・進入・ST・着順・決まり手） ──────────────────
 //   data/db/racer_log（scripts/build_racer_log.py）。1 行 = [ymd, sid, rno, boat, course, st, place, tech, out, grade]
 //     st は 1/100 秒（F.01 は -1）、place 0 は着順なし（out にその理由。分からなければ '?'）。
-//   2026-11-20 より前のレースは着順だけ（進入・ST・決まり手は null / 0）。
+//   2026-11-20 より前のレースは着順だけ（進入・ST・決まり手は null / 0）だった。2026-12-06 から、2 日前より前の
+//   レースは上流の過去日で作り直す（全行に進入・ST・決まり手。下の「11/20 以降」の注記は、着順だけの行が残る間だけ出る）。
 var RACER_LOG_HEAD = 15; // 最初に見せる行数（残りは折りたたみ）
 
 function _rLogN(v, lo, hi) {

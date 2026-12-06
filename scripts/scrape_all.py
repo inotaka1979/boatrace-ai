@@ -299,6 +299,22 @@ def _aggregate_racer_stats() -> int:
     return _run_subprocess("aggregate_racer_stats.py", args, timeout_sec=AGG_TIMEOUT_SEC)
 
 
+# 2026-12-06: 選手ごとの出走ログ（build_racer_log.py）は、2 日前より前の日を上流の過去日で作る（選手詳細の出走ログの
+#   進入・ST・決まり手。1 回 50 秒まで取り始め、最も遅くて約 85 秒 + 作って書く時間）。job の予算の残りが
+#   RLOG_BACKFILL_MIN_LEFT_SEC より少ない時は取りに行かず（--no-backfill。手元の結果だけで数秒）、次の run に任せる。
+RLOG_TIMEOUT_SEC = 120
+RLOG_BACKFILL_MIN_LEFT_SEC = 120
+
+
+def _build_racer_log() -> int:
+    left = JOB_BUDGET_SEC - (time.monotonic() - _RUN_STARTED)
+    args = None
+    if left < RLOG_BACKFILL_MIN_LEFT_SEC:
+        log.info("  build_racer_log: job の残り時間が無い → 上流の後追いはこの run では行わない")
+        args = ["--no-backfill"]
+    return _run_subprocess("build_racer_log.py", args, timeout_sec=RLOG_TIMEOUT_SEC)
+
+
 def _backfill_archive() -> int:
     # 2026-11-20: 確定済みレースの展示・オッズを日付付きアーカイブへ後追い（scripts/backfill_archive.py）。
     # 2026-11-26: 内部期限を 150 → 1200 秒に伸ばしたのに合わせて 240 → 1320 秒。
@@ -631,9 +647,10 @@ def main() -> int:
         log.warning("  build_series error: %s (non-fatal)", e)
 
     # 2026-11-26: 選手ごとの出走ログ（data/db/racer_log/NN.json）。前日までの確定結果から作る。
-    #   ローカルのファイルだけで数秒。内容が変わらなければ何も書かない。補助タスクなので失敗は数えない。
+    #   内容が変わらなければ何も書かない。補助タスクなので失敗は数えない。
+    #   2026-12-06: 2 日前より前の日は上流の過去日で作る（job の残り時間がある時だけ取りに行く。_build_racer_log）。
     try:
-        rlog = _run_subprocess("build_racer_log.py", timeout_sec=120)
+        rlog = _build_racer_log()
         if rlog != 0:
             log.warning("  build_racer_log exit=%d (non-fatal)", rlog)
     except Exception as e:  # noqa: BLE001

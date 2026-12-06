@@ -149,6 +149,32 @@ class TestJobLength(unittest.TestCase):
         self.assertEqual(src.count('"aggregate_racer_stats.py"'), 1, "集計を呼ぶのは _aggregate_racer_stats だけ")
         self.assertIn("agg = _aggregate_racer_stats()", src)
 
+    def test_racer_log_backfill_only_when_the_job_has_time(self):
+        """2026-12-06: 出走ログの、上流の過去日の後追い（最も遅くて約 85 秒）は、job の予算が残っている時だけ"""
+        import build_racer_log as bl
+
+        def call(left):
+            calls = []
+            with mock.patch.object(scrape_all, "_run_subprocess",
+                                   side_effect=lambda script, args=None, timeout_sec=600: calls.append(
+                                       (script, args, timeout_sec)) or 0), \
+                 mock.patch.object(scrape_all.time, "monotonic", return_value=90000.0), \
+                 mock.patch.object(scrape_all, "_RUN_STARTED", 90000.0 - (scrape_all.JOB_BUDGET_SEC - left)):
+                self.assertEqual(scrape_all._build_racer_log(), 0)
+            self.assertEqual(len(calls), 1)
+            return calls[0]
+        self.assertEqual(call(1500), ("build_racer_log.py", None, scrape_all.RLOG_TIMEOUT_SEC), "ふだんは取りに行く")
+        self.assertEqual(call(scrape_all.RLOG_BACKFILL_MIN_LEFT_SEC)[1], None, "ちょうど残っている時は取りに行く")
+        self.assertEqual(call(scrape_all.RLOG_BACKFILL_MIN_LEFT_SEC - 1)[1], ["--no-backfill"], "残りが無い時は手元の結果だけ")
+        self.assertEqual(call(-600)[1], ["--no-backfill"])
+        worst = bl.BACKFILL_SEC + bl.BACKFILL_GRACE_SEC + bl.FETCH_TIMEOUT  # 取り始めの上限 + 猶予 + 取りかけの 1 件
+        self.assertLessEqual(worst, scrape_all.RLOG_BACKFILL_MIN_LEFT_SEC, "後追いは job の予算の中で終わる")
+        self.assertLess(worst + 30, scrape_all.RLOG_TIMEOUT_SEC, "作って書く時間を残して、kill の timeout より短い")
+        with open(scrape_all.__file__, encoding="utf-8") as f:
+            src = f.read()
+        self.assertEqual(src.count('"build_racer_log.py"'), 1, "出走ログを作るのは _build_racer_log だけ")
+        self.assertIn("rlog = _build_racer_log()", src)
+
 
 def step_names(text: str) -> list[str]:
     """steps の並び（uses: の action 名か、name:）。コメント行は除く。"""

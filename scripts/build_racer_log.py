@@ -21,7 +21,16 @@
         out    着順が付かなかった理由（"F" "L" "失" "転" "落" "沈" "妨" "エ" "不" "欠"。分からなければ "?"。着順があれば ""）
         grade  グレード（番組表の race_grade_number。分からなければ 0）
       新しい順。1 選手 MAX_PER_RACER 件まで。
-  data/db/racer_log/index.json  {"v": 1, "updated_at", "from", "to", "detail_from", "racers", "entries"}
+  data/db/racer_log/index.json  {"v": 1, "updated_at", "from", "to", "detail_from", "racers", "entries", "upstream"}
+                                upstream = 上流で作った日 {"YYYYMMDD": 行数}（窓の中だけ。0 = 上流に無い日）
+
+2026-12-06 上流の過去日で埋める（利用者の依頼「上流のデータで埋めてください」）:
+  手元の結果は 10/12 からで、進入・ST・決まり手は解析版 2（11/20 から）にしか無く、解析版 2 でも着順の付かなかった
+  理由が分からない艇がある（"?"）。上流 openapi の過去日（results・programs の v2/YYYY/YYYYMMDD.json）は全艇の登録番号・
+  進入・ST・着順を持つので、直近 UPSTREAM_DAYS 日のうち 2 日前より前の日は、上流の行で作る（新しい日から。1 回
+  BACKFILL_SEC 秒まで取り始め、通信が失敗したらその日で止めて次の回へ）。前の日（と上流にまだ無い日）は手元の結果で作る。
+  着順の付かなかった艇は、上流の着順コード 7〜16 を表記に直す（UPSTREAM_OUT）。上流で作った日は、手元の行で上書きしない。
+  関数 build() の既定は取りに行かない（コマンドは行く）。
 
 方針:
   * 今日 (JST) より前の日付だけ。今日の分はアプリが実況の結果から出す。
@@ -44,6 +53,7 @@ import glob
 import json
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from io_utils import atomic_write_json  # noqa: E402
@@ -56,6 +66,19 @@ REBUILD_DAYS = 7
 MAX_AGE_DAYS = 400  # これより古い行は捨てる（走らなくなった選手の行が残り続けないように）
 OUT_DIR = os.path.join("db", "racer_log")
 ENTRY_LEN = 10
+
+# 2026-12-06: 上流の過去日で埋める（モジュールの説明）
+UPSTREAM_URL = "https://boatraceopenapi.github.io/{kind}/v2/{y}/{ymd}.json"
+UPSTREAM_DAYS = 120            # 上流で作る日の範囲（今日の何日前まで。1 選手 60 走なら、走る選手は 2〜3 か月で埋まる）
+UPSTREAM_MIN_AGE_DAYS = 2      # 上流から取るのは 2 日前より前の日だけ（前の日は手元の結果で作る）
+UPSTREAM_MISSING_AGE_DAYS = 7  # 上流に無い (404) 日を「無い日」と決めるのは、7 日より前の日だけ
+BACKFILL_SEC = 50              # 1 回の実行で上流の過去日を取り始める時間の上限（scrape_all の時間切れ 120 秒の中）
+BACKFILL_GRACE_SEC = 15        # 上限を過ぎても取りかけの日を続けてよい時間。過ぎたら、その日は作らずに次の回へ
+FETCH_TIMEOUT = 20             # 上流への 1 件の時間切れ（秒）。最も遅くて 50 + 15 + 20 秒で取り終わる
+FETCH_INTERVAL = 0.1           # 上流への 1 件ごとの間（1 件ずつ取る）
+# 上流の結果の着順コード（7〜16 = 着順の付かなかった艇）→ 出走ログの表記。11/20〜12/05 の自前の結果（解析版 2 の
+#   out_boats）と突き合わせ、12（不）と 15（L）は公式の結果ページ（11/21 鳴門 2R・11/20 平和島 7R）で確かめた
+UPSTREAM_OUT = {7: "妨", 8: "エ", 9: "転", 10: "落", 11: "沈", 12: "不", 13: "失", 14: "F", 15: "L", 16: "欠"}
 
 
 def _load(path: str):
@@ -234,13 +257,140 @@ def _sort_key(e: list) -> tuple:
     return (-e[0], -e[2], e[1])  # 新しい日付 → 後のレース → 場番号
 
 
+# ─── 2026-12-06: 上流の過去日で埋める ──────────────────────────────────────────
+def upstream_day_entries(ymd: int, results_doc, programs_doc) -> list[tuple[int, list]]:
+    """上流の 1 日分（results・programs の文書）から [(登録番号, 行), ...] を作る。その日のレースだけ。
+
+    上流の結果は全艇に登録番号・進入・ST を持つ。着順コード 1〜6 = 着順、7〜16 = 着順なし（UPSTREAM_OUT の表記）。
+    ST は F なら負（-0.04）・L や欠場は null。決まり手の無いレース・着順の付いた艇が 3 未満のレース（中止など）は入れない。
+    グレードは番組表から（無ければ 0）。
+    """
+    grades: dict[tuple[int, int], int] = {}
+    prows = programs_doc.get("programs") if isinstance(programs_doc, dict) else None
+    for p in prows if isinstance(prows, list) else []:
+        if isinstance(p, dict) and _ymd(p.get("race_date")) == ymd:
+            sid, rno = _int(p.get("race_stadium_number")), _int(p.get("race_number"))
+            if sid and rno:
+                grades[(sid, rno)] = _int(p.get("race_grade_number")) or 0
+    out: list[tuple[int, list]] = []
+    rows = (results_doc or {}).get("results") if isinstance(results_doc, dict) else None
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict) or _ymd(r.get("race_date")) != ymd:
+            continue
+        sid, rno = _int(r.get("race_stadium_number")), _int(r.get("race_number"))
+        tech = _int(r.get("race_technique_number")) or 0
+        boats = [b for b in r.get("boats") or [] if isinstance(b, dict)]
+        placed = sum(1 for b in boats if 1 <= (_int(b.get("racer_place_number")) or 0) <= 6)
+        if not sid or not rno or not 1 <= sid <= 24 or not 1 <= tech <= 6 or placed < 3:
+            continue
+        seen: set[int] = set()
+        for b in boats:
+            bn, rid = _int(b.get("racer_boat_number")), _int(b.get("racer_number"))
+            if not bn or not 1 <= bn <= 6 or not rid or bn in seen:
+                continue
+            seen.add(bn)
+            code = _int(b.get("racer_place_number")) or 0
+            place = code if 1 <= code <= 6 else 0
+            label = "" if place else UPSTREAM_OUT.get(code, "?")
+            course = _int(b.get("racer_course_number"))
+            if course is not None and not 1 <= course <= 6:
+                course = None
+            out.append((rid, [ymd, sid, rno, bn, course, _st100(b.get("racer_start_timing")), place, tech, label,
+                              grades.get((sid, rno), 0)]))
+    return out
+
+
+def _fetch_json(fetch, url: str, sleep, tries: int = 3, alive=lambda: True):
+    """(status, 中身)。200 で読めた時だけ (200, 中身)。404 はすぐ返す。形の違う中身は "bad-json"。
+    それ以外（通信の失敗・中身の空の 200）は少し待って 3 回まで取り、だめなら失敗の印を返す。
+    alive() が偽になったら（時間の上限）、取り直さない。（aggregate_racer_stats.py と同じ決まり）"""
+    status = None
+    for attempt in range(tries):
+        status, text = fetch(url)
+        if status == 200 and text:
+            try:
+                obj = json.loads(text)
+            except ValueError:
+                return "bad-json", None
+            return (200, obj) if isinstance(obj, dict) else ("bad-json", None)
+        if status == 404:
+            return 404, None
+        if attempt < tries - 1:
+            if not alive():
+                break
+            sleep(1.5 * (attempt + 1))
+    return ("empty" if status == 200 else status), None
+
+
+def backfill_upstream(state: dict, today: datetime.date, fetch,
+                      budget_sec: float = BACKFILL_SEC, clock=time.monotonic, sleep=time.sleep) -> dict:
+    """直近 UPSTREAM_DAYS 日（2 日前より前）のうち、まだ上流で作っていない日を、新しい日から上流で作る。
+
+    state = {"YYYYMMDD": 行数}（上流で作った日。0 = 上流に無い日）を書き足す。
+    返り値: {"rows": {ymd: [(登録番号, 行), ...]}, "days": 作った日, "missing": 上流に無い日, "error": 止めた日と理由 or None,
+             "left": 残りの日数}
+    """
+    end = today - datetime.timedelta(days=UPSTREAM_MIN_AGE_DAYS)
+    start = today - datetime.timedelta(days=UPSTREAM_DAYS)
+    todo = []
+    d = end
+    while d >= start:
+        ymd = d.strftime("%Y%m%d")
+        if ymd not in state:
+            todo.append(ymd)
+        d -= datetime.timedelta(days=1)
+    t0 = clock()
+
+    def alive():
+        return clock() - t0 < budget_sec + BACKFILL_GRACE_SEC
+
+    got_rows: dict[int, list] = {}
+    done, missing, error = [], [], None
+    for ymd in todo:
+        if clock() - t0 >= budget_sec:
+            break
+        got, timed_out = {}, False
+        for kind in ("results", "programs"):
+            if not alive():
+                timed_out = True
+                break
+            status, obj = _fetch_json(fetch, UPSTREAM_URL.format(kind=kind, y=ymd[:4], ymd=ymd), sleep, alive=alive)
+            got[kind] = (status, obj)
+            sleep(FETCH_INTERVAL)
+            if status not in (200, 404) or (kind == "results" and status == 404):
+                break
+        if timed_out:
+            break  # 時間の上限で取りかけた日 → 作らずに次の回へ（誤りではない）
+        st_r, res = got["results"]
+        if st_r == 404:
+            age = (today - datetime.datetime.strptime(ymd, "%Y%m%d").date()).days
+            if age >= UPSTREAM_MISSING_AGE_DAYS:
+                state[ymd] = 0
+                missing.append(ymd)
+            continue  # まだ上流に出ていない日は、次の回に
+        bad = next(((k, s) for k, (s, _) in got.items() if s not in (200, 404)), None)
+        if bad:
+            error = f"{ymd} {bad[0]} {bad[1]}"
+            break  # 通信が失敗したら止める（次の回にこの日から）
+        rows = upstream_day_entries(int(ymd), res, (got.get("programs") or (None, None))[1])
+        got_rows[int(ymd)] = rows
+        state[ymd] = len(rows)
+        done.append(ymd)
+    left = sum(1 for ymd in todo if ymd not in state)
+    return {"rows": got_rows, "days": done, "missing": missing, "error": error, "left": left}
+
+
 def build(data_dir: str = "data", today: datetime.date | None = None, full: bool = False,
-          rebuild_days: int = REBUILD_DAYS) -> dict:
+          rebuild_days: int = REBUILD_DAYS, fetch=None, backfill_sec: float = 0,
+          clock=time.monotonic, sleep=time.sleep) -> dict:
+    """出走ログを作る。backfill_sec > 0 なら、手元に解析版 2 の結果が無い日を上流の過去日で作る
+    （関数の既定は取りに行かない。コマンドは行く）。"""
     today = today or datetime.datetime.now(JST).date()
     before = int(today.strftime("%Y%m%d"))
     out_dir = os.path.join(data_dir, OUT_DIR)
     index_path = os.path.join(out_dir, "index.json")
-    bootstrap = full or not isinstance(_load(index_path), dict)
+    old_index = _load(index_path)
+    bootstrap = full or not isinstance(old_index, dict)
 
     results = load_results(data_dir, before)
     programs = load_programs(data_dir, before)
@@ -251,14 +401,40 @@ def build(data_dir: str = "data", today: datetime.date | None = None, full: bool
     # まだ 1 行も無い日付は、窓より古くても作る（しばらく止まっていた後でも取りこぼさない）
     known_dates = {e[0] for rows in existing.values() for e in rows}
 
+    # 2026-12-06: 上流で作った日（窓の中だけ残す。作り直し (--full) では一から）
+    window_from = (today - datetime.timedelta(days=UPSTREAM_DAYS)).strftime("%Y%m%d")
+    raw_state = {} if full or not isinstance(old_index, dict) else old_index.get("upstream")
+    state = {k: v for k, v in (raw_state if isinstance(raw_state, dict) else {}).items()
+             if isinstance(k, str) and len(k) == 8 and k.isdigit() and k >= window_from
+             and isinstance(v, int) and not isinstance(v, bool) and v >= 0}
+    back = None
+    if backfill_sec and backfill_sec > 0:
+        if fetch is None:
+            import http_utils  # noqa: PLC0415 — 取りに行く時だけ要る
+
+            def fetch(url):
+                return http_utils.fetch_once(url, timeout=FETCH_TIMEOUT)
+        back = backfill_upstream(state, today, fetch, backfill_sec, clock=clock, sleep=sleep)
+    # 上流で作った日は、手元の行（解析版 1 の「着順のみ」・理由の分からない "?"）で上書きしない
+    upstream_dates = {int(k) for k, v in state.items() if v > 0}
+
     fresh: dict[int, list[list]] = {}
     rebuilt_dates: set[int] = set()
     for key in sorted(results):
+        if key[0] in upstream_dates:
+            continue
         if key[0] < oldest_rebuild and key[0] in known_dates:
             continue
         rows = race_entries(key, results[key], programs.get(key))
         if rows:
             rebuilt_dates.add(key[0])
+        for rid, e in rows:
+            fresh.setdefault(rid, []).append(e)
+    # この回に上流で作った日は、その日の前の行（手元の結果から作った行）と入れ替える
+    for ymd, rows in ((back or {}).get("rows") or {}).items():
+        if not rows or ymd >= before:
+            continue
+        rebuilt_dates.add(ymd)
         for rid, e in rows:
             fresh.setdefault(rid, []).append(e)
 
@@ -296,19 +472,28 @@ def build(data_dir: str = "data", today: datetime.date | None = None, full: bool
         "detail_from": str(min(detail)) if detail else "",
         "racers": len(merged),
         "entries": entries,
+        "upstream": dict(sorted(state.items())),
     }
-    old_index = _load(index_path)
     if written or not isinstance(old_index, dict) or any(old_index.get(k) != v for k, v in summary.items()):
         atomic_write_json(index_path, {**summary, "updated_at": utc_iso_seconds()})
-    return {**summary, "written": written, "rebuilt_dates": len(rebuilt_dates), "bootstrap": bootstrap}
+    out = {k: v for k, v in summary.items() if k != "upstream"}
+    out.update({"written": written, "rebuilt_dates": len(rebuilt_dates), "bootstrap": bootstrap,
+                "upstream_days": sum(1 for v in state.values() if v > 0)})
+    if back is not None:
+        out["backfill"] = {"days": len(back["days"]), "first": back["days"][-1] if back["days"] else None,
+                           "missing": back["missing"], "error": back["error"], "left": back["left"]}
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-dir", default="data")
     ap.add_argument("--full", action="store_true", help="アーカイブにある全日付から作り直す（既存のログは捨てる）")
+    ap.add_argument("--backfill-sec", type=float, default=BACKFILL_SEC,
+                    help="上流の過去日で作る時間の上限（秒。既定 %(default)s）")
+    ap.add_argument("--no-backfill", action="store_true", help="上流の過去日を取りに行かない")
     a = ap.parse_args(argv)
-    s = build(data_dir=a.data_dir, full=a.full)
+    s = build(data_dir=a.data_dir, full=a.full, backfill_sec=0 if a.no_backfill else a.backfill_sec)
     print("racer_log: " + json.dumps(s, ensure_ascii=False))
     return 0
 
