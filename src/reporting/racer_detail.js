@@ -6,7 +6,9 @@
 //   3. 成績（本日の出走表の全国 / 当地 / モーター、ファン手帳の期別成績）
 //   4. コース別成績（ファン手帳の期別: 出走・1着率・2連対・3連対・平均ST・ST順）
 //   5. 直近の着順
-//   6. 当アプリの集計（直近 12 か月: コース別の着と勝ち決まり手、本番 ST）
+//   6. 直近 12 か月の成績（確定結果の集計: コース別の着と勝ち決まり手、本番 ST。4 の次に出す）
+//      2026-12-06: 名前を「当アプリの集計」から変え、集計した期間を出す（中身は上流の確定結果で 12 か月を埋めている。
+//      data/db/racer_stats_view.json・scripts/aggregate_racer_stats.py）
 //   7. 公式サイトの選手ページへのリンク
 // 2026-11-25（第 2 段階）:
 //   - プロフィールに 生年月日・身長・血液型・登録期・来期の級、成績に 1 着 / 2 着回数・優出 / 優勝・能力指数・
@@ -24,7 +26,8 @@
 
 var RACER_OFFICIAL_URL = 'https://www.boatrace.jp/owpc/pc/data/racersearch/profile?toban=';
 var RACER_DAY_LABELS = ['初日', '2日目', '3日目', '4日目', '5日目', '6日目', '7日目'];
-var RACER_AGG_MIN = 3; // 当アプリの集計を出す最少出走数
+var RACER_AGG_MIN = 3; // 直近 12 か月の成績を出す最少出走数
+var RACER_AGG_FILL_DAYS = 3; // 集計の最初の日が窓の始めよりこれ以上遅ければ「埋めている途中」と出す
 var RACER_RECENT_MAX = 20; // 直近の着順に並べる数
 var RACER_CLS = { 1: 'A1', 2: 'A2', 3: 'B1', 4: 'B2' };
 
@@ -542,7 +545,28 @@ function _racerLogCard(info) {
   );
 }
 
-// ─── 6. 当アプリの集計（直近 12 か月） ───────────────────────────────
+// ─── 6. 直近 12 か月の成績（確定結果の集計） ───────────────────────────
+// 集計した期間（view の window.from / to = 畳んだ最初と最後の日）。読めなければ null。
+//   filling = 最初の日が窓の始め（window.racers[0] の 1 日）より RACER_AGG_FILL_DAYS 日以上遅い（上流の過去日を、
+//   新しい日から順に埋めている途中）
+function _racerAggPeriod(w) {
+  var ymd = /^(\d{4})(\d{2})(\d{2})$/;
+  var f = w && ymd.exec(String(w.from || ''));
+  var t = w && ymd.exec(String(w.to || ''));
+  if (!f || !t) return null;
+  var md = function (m, withYear) {
+    return (withYear ? +m[1] + '/' : '') + +m[2] + '/' + +m[3];
+  };
+  var cross = f[1] !== t[1];
+  var out = { text: md(f, cross) + '〜' + md(t, cross), fromMd: md(f, cross), filling: false };
+  var ws = w.racers && /^(\d{4})(\d{2})$/.exec(String(w.racers[0] || ''));
+  if (ws) {
+    var lag = (Date.UTC(+f[1], +f[2] - 1, +f[3]) - Date.UTC(+ws[1], +ws[2] - 1, 1)) / 86400000;
+    out.filling = lag >= RACER_AGG_FILL_DAYS;
+  }
+  return out;
+}
+
 function _racerAggCard(info) {
   var V = globalThis._racerStatsView;
   if (!V) {
@@ -594,16 +618,24 @@ function _racerAggCard(info) {
     if (sz && sz[2] >= 3) line += ' ／ 展示との差 ' + (sz[0] >= 0 ? '+' : '') + _rNum(sz[0], 2);
   }
   var months = (V.window && V.window.racer_months) || 12;
+  var period = _racerAggPeriod(V.window);
   return (
-    '<div class="card"><div class="sec-title">当アプリの集計 <span class="sec-src">直近 ' +
-    months +
-    ' か月・' +
+    '<div class="card"><div class="sec-title">直近 ' +
+    escText(months) +
+    ' か月の成績 <span class="sec-src">確定結果' +
+    (period ? ' ' + escText(period.text) : '') +
+    '・' +
     total +
     ' 走</span></div><table class="ct"><tr><th>コース</th><th>出走</th><th>1着</th><th>2連対</th><th>3連対</th>' +
     '<th class="ta-l">勝ち決まり手</th></tr>' +
     rows +
     '</table>' +
     (line ? '<div class="racer-note">' + line + '</div>' : '') +
+    (period && period.filling
+      ? '<div class="racer-note">集計の途中です（' +
+        escText(period.fromMd) +
+        ' より前の日を、1 日に数回の取得で古い日へ順に足しています）。</div>'
+      : '') +
     '</div>'
   );
 }
@@ -739,7 +771,7 @@ function _racerFootHtml(info, hasAgg, hasOfficial) {
   if (info.prog) src.push('本日の出走表');
   if (info.p) src.push('ファン手帳の期別成績' + (at ? '（' + escText(at) + ' 取得）' : ''));
   if (hasOfficial) src.push('公式サイト（出場予定・過去 3 節）');
-  if (hasAgg) src.push('当アプリの集計');
+  if (hasAgg) src.push('確定結果の集計（直近 12 か月）');
   var lg = typeof _racerLogOf === 'function' ? _racerLogOf(info.id) : null;
   if (lg && lg.rows && lg.rows.length) src.push('確定結果の記録（出走ログ）');
   return (
@@ -767,10 +799,10 @@ function _racerDetailHtml(id, from, now) {
     _racerScheduleCard(info, official, now) +
     _racerStatsCard(info) +
     _racerCourseCard(info) +
+    agg + // 直近 12 か月の成績（2026-12-06: 一番下からコース別成績の次へ）
     // 出走ログがあればそれを、無ければ（まだ届いていない間も）従来の「直近の着順」を出す
     (_racerLogCard(info) || _racerRecentCard(info)) +
     _racerBack3Card(info, official) +
-    agg +
     _racerFootHtml(info, !!agg, !!(official && official.data && official.data.found !== false))
   );
 }

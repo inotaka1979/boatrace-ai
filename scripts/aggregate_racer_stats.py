@@ -316,12 +316,15 @@ def build_view(stats: dict, today: datetime.date) -> dict:
             if acc[0]:
                 motors.setdefault(sid, {})[mno] = acc
     mlist = sorted(months)
+    # 窓の中で、結果を畳んだ日（上流に無い日 = 0 件の日は数えない）
+    days = sorted(d for d, v in stats.get("processed", {}).items() if d[:6] in months and v)
     return {
         "updated_at": utc_iso_seconds(),
         "window": {"racers": [mlist[0], mlist[-1]] if mlist else None, "racer_months": VIEW_MONTHS,
                    "motor_months": MOTOR_VIEW_MONTHS,
-                   # 窓の中で、結果を畳んだ日の数（上流に無い日 = 0 件の日は数えない）
-                   "days": sum(1 for d, v in stats.get("processed", {}).items() if d[:6] in months and v)},
+                   "days": len(days),
+                   # 2026-12-06: 畳んだ日の最初と最後（選手詳細に集計の期間を出す。後追いの途中は from が窓の始めより後）
+                   "from": days[0] if days else None, "to": days[-1] if days else None},
         "processed_days": len(stats.get("processed", {})),
         "racers": racers,
         "motors": motors,
