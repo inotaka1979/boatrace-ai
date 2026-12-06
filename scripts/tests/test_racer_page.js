@@ -7,7 +7,7 @@
  *   - 検索: 漢字・ひらがな・カタカナ・半角カナ・登録番号、並び順、件数の上限
  *   - 選手 1 人分の情報の集め方（今日の出走表 > 名簿 > お気に入りに保存した名前）
  *   - 一覧: 既定のタブ、場の切替、並び順、行の中の ★
- *   - 詳細: プロフィール / 本日の出走 / 今節成績 / 成績 / コース別 / 直近の着順 / 当アプリの集計 / 公式リンク
+ *   - 詳細: プロフィール / 本日の出走 / 今節成績 / 成績 / コース別 / 直近 12 か月の成績 / 直近の着順 / 公式リンク
  *   - プロフィールの取得: 起動時の取得を待つ・二重に取らない・失敗しても落ちない
  *   - 配線: 専用 chunk への振り分け、オフライン用キャッシュ、ページ切替
  *
@@ -380,7 +380,7 @@ t('今節成績: 着順・進入・ST を日ごとに並べる（_seriesSlotsFor
   ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
   assert.ok(!html().includes('今節成績'));
 });
-t('当アプリの集計: 3 走以上で出す。勝ち決まり手と本番 ST。未取得なら取りに行く', () => {
+t('直近 12 か月の成績: 3 走以上で出す。勝ち決まり手と本番 ST。未取得なら取りに行く', () => {
   const { ctx, html } = pageCtx();
   ctx._racerStatsView = {
     window: { racer_months: 12 },
@@ -388,18 +388,67 @@ t('当アプリの集計: 3 走以上で出す。勝ち決まり手と本番 ST�
   };
   ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
   let h = html();
-  assert.ok(h.includes('当アプリの集計 <span class="sec-src">直近 12 か月・6 走</span>'));
-  assert.ok(/<td>4<\/td><td>3<\/td><td>4<\/td><td>4<\/td><td class="ta-l">逃げ 3<\/td>/.test(h), h.split('当アプリの集計')[1].slice(0, 500));
+  assert.ok(h.includes('直近 12 か月の成績 <span class="sec-src">確定結果・6 走</span>'), '期間の無い view（前の形）は期間を出さない');
+  assert.ok(!h.includes('当アプリの集計'), '2026-12-06: 名前を変えた');
+  assert.ok(/<td>4<\/td><td>3<\/td><td>4<\/td><td>4<\/td><td class="ta-l">逃げ 3<\/td>/.test(h), h.split('直近 12 か月の成績')[1].slice(0, 500));
   assert.ok(h.includes('本番の平均ST 0.11（6 走） ／ <span class="c-danger">F 1 回</span> ／ 展示との差 -0.02'));
-  assert.ok(h.includes('/ 当アプリの集計</div>'), '集計を出したときだけ出典に載せる');
+  assert.ok(h.includes('/ 確定結果の集計（直近 12 か月）</div>'), '集計を出したときだけ出典に載せる');
+  assert.ok(!h.includes('集計の途中'));
   ctx._racerStatsView.racers[4320] = { c: { 1: [2, 2, 2, 2] }, kw: {}, st: [0.1, 2, 0, 0] };
   ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
-  assert.ok(!html().includes('当アプリの集計 <span'), '2 走では出さない');
+  assert.ok(!html().includes('か月の成績 <span'), '2 走では出さない');
+  assert.ok(!html().includes('確定結果の集計'), '出さなければ出典にも載せない');
   ctx._racerStatsView = undefined;
   let asked = 0;
   ctx._loadRacerStatsView = () => asked++;
   ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
   assert.strictEqual(asked, 1);
+});
+t('直近 12 か月の成績: 集計した期間を出し、上流の後追いの途中ならそう書く（2026-12-06）', () => {
+  const { ctx, html } = pageCtx();
+  const rs = { c: { 1: [4, 3, 4, 4] }, kw: { 1: { 1: 3 } } };
+  const view = (w) => ({ window: Object.assign({ racers: ['202601', '202612'], racer_months: 12 }, w), racers: { 4320: rs } });
+  const card = () => {
+    const h = html();
+    const i = h.indexOf('か月の成績 <span');
+    return i < 0 ? '' : h.slice(i, h.indexOf('</div></div>', i) + 12);
+  };
+  // 後追いの途中（12/06 朝の本番: 7/8〜12/5）
+  ctx._racerStatsView = view({ from: '20260708', to: '20261205', days: 151 });
+  ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
+  assert.ok(card().includes('<span class="sec-src">確定結果 7/8〜12/5・4 走</span>'), card());
+  assert.ok(card().includes('集計の途中です（7/8 より前の日を、1 日に数回の取得で古い日へ順に足しています）。'), card());
+  // 埋まった（窓の始めから 3 日未満の遅れは「途中」としない）
+  ctx._racerStatsView = view({ from: '20260102', to: '20261205', days: 338 });
+  ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
+  assert.ok(card().includes('確定結果 1/2〜12/5・4 走') && !card().includes('集計の途中'), card());
+  ctx._racerStatsView = view({ from: '20260103', to: '20261205', days: 337 });
+  ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
+  assert.ok(!card().includes('集計の途中'), '2 日遅れはまだ途中としない');
+  ctx._racerStatsView = view({ from: '20260104', to: '20261205', days: 336 });
+  ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
+  assert.ok(card().includes('集計の途中です（1/4 より前'), '3 日遅れからは途中');
+  // 年をまたぐ窓は年も書く
+  ctx._racerStatsView = view({ racers: ['202602', '202701'], from: '20260201', to: '20270105' });
+  ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
+  assert.ok(card().includes('確定結果 2026/2/1〜2027/1/5・4 走') && !card().includes('集計の途中'), card());
+  // 形の違う期間は出さない（外から来たデータ）
+  ctx._racerStatsView = view({ from: '<b>1</b>', to: '20261205' });
+  ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
+  assert.ok(card().includes('<span class="sec-src">確定結果・4 走</span>') && !html().includes('<b>1</b>'), card());
+  ctx._racerStatsView = view({ racer_months: '<i>x</i>', from: '20260708', to: '20261205', racers: ['<x>'] });
+  ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
+  assert.ok(html().includes('直近 &lt;i&gt;x&lt;/i&gt; か月の成績') && !card().includes('集計の途中'), '窓の始めが読めなければ途中と書かない');
+});
+t('直近 12 か月の成績: コース別成績（ファン手帳）の次、出走ログ・直近の着順の前に出す（2026-12-06）', () => {
+  const { ctx, html } = pageCtx();
+  ctx._racerStatsView = { window: { racer_months: 12, from: '20260708', to: '20261205', racers: ['202601', '202612'] }, racers: { 4320: { c: { 1: [4, 3, 4, 4] } } } };
+  ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
+  const h = html();
+  const iCourse = h.indexOf('コース別成績 <span');
+  const iAgg = h.indexOf('か月の成績 <span');
+  const iRecent = h.indexOf('直近 20 走の着順');
+  assert.ok(iCourse > 0 && iAgg > iCourse && iRecent > iAgg, [iCourse, iAgg, iRecent].join(' '));
 });
 t('戻る: 一覧から開いたら一覧（タブ・検索語のまま）、他のページからはそのページ', () => {
   const { ctx, html } = pageCtx();

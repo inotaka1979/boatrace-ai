@@ -312,6 +312,8 @@ class TestBackfill(unittest.TestCase):
                          sleep=_no_sleep)
             self.assertEqual(out["backfill"]["days"], 3)
             self.assertEqual(up.days(), ["20261208", "20261207", "20261206"], "新しい日から")
+            w = _view(d)["window"]
+            self.assertEqual([w["from"], w["to"]], ["20261206", "20261208"], "後追いの途中: 期間は畳んだ日だけ")
             self.assertEqual(out["backfill"]["left"], 5)
             self.assertEqual(sorted(set(k for k, _ in up.calls)), ["previews", "programs", "results"])
             out2 = ag.run(d, datetime.date(2026, 12, 10), fetch=up, backfill_sec=1000, clock=lambda: len(up.calls),
@@ -325,6 +327,7 @@ class TestBackfill(unittest.TestCase):
             self.assertEqual(len(up.days()), 8, "一度畳んだ日は取り直さない")
             v = _view(d)
             self.assertEqual(v["window"]["days"], 8)
+            self.assertEqual([v["window"]["from"], v["window"]["to"]], ["20261201", "20261208"])
             rid = str(_rows("upstream", "results")[0]["boats"][0]["racer_number"])
             self.assertEqual(sum(x[0] for x in v["racers"][rid]["c"].values()),
                              8 * sum(1 for r in _rows("upstream", "results") for b in r["boats"]
@@ -364,6 +367,17 @@ class TestBackfill(unittest.TestCase):
                                  "形の違う中身は取り直さない・空の中身は 3 回まで")
                 self.assertEqual(out["backfill"]["missing"], [])
 
+    def test_view_period_counts_only_folded_days_in_window(self):
+        """view の期間 (window.from / to): 窓の中で 1 件以上畳んだ日の最初と最後（2026-12-06。選手詳細に出す）"""
+        ag.VIEW_MONTHS = 12  # このクラスの setUp は 1 か月にしている（tearDown が戻す）
+        stats = ag._empty_stats()
+        stats["processed"] = {"20251231": 4, "20260101": 0, "20260102": 5, "20261209": 3, "20261210": 0}
+        w = ag.build_view(stats, datetime.date(2026, 12, 11))["window"]
+        self.assertEqual([w["from"], w["to"], w["days"]], ["20260102", "20261209", 2],
+                         "窓の外（2025-12）と 0 件の日（上流に無い日）は期間に入れない")
+        w = ag.build_view(ag._empty_stats(), datetime.date(2026, 12, 11))["window"]
+        self.assertEqual([w["from"], w["to"], w["days"]], [None, None, 0])
+
     def test_missing_days_old_recorded_recent_retried(self):
         with tempfile.TemporaryDirectory() as d:
             up = FakeUpstream(missing=["20261215", "20261205"])
@@ -375,6 +389,7 @@ class TestBackfill(unittest.TestCase):
             self.assertEqual(out["backfill"]["left"], 1)
             self.assertEqual(sum(1 for k, y in up.calls if y == "20261205"), 1, "404 は取り直さない・他の種類も取らない")
             self.assertEqual(_view(d)["window"]["days"], 16, "0 件の日は数えない（12/01〜12/18 の 18 日 − 2 日）")
+            self.assertEqual(_view(d)["window"]["from"], "20261201")
 
     def test_days_with_own_results_are_not_fetched(self):
         with tempfile.TemporaryDirectory() as d:

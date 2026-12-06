@@ -190,6 +190,7 @@
   var RACER_OFFICIAL_URL = "https://www.boatrace.jp/owpc/pc/data/racersearch/profile?toban=";
   var RACER_DAY_LABELS = ["\u521D\u65E5", "2\u65E5\u76EE", "3\u65E5\u76EE", "4\u65E5\u76EE", "5\u65E5\u76EE", "6\u65E5\u76EE", "7\u65E5\u76EE"];
   var RACER_AGG_MIN = 3;
+  var RACER_AGG_FILL_DAYS = 3;
   var RACER_RECENT_MAX = 20;
   var RACER_CLS = { 1: "A1", 2: "A2", 3: "B1", 4: "B2" };
   function _rNum(v, digits) {
@@ -433,6 +434,23 @@
     });
     return '<div class="card"><div class="sec-title">\u51FA\u8D70\u30ED\u30B0 <span class="sec-src">\u524D\u65E5\u307E\u3067\u306E ' + rows.length + ' \u8D70</span></div><div class="racer-note lg-sum">' + _rLogSummary(rows) + '</div><div class="lg-wrap"><table class="ct lg">' + RACER_LOG_TH + head + "</table></div>" + (rest.length ? '<details class="lg-more"><summary>\u3055\u3089\u306B ' + rest.length + ' \u8D70\u3092\u8868\u793A</summary><div class="lg-wrap"><table class="ct lg">' + RACER_LOG_TH + rest.map(_rLogRow).join("") + "</table></div></details>" : "") + '<div class="racer-note">\u7740\u306E\u300C\u2014\u300D\u3084\u6587\u5B57\uFF08F\u30FB\u8EE2\u30FB\u5931 \u306A\u3069\uFF09\u306F\u7740\u9806\u306A\u3057\u3002' + (partial ? "\u9032\u5165\u30FBST\u30FB\u6C7A\u307E\u308A\u624B\u306F 2026/11/20 \u4EE5\u964D\u306E\u30EC\u30FC\u30B9\u304B\u3089\u8A18\u9332\u3057\u3066\u3044\u307E\u3059\u3002" : "") + "</div></div>";
   }
+  function _racerAggPeriod(w) {
+    var ymd = /^(\d{4})(\d{2})(\d{2})$/;
+    var f = w && ymd.exec(String(w.from || ""));
+    var t = w && ymd.exec(String(w.to || ""));
+    if (!f || !t) return null;
+    var md = function(m, withYear) {
+      return (withYear ? +m[1] + "/" : "") + +m[2] + "/" + +m[3];
+    };
+    var cross = f[1] !== t[1];
+    var out = { text: md(f, cross) + "\u301C" + md(t, cross), fromMd: md(f, cross), filling: false };
+    var ws = w.racers && /^(\d{4})(\d{2})$/.exec(String(w.racers[0] || ""));
+    if (ws) {
+      var lag = (Date.UTC(+f[1], +f[2] - 1, +f[3]) - Date.UTC(+ws[1], +ws[2] - 1, 1)) / 864e5;
+      out.filling = lag >= RACER_AGG_FILL_DAYS;
+    }
+    return out;
+  }
   function _racerAggCard(info) {
     var V = globalThis._racerStatsView;
     if (!V) {
@@ -466,7 +484,8 @@
       if (sz && sz[2] >= 3) line += " \uFF0F \u5C55\u793A\u3068\u306E\u5DEE " + (sz[0] >= 0 ? "+" : "") + _rNum(sz[0], 2);
     }
     var months = V.window && V.window.racer_months || 12;
-    return '<div class="card"><div class="sec-title">\u5F53\u30A2\u30D7\u30EA\u306E\u96C6\u8A08 <span class="sec-src">\u76F4\u8FD1 ' + months + " \u304B\u6708\u30FB" + total + ' \u8D70</span></div><table class="ct"><tr><th>\u30B3\u30FC\u30B9</th><th>\u51FA\u8D70</th><th>1\u7740</th><th>2\u9023\u5BFE</th><th>3\u9023\u5BFE</th><th class="ta-l">\u52DD\u3061\u6C7A\u307E\u308A\u624B</th></tr>' + rows + "</table>" + (line ? '<div class="racer-note">' + line + "</div>" : "") + "</div>";
+    var period = _racerAggPeriod(V.window);
+    return '<div class="card"><div class="sec-title">\u76F4\u8FD1 ' + escText(months) + ' \u304B\u6708\u306E\u6210\u7E3E <span class="sec-src">\u78BA\u5B9A\u7D50\u679C' + (period ? " " + escText(period.text) : "") + "\u30FB" + total + ' \u8D70</span></div><table class="ct"><tr><th>\u30B3\u30FC\u30B9</th><th>\u51FA\u8D70</th><th>1\u7740</th><th>2\u9023\u5BFE</th><th>3\u9023\u5BFE</th><th class="ta-l">\u52DD\u3061\u6C7A\u307E\u308A\u624B</th></tr>' + rows + "</table>" + (line ? '<div class="racer-note">' + line + "</div>" : "") + (period && period.filling ? '<div class="racer-note">\u96C6\u8A08\u306E\u9014\u4E2D\u3067\u3059\uFF08' + escText(period.fromMd) + " \u3088\u308A\u524D\u306E\u65E5\u3092\u30011 \u65E5\u306B\u6570\u56DE\u306E\u53D6\u5F97\u3067\u53E4\u3044\u65E5\u3078\u9806\u306B\u8DB3\u3057\u3066\u3044\u307E\u3059\uFF09\u3002</div>" : "") + "</div>";
   }
   var RACER_TIME_LABEL = { morning: "\u30E2\u30FC\u30CB\u30F3\u30B0", summer: "\u30B5\u30DE\u30FC\u30BF\u30A4\u30E0", nighter: "\u30CA\u30A4\u30BF\u30FC", midnight: "\u30DF\u30C3\u30C9\u30CA\u30A4\u30C8" };
   var RACER_WD = ["\u65E5", "\u6708", "\u706B", "\u6C34", "\u6728", "\u91D1", "\u571F"];
@@ -546,7 +565,7 @@
     if (info.prog) src.push("\u672C\u65E5\u306E\u51FA\u8D70\u8868");
     if (info.p) src.push("\u30D5\u30A1\u30F3\u624B\u5E33\u306E\u671F\u5225\u6210\u7E3E" + (at ? "\uFF08" + escText(at) + " \u53D6\u5F97\uFF09" : ""));
     if (hasOfficial) src.push("\u516C\u5F0F\u30B5\u30A4\u30C8\uFF08\u51FA\u5834\u4E88\u5B9A\u30FB\u904E\u53BB 3 \u7BC0\uFF09");
-    if (hasAgg) src.push("\u5F53\u30A2\u30D7\u30EA\u306E\u96C6\u8A08");
+    if (hasAgg) src.push("\u78BA\u5B9A\u7D50\u679C\u306E\u96C6\u8A08\uFF08\u76F4\u8FD1 12 \u304B\u6708\uFF09");
     var lg = typeof _racerLogOf === "function" ? _racerLogOf(info.id) : null;
     if (lg && lg.rows && lg.rows.length) src.push("\u78BA\u5B9A\u7D50\u679C\u306E\u8A18\u9332\uFF08\u51FA\u8D70\u30ED\u30B0\uFF09");
     return '<div class="racer-foot"><a class="racer-ext" href="' + RACER_OFFICIAL_URL + encodeURIComponent(info.id) + '" target="_blank" rel="noopener noreferrer">\u516C\u5F0F\u30B5\u30A4\u30C8\u306E\u9078\u624B\u30DA\u30FC\u30B8\u3092\u958B\u304F \u2197</a>' + (src.length ? '<div class="racer-note">\u51FA\u5178: ' + src.join(" / ") + "</div>" : "") + "</div>";
@@ -556,8 +575,9 @@
     if (typeof _racerAiMarkReset === "function") _racerAiMarkReset();
     var agg = _racerAggCard(info);
     var official = _racerOfficialFor(info);
-    return '<button type="button" class="back-btn" data-action="racerBack">' + escText(_racerBackLabel(from)) + "</button>" + _racerProfileCard(info, now) + _racerTodayCard(info, now) + _racerTomorrowCard(info, now) + _racerScheduleCard(info, official, now) + _racerStatsCard(info) + _racerCourseCard(info) + // 出走ログがあればそれを、無ければ（まだ届いていない間も）従来の「直近の着順」を出す
-    (_racerLogCard(info) || _racerRecentCard(info)) + _racerBack3Card(info, official) + agg + _racerFootHtml(info, !!agg, !!(official && official.data && official.data.found !== false));
+    return '<button type="button" class="back-btn" data-action="racerBack">' + escText(_racerBackLabel(from)) + "</button>" + _racerProfileCard(info, now) + _racerTodayCard(info, now) + _racerTomorrowCard(info, now) + _racerScheduleCard(info, official, now) + _racerStatsCard(info) + _racerCourseCard(info) + agg + // 直近 12 か月の成績（2026-12-06: 一番下からコース別成績の次へ）
+    // 出走ログがあればそれを、無ければ（まだ届いていない間も）従来の「直近の着順」を出す
+    (_racerLogCard(info) || _racerRecentCard(info)) + _racerBack3Card(info, official) + _racerFootHtml(info, !!agg, !!(official && official.data && official.data.found !== false));
   }
   globalThis._racerDetailHtml = _racerDetailHtml;
   globalThis._racerLogCard = _racerLogCard;
