@@ -174,7 +174,7 @@ function _loadRacerOfficialMany(ids, onEach) {
 }
 
 // ─── 出走ログ（日付・場・進入・ST・着順・決まり手）— scripts/build_racer_log.py ──────────────────
-//   data/db/racer_log/NN.json（NN = 登録番号 % 100、1 ファイル 10〜20KB）。選手詳細を開いた時に、その選手の
+//   data/db/racer_log/NN.json（NN = 登録番号 % 100、1 ファイル 20〜40KB）。選手詳細を開いた時に、その選手の
 //   入った 1 ファイルだけ取る。前日までの分（当日の分は「本日の出走」が実況の結果から出す）。
 var RACER_LOG_SHARDS = 100;
 var RACER_LOG_TTL_MS = 30 * 60000;
