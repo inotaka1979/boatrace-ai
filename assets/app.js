@@ -17166,7 +17166,8 @@ async function _loadNextOpen(){
         if (e.val < 999) stRankMap[e.boat] = i2;
       });
       var favSet = typeof _favIdSet === "function" ? _favIdSet() : {};
-      boatsHtml = '<div class="section-title">\u51FA\u8D70\u8868<span class="sec-hint">\u9078\u624B\u540D\u3092\u62BC\u3059\u3068\u9078\u624B\u306E\u6210\u7E3E</span></div>';
+      boatsHtml = _racerRankTable(boatMap, pvMap, ctx.sid, ctx.absent, favSet);
+      boatsHtml += '<div class="section-title">\u51FA\u8D70\u8868<span class="sec-hint">\u9078\u624B\u540D\u3092\u62BC\u3059\u3068\u9078\u624B\u306E\u6210\u7E3E</span></div>';
       boatsHtml += '<div class="detail-table-wrap"><table class="detail-table">';
       boatsHtml += "<tr>";
       for (var bn = 1; bn <= 6; bn++) {
@@ -17267,7 +17268,7 @@ async function _loadNextOpen(){
         }
         var mr = pf(bt.racer_assigned_motor_top_2_percent);
         var me = motorEvalGrade(mr);
-        boatsHtml += '<td><span class="' + me.cls + '">' + me.grade + '</span> <span style="font-size:11px;color:var(--text-sub)">' + me.label + "</span></td>";
+        boatsHtml += '<td><span class="' + me.cls + '">' + me.grade + '</span> <span class="dt-me">' + me.label + "</span></td>";
       }
       boatsHtml += "<th>\u30E2\u30FC\u30BF\u30FC</th></tr>";
       boatsHtml += "<tr>";
@@ -17293,9 +17294,9 @@ async function _loadNextOpen(){
         var wr = pf(bt.racer_national_top_1_percent);
         var t2 = pf(bt.racer_national_top_2_percent);
         var hlCls = wr >= 6 ? "hl-pink" : "";
-        boatsHtml += '<td class="' + hlCls + '"><b>' + wr.toFixed(2) + '</b><br><span class="fs-9">2\u9023:' + t2.toFixed(1) + "%</span></td>";
+        boatsHtml += '<td class="' + hlCls + '"><b>' + wr.toFixed(2) + '</b><br><span class="fs-9">' + t2.toFixed(1) + "%</span></td>";
       }
-      boatsHtml += "<th>\u5168\u56FD\u52DD\u7387</th></tr>";
+      boatsHtml += "<th>\u5168\u56FD\u52DD\u7387<br>2\u9023\u7387</th></tr>";
       boatsHtml += "<tr>";
       for (var bn = 1; bn <= 6; bn++) {
         var bt = boatMap[bn];
@@ -17306,9 +17307,9 @@ async function _loadNextOpen(){
         var lwr = pf(bt.racer_local_top_1_percent);
         var lt2 = pf(bt.racer_local_top_2_percent);
         var hlCls = lwr >= 6 ? "hl-pink" : "";
-        boatsHtml += '<td class="' + hlCls + '"><b>' + lwr.toFixed(2) + '</b><br><span class="fs-9">2\u9023:' + lt2.toFixed(1) + "%</span></td>";
+        boatsHtml += '<td class="' + hlCls + '"><b>' + lwr.toFixed(2) + '</b><br><span class="fs-9">' + lt2.toFixed(1) + "%</span></td>";
       }
-      boatsHtml += "<th>\u5F53\u5730\u52DD\u7387</th></tr>";
+      boatsHtml += "<th>\u5F53\u5730\u52DD\u7387<br>2\u9023\u7387</th></tr>";
       boatsHtml += "<tr>";
       for (var bn = 1; bn <= 6; bn++) {
         var bt = boatMap[bn];
@@ -17455,7 +17456,7 @@ async function _loadNextOpen(){
     }
     return slots;
   }
-  var TECH_SHORT = { 1: "\u9003\u3052", 2: "\u5DEE\u3057", 3: "\u307E\u304F\u308A", 4: "\u307E\u304F\u308A\u5DEE\u3057", 5: "\u629C\u304D", 6: "\u6075\u307E\u308C" };
+  var TECH_SHORT = { 1: "\u9003\u3052", 2: "\u5DEE\u3057", 3: "\u307E\u304F\u308A", 4: "\u6372\u308A\u5DEE\u3057", 5: "\u629C\u304D", 6: "\u6075\u307E\u308C" };
   var LOSS_SHORT = { 2: "\u5DEE\u3055\u308C", 3: "\u6372\u3089\u308C", 4: "\u6372\u3089\u308C\u5DEE\u3057", 5: "\u629C\u304B\u308C", 6: "\u6075\u307E\u308C" };
   function _onRacerStatsLoaded() {
     try {
@@ -17469,17 +17470,110 @@ async function _loadNextOpen(){
   function _pct(a, b) {
     return b > 0 ? Math.round(a / b * 100) + "%" : "-";
   }
+  var EV_CLS = { SS: "ev-ss", S: "ev-s", A: "ev-a", B: "ev-b", C: "ev-c" };
+  var EV_NONE = '<span class="ev-none">-</span>';
+  function _evPill(letter) {
+    var cls = typeof letter === "string" && Object.prototype.hasOwnProperty.call(EV_CLS, letter) ? EV_CLS[letter] : "";
+    return cls ? '<span class="ev-pill ' + cls + '">' + letter + "</span>" : EV_NONE;
+  }
+  function _rankedView() {
+    var V = globalThis._racerStatsView;
+    return V && V.window && V.window.ranked === true ? V : null;
+  }
+  function _courseOf(pvMap, bn) {
+    var pv = pvMap[bn];
+    return pv && pv.racer_course_number >= 1 && pv.racer_course_number <= 6 ? pv.racer_course_number : bn;
+  }
+  function _motorRank(sid, mno) {
+    var V = _rankedView();
+    var sm = V && V.motors && mno ? V.motors[String(sid)] : null;
+    var mv = sm ? sm[String(mno)] : null;
+    return Array.isArray(mv) && mv.length > 4 ? mv[4] : null;
+  }
+  function _exCell(ex) {
+    if (!Array.isArray(ex) || typeof ex[0] !== "number" || typeof ex[1] !== "number") return EV_NONE;
+    if (!(ex[0] > 0) || !(ex[1] >= 0) || ex[1] > ex[0]) return EV_NONE;
+    var p = (ex[1] / ex[0] * 100).toFixed(1);
+    var pct = (ex[1] === 0 ? "0" : p === "100.0" ? "100" : p) + "%";
+    if (typeof ex[2] === "string" && Object.prototype.hasOwnProperty.call(EV_CLS, ex[2]))
+      return _evPill(ex[2]) + '<span class="ev-sub">' + pct + "</span>";
+    return '<span class="ev-sub ev-few">' + pct + "<br>" + ex[0] + "\u56DE</span>";
+  }
+  function _posInt(v) {
+    var n = typeof v === "number" ? v : parseInt(v, 10);
+    return isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  }
+  var EV_OPEN_KEY = "boatrace_ev_open";
+  function _evIsOpen() {
+    if (typeof globalThis._evOpen !== "boolean") {
+      globalThis._evOpen = !(typeof safeParse === "function" && safeParse(EV_OPEN_KEY, true) === false);
+    }
+    return globalThis._evOpen;
+  }
+  function _evFoldLabel(open) {
+    return open ? "\u305F\u305F\u3080 \u25B4" : "\u3072\u3089\u304F \u25BE";
+  }
+  function _evToggle() {
+    var open = !_evIsOpen();
+    globalThis._evOpen = open;
+    if (typeof safeSet === "function") safeSet(EV_OPEN_KEY, open);
+    if (typeof document === "undefined") return;
+    var body = document.getElementById("evBody");
+    var head = document.getElementById("evHead");
+    var fold = document.getElementById("evFold");
+    if (body) body.hidden = !open;
+    if (head) head.setAttribute("aria-expanded", open ? "true" : "false");
+    if (fold) fold.textContent = _evFoldLabel(open);
+  }
+  function _racerRankTable(boatMap, pvMap, sid, absent, favSet) {
+    var V = _rankedView();
+    if (!V || !V.racers) return "";
+    favSet = favSet || {};
+    var months = V.window && V.window.racer_months || 12;
+    var open = _evIsOpen();
+    var h = '<button type="button" class="ev-head" id="evHead" data-action="evToggle" aria-expanded="' + (open ? "true" : "false") + '" aria-controls="evBody">\u8A55\u4FA1<span class="sec-hint">SS\u301CC\u30FB\u76F4\u8FD1 ' + months + ' \u304B\u6708\u306E\u96C6\u8A08</span><span class="ev-fold" id="evFold">' + _evFoldLabel(open) + '</span></button><div class="ev-body" id="evBody"' + (open ? "" : " hidden") + '><div class="ev-wrap"><table class="ev-table"><thead><tr><th class="ev-waku">\u67A0</th><th class="ev-name">\u767B\u756A/\u652F\u90E8/\u7D1A/\u5E74\u9F62<br>\u9078\u624B\u540D</th><th>\u52DD\u7387</th><th>\u5E73\u5747<br>ST</th><th>\u67A0<br>\u52DD\u7387</th><th>\u67A0<br>\u5E73ST</th><th>ST<br>\u30BA\u30EC</th><th>\u5C55\u793A<br>\u4FE1\u983C</th><th class="ev-mt">\u30E2\u30FC\u30BF\u30FC</th></tr></thead><tbody>';
+    for (var bn = 1; bn <= 6; bn++) {
+      var bt = boatMap[bn];
+      if (!bt) continue;
+      var rid = _posInt(bt.racer_number);
+      var age = _posInt(bt.racer_age);
+      var isAbsent = Array.isArray(absent) && absent.indexOf(bn) >= 0;
+      var rs = rid ? V.racers[String(rid)] : null;
+      var course = String(_courseOf(pvMap, bn));
+      var cw = rs && rs.cw && Array.isArray(rs.cw[course]) ? rs.cw[course] : null;
+      var cst = rs && rs.cst && Array.isArray(rs.cst[course]) ? rs.cst[course] : null;
+      var meta = "<i>" + (rid || "-") + "/</i><wbr><i>" + escText(bt.racer_branch_name || "-") + "/</i><wbr><i>" + (CLASS_NAME[bt.racer_class_number] || "-") + "/</i><wbr><i>" + (age ? age + "\u6B73" : "-") + "</i>";
+      var nameHtml = String(bt.racer_name || "").split(/\s+/).filter(Boolean).map(function(part) {
+        return "<i>" + escText(part) + "</i>";
+      }).join(" ");
+      var cells = isAbsent ? '<td colspan="7" class="ev-out"><span class="absent-tag">\u6B20\u5834</span></td>' : "<td>" + [
+        _evPill(rs && Array.isArray(rs.w) ? rs.w[1] : null),
+        _evPill(rs ? rs.sr : null),
+        _evPill(cw ? cw[1] : null),
+        _evPill(cst ? cst[1] : null),
+        _evPill(rs ? rs.zr : null),
+        _exCell(rs ? rs.ex : null),
+        _evPill(_motorRank(sid, bt.racer_assigned_motor_number))
+      ].join("</td><td>") + "</td>";
+      h += '<tr><td class="ev-waku ev-w' + bn + '">' + bn + "</td>" + (rid ? '<td class="ev-name racer-link" role="button" tabindex="0" data-action="openRacer" data-arg-id="' + rid + '">' : '<td class="ev-name">') + '<span class="ev-meta">' + meta + '</span><span class="ev-nm' + (isAbsent ? " ev-absent" : "") + '">' + (rid ? '<span class="fav-mark" data-fav-mark="' + rid + '"' + (favSet[String(rid)] ? "" : " hidden") + ">\u2605</span>" : "") + nameHtml + "</span></td>" + cells + "</tr>";
+    }
+    return h + '</tbody></table></div><details class="ev-help"><summary>\u8A55\u4FA1\u306E\u898B\u65B9</summary><div class="ev-note">\u5F53\u30A2\u30D7\u30EA\u306E\u96C6\u8A08\uFF08\u76F4\u8FD1 ' + months + " \u304B\u6708\u306E\u78BA\u5B9A\u7D50\u679C\uFF09\u306E\u4E2D\u306E\u9806\u4F4D\u3067\u3059\u3002SS \u4E0A\u4F4D 3%\u30FBS 10%\u30FBA 30%\u30FBB 60%\u30FBC \u305D\u308C\u4EE5\u4E0B\u3002\u300C-\u300D\u306F\u51FA\u8D70\u304C\u5C11\u306A\u304F\u8A55\u4FA1\u306A\u3057\u3002<br>\u30FB\u52DD\u7387: \u7740\u9806\u70B9\uFF081 \u7740 10 \u70B9\u301C6 \u7740 1 \u70B9\uFF09\u306E\u5E73\u5747<br>\u30FB\u67A0: \u3053\u306E\u30EC\u30FC\u30B9\u306E\u30B3\u30FC\u30B9\uFF08\u5C55\u793A\u306E\u9032\u5165\u3002\u7121\u3051\u308C\u3070\u8247\u756A\uFF09<br>\u30FBST\u30BA\u30EC: \u5C55\u793A\u3068\u672C\u756A\u306E ST \u306E\u5DEE\u306E\u5C0F\u3055\u3055<br>\u30FB\u5C55\u793A\u4FE1\u983C: \u5C55\u793A\u30BF\u30A4\u30E0\u304C 1 \u756A\u3060\u3063\u305F\u6642\u306E 1 \u7740\u7387\uFF08\u4E0B\u306E\u6570\u5B57\u3002\u8584\u3044\u5B57\u306F\u56DE\u6570\u304C\u5C11\u306A\u304F\u8A55\u4FA1\u306A\u3057\uFF09<br>\u30FB\u30E2\u30FC\u30BF\u30FC: \u5834\u306E\u4E2D\u3067\u3001\u521D\u5378\u304B\u3089\u306E 2 \u9023\u7387<br>\u4E88\u60F3\u306E\u8A08\u7B97\u306B\u306F\u4F7F\u3063\u3066\u3044\u307E\u305B\u3093\u3002</div></details></div>";
+  }
+  if (typeof ACTION_HANDLERS === "object" && ACTION_HANDLERS) {
+    ACTION_HANDLERS.evToggle = function() {
+      _evToggle();
+    };
+  }
   function _racerStatsRows(boatMap, pvMap, sid) {
     var V = globalThis._racerStatsView;
     if (!V) {
       if (typeof _loadRacerStatsView === "function") _loadRacerStatsView(_onRacerStatsLoaded);
       return "";
     }
-    var rows = { course: "", tech: "", st: "", motor: "" };
+    var rows = { course: "", tech: "", st: "", sz: "", motor: "" };
     for (var bn = 1; bn <= 6; bn++) {
       var bt = boatMap[bn];
-      var pv = pvMap[bn];
-      var course = pv && pv.racer_course_number >= 1 && pv.racer_course_number <= 6 ? pv.racer_course_number : bn;
+      var course = _courseOf(pvMap, bn);
       var rs = bt && bt.racer_number ? V.racers[String(bt.racer_number)] : null;
       var c = rs && rs.c ? rs.c[String(course)] : null;
       rows.course += c ? "<td>" + _pct(c[1], c[0]) + '<br><span class="fs-9">2\u9023' + _pct(c[2], c[0]) + " (" + c[0] + ")</span></td>" : "<td>-</td>";
@@ -17487,41 +17581,42 @@ async function _loadNextOpen(){
       if (rs && c && c[0] > 0) {
         var kw = rs.kw && rs.kw[String(course)] || {};
         if (course === 1) {
-          tech = "\u9003\u3052" + _pct(kw["1"] || 0, c[0]);
+          tech = "\u9003\u3052 " + _pct(kw["1"] || 0, c[0]);
           var l1 = rs.l1 || {};
           var parts = [];
           Object.keys(l1).sort(function(a, b) {
             return l1[b] - l1[a];
           }).slice(0, 2).forEach(function(k) {
-            parts.push((LOSS_SHORT[k] || "\u4ED6") + _pct(l1[k], c[0]));
+            parts.push((LOSS_SHORT[k] || "\u4ED6") + " " + _pct(l1[k], c[0]));
           });
-          if (parts.length) tech += '<br><span class="fs-9">' + parts.join("<br>") + "</span>";
+          if (parts.length) tech += '<br><span class="dt-s">' + parts.join("<br>") + "</span>";
         } else {
           var ks = Object.keys(kw).sort(function(a, b) {
             return kw[b] - kw[a];
           });
-          tech = ks.length ? ks.slice(0, 2).map(function(k) {
-            return (TECH_SHORT[k] || "\u4ED6") + kw[k];
-          }).join("<br>") : "\u52DD\u3061\u306A\u3057";
+          tech = ks.length ? '<span class="dt-s">' + ks.slice(0, 2).map(function(k) {
+            return (TECH_SHORT[k] || "\u4ED6") + " " + kw[k];
+          }).join("<br>") + "</span>" : "\u52DD\u3061\u306A\u3057";
         }
       }
       rows.tech += "<td>" + tech + "</td>";
       var st = rs && rs.st;
       var sz = rs && rs.sz;
       var stCell = st && st[0] != null ? st[0].toFixed(2) : "-";
-      if (sz && sz[2] >= 3)
-        stCell += '<br><span class="fs-9">\u5C55\u793A\u6BD4' + (sz[0] >= 0 ? "+" : "") + sz[0].toFixed(2) + "</span>";
       if (st && st[2] > 0) stCell += '<br><span style="color:var(--danger);font-size:11px">F' + st[2] + "</span>";
       rows.st += "<td>" + stCell + "</td>";
+      rows.sz += sz && sz[2] >= 3 ? "<td>" + (sz[0] >= 0 ? "+" : "") + sz[0].toFixed(2) + "</td>" : "<td>-</td>";
       var mno = bt && bt.racer_assigned_motor_number;
       var mv = mno && V.motors && V.motors[String(sid)] ? V.motors[String(sid)][String(mno)] : null;
       rows.motor += mv ? "<td>" + _pct(mv[2], mv[0]) + '<br><span class="fs-9">(' + mv[0] + ")</span></td>" : "<td>-</td>";
     }
     var win = V.window && V.window.racer_months ? V.window.racer_months : 12;
-    return "<tr>" + rows.course + '<th>\u30B3\u30FC\u30B9<br>\u6210\u7E3E<br><span class="fs-9">' + win + "\u304B\u6708</span></th></tr><tr>" + rows.tech + "<th>\u6C7A\u307E\u308A\u624B</th></tr><tr>" + rows.st + '<th>ST\u50BE\u5411<br><span class="fs-9">' + (V.window && V.window.racer_months || 12) + "\u304B\u6708</span></th></tr><tr>" + rows.motor + '<th>\u30E2\u30FC\u30BF\u30FC<br>2\u9023\u7387<br><span class="fs-9">' + (V.window && V.window.motor_months || 6) + "\u304B\u6708</span></th></tr>";
+    return '<tr class="dt-group"><td colspan="7">\u76F4\u8FD1 ' + win + " \u304B\u6708\u306E\u6210\u7E3E\uFF08\u5F53\u30A2\u30D7\u30EA\u306E\u96C6\u8A08\uFF09</td></tr><tr>" + rows.course + "<th>\u30B3\u30FC\u30B9<br>\u6210\u7E3E</th></tr><tr>" + rows.tech + "<th>\u6C7A\u307E\u308A\u624B</th></tr><tr>" + rows.st + "<th>\u5E73\u5747ST</th></tr><tr>" + rows.sz + "<th>\u5C55\u793A\u6BD4</th></tr><tr>" + rows.motor + '<th>\u30E2\u30FC\u30BF\u30FC<br>2\u9023\u7387<br><span class="fs-9">' + (V.window && V.window.motor_months || 6) + "\u304B\u6708</span></th></tr>";
   }
   globalThis._renderRaceDetailBoats = _renderRaceDetailBoats;
   globalThis._racerStatsRows = _racerStatsRows;
+  globalThis._racerRankTable = _racerRankTable;
+  globalThis._evToggle = _evToggle;
   globalThis._seriesSlotsFor = _seriesSlotsFor;
 })();
 

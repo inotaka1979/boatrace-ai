@@ -91,20 +91,24 @@ class TestFold(unittest.TestCase):
             self.assertIn("2", r["4001"]["m"]["202611"]["c"])
 
     def test_st_flying_late_and_exhibition_gap(self):
+        race = _race(1, 1, [1, 2, 3, 4, 5, 6], st={1: 0.12}, kinds={5: "F", 6: "L"})
+        pv = {"races": [{"stadium": 1, "race": 1, "boats": {"1": {"racer_start_timing": 0.05}}}]}
         with tempfile.TemporaryDirectory() as d:
-            _write(d, "results", "20261118", {"results": [
-                _race(1, 1, [1, 2, 3, 4, 5, 6], st={1: 0.12}, kinds={5: "F", 6: "L"}),
-            ]})
-            _write(d, "previews", "20261118", {"races": [
-                {"stadium": 1, "race": 1, "boats": {"1": {"racer_start_timing": 0.05}}},
-            ]})
+            _write(d, "results", "20261118", {"results": [race]})
+            _write(d, "previews", "20261118", pv)
             ag.run(d, TODAY)
             r = _stats(d)["racers"]
             self.assertEqual(r["4001"]["m"]["202611"]["st"], [0.12, 1, 0, 0])
-            self.assertEqual(r["4001"]["m"]["202611"]["sz"], [0.07, 0.07, 1])
             self.assertEqual(r["4005"]["m"]["202611"]["st"], [0, 0, 1, 0], "F は合計に入れず回数だけ")
             self.assertEqual(r["4006"]["m"]["202611"]["st"], [0, 0, 0, 1])
-            self.assertEqual(_view(d)["racers"]["4001"]["sz"], [0.07, 0.07, 1])
+            # 2026-12-08: 展示とのズレは版 2 の欄（上流の過去日だけから足す）。手元の日は足さない
+            self.assertNotIn("sz", r["4001"]["m"]["202611"])
+            self.assertNotIn("sz", _view(d)["racers"]["4001"])
+        s = ag._empty_stats()
+        ag.fold_day(s, "20261118", {"results": [race]}, pv, None)
+        m = s["racers"]["4001"]["m"]["202611"]
+        self.assertEqual(m["sz"], [0.07, 0.07, 1])
+        self.assertNotIn("sz", s["racers"]["4005"]["m"]["202611"], "F の艇はズレに入れない")
 
     def test_motor_from_programs(self):
         with tempfile.TemporaryDirectory() as d:
@@ -157,11 +161,15 @@ class TestLedger(unittest.TestCase):
                 "202501": {"c": {"1": [4, 0, 0, 0]}},   # 残るが view の 12 か月の外
                 "202611": {"c": {"1": [2, 1, 2, 2]}},
             }}
+            old["processed"] = {"20241130": 3, "20241201": 4, "20261101": 2}
+            old["processed_r"] = {"20241130": 3, "20261101": 2}
             with open(os.path.join(d, "db", ag.STATS_FILE), "w", encoding="utf-8") as f:
                 json.dump(old, f)
             ag.run(d, TODAY)
             months = set(_stats(d)["racers"]["4001"]["m"])
             self.assertEqual(months, {"202501", "202611"})
+            self.assertEqual(_stats(d)["processed"], {"20241201": 4, "20261101": 2})
+            self.assertEqual(_stats(d)["processed_r"], {"20261101": 2}, "版 2 の記録も同じ月で捨てる")
             self.assertEqual(_view(d)["racers"]["4001"]["c"]["1"], [2, 1, 2, 2])
 
     def test_view_not_rewritten_when_unchanged(self):
@@ -267,7 +275,7 @@ class TestUpstreamShape(unittest.TestCase):
         first = p["races"][0]
         self.assertEqual((first["stadium"], first["race"]), (15, 1))
         self.assertEqual(sorted(first["boats"]), ["1", "2", "3", "4", "5", "6"])
-        self.assertEqual(first["boats"]["1"], {"racer_start_timing": -0.07})
+        self.assertEqual(first["boats"]["1"], {"racer_start_timing": -0.07, "racer_exhibition_time": 6.67})
         self.assertEqual(g, {"programs": []})
 
     def test_exhibition_gap_from_upstream_previews(self):
@@ -392,12 +400,18 @@ class TestBackfill(unittest.TestCase):
             self.assertEqual(_view(d)["window"]["from"], "20261201")
 
     def test_days_with_own_results_are_not_fetched(self):
+        """手元の結果がある日は手元で畳む（番組表は取らない）。選手の版 2 の欄だけを上流の results・previews で足す"""
         with tempfile.TemporaryDirectory() as d:
             _write(d, "results", "20261207", {"results": [_race(1, 1, [1, 2, 3, 4, 5, 6])]})
             up = FakeUpstream()
             ag.run(d, datetime.date(2026, 12, 10), fetch=up, backfill_sec=1000, sleep=_no_sleep)
-            self.assertNotIn("20261207", up.days())
-            self.assertEqual(_stats(d)["processed"]["20261207"], 1)
+            self.assertEqual(sorted(k for k, y in up.calls if y == "20261207"), ["previews", "results"])
+            s = _stats(d)
+            self.assertEqual(s["processed"]["20261207"], 1, "手元の 1 レース")
+            self.assertEqual(s["processed_r"]["20261207"], 24, "版 2 の欄は上流の 24 レース")
+            self.assertEqual(s["racers"]["4001"]["m"]["202612"], {"c": {"1": [1, 1, 1, 1]}, "kw": {"1": {"1": 1}},
+                                                                  "st": [0.15, 1, 0, 0]},
+                             "手元の選手（上流の 11/29 には出ていない）に版 2 の欄は足さない")
 
     def test_time_limit_finishes_the_day_within_grace_else_leaves_it(self):
         """取り始めの上限の後も、取りかけの日は猶予 (BACKFILL_GRACE_SEC = 20) まで続け、過ぎたら畳まずに次の回へ（誤りにしない）"""
@@ -561,6 +575,335 @@ class TestMotorReplacement(unittest.TestCase):
             self.assertEqual(s["processed"], old["processed"], "畳んだ日はそのまま")
             self.assertEqual(s["racers"], {}, "選手の集計は作り直さない（足し直さない）")
             self.assertNotIn("motors_rebuilt_days", ag.run(d, datetime.date(2026, 11, 5)), "作り直しは 1 回だけ")
+
+
+
+# ─── 2026-12-08: 日和式の評価（着順点・コース別 ST・展示タイム 1 位・評価 SS〜C）─────────────────────
+def _pv(sid, rno, times, sts=None):
+    """展示 1 レース: times = {艇番: 展示タイム}、sts = {艇番: 展示 ST}（既定 0.1）"""
+    return {"stadium": sid, "race": rno,
+            "boats": {str(bn): {"racer_exhibition_time": t, "racer_start_timing": (sts or {}).get(bn, 0.1)}
+                      for bn, t in times.items()}}
+
+
+class TestV2Fields(unittest.TestCase):
+    def test_points_course_st_fastest_exhibition_and_gap(self):
+        s = ag._empty_stats()
+        res = {"results": [
+            _race(1, 1, [1, 2, 3, 4, 5, 6], st={1: 0.10, 2: 0.20}),
+            _race(1, 2, [2, 1, 3, 4, 6, 5], course={1: 2, 2: 1}, st={1: 0.14}),  # 前付け: 2 号艇が 1 コース
+        ]}
+        pv = {"races": [
+            _pv(1, 1, {1: 6.70, 2: 6.65, 3: 6.80, 4: 6.75, 5: 6.90, 6: 6.85}),  # 最も速い = 2 号艇（2 着）
+            _pv(1, 2, {1: 6.60, 2: 6.60, 3: 6.70, 4: 6.80, 5: 6.90}),           # 同タイムの 1・2 号艇（6 号艇は無い = 5 艇）
+        ]}
+        self.assertEqual(ag.fold_day(s, "20261118", res, pv, None), 2)
+
+        def m(rid):
+            return s["racers"][str(rid)]["m"]["202611"]
+        self.assertEqual(m(4001)["pt"], {"1": [10, 1], "2": [8, 1]}, "着順点 [合計, 出走] をコース別に")
+        self.assertEqual(m(4002)["pt"], {"2": [8, 1], "1": [10, 1]})
+        self.assertEqual(m(4005)["pt"], {"5": [2 + 1, 2]}, "5 着 2 点・6 着 1 点")
+        self.assertEqual(m(4006)["pt"], {"6": [1 + 2, 2]})
+        self.assertEqual(m(4003)["pt"], {"3": [12, 2]})
+        self.assertEqual(m(4001)["sc"], {"1": [0.1, 1], "2": [0.14, 1]}, "本番 ST をコース別に")
+        self.assertEqual(m(4002)["sc"], {"2": [0.2, 1], "1": [0.15, 1]})
+        self.assertEqual(m(4002)["ex"], [2, 1], "1R は 1 位で 2 着、2R は同タイムの 1 位で 1 着")
+        self.assertEqual(m(4001)["ex"], [1, 0])
+        self.assertNotIn("ex", m(4003))
+        self.assertEqual(m(4002)["sz"], [0.15, 0.15, 2], "本番 ST − 展示 ST")
+        sc6, st6 = json.loads(json.dumps(m(4006)["sc"])), list(m(4006)["st"])
+        late = _race(1, 3, [1, 2, 3, 4, 5, 6], kinds={6: "L"})
+        late["boats"][5]["racer_start_timing"] = 1.2  # 出遅れ (L) の艇に数字の ST があっても数えない
+        ag.fold_day(s, "20261118", {"results": [late]}, None, None)
+        self.assertEqual(m(4006)["sc"], sc6)
+        self.assertEqual(m(4006)["st"], st6[:3] + [st6[3] + 1])
+
+    def test_fastest_exhibition_rules(self):
+        f = ag.fastest_exhibition
+        five = {str(bn): {"racer_exhibition_time": t} for bn, t in ((1, 6.71), (2, 6.70), (3, 6.8), (4, 6.9), (5, 6.75))}
+        self.assertEqual(f(five), {2})
+        self.assertEqual(f(dict(five, **{"6": {"racer_exhibition_time": 6.704}})), {2, 6}, "小数 2 桁で同タイム")
+        four = {k: v for k, v in five.items() if k != "5"}
+        self.assertEqual(f(four), set(), "展示タイムが 5 艇に満たないレースは数えない")
+        for v in (0, None, True, "6.5", 10.0, -1):
+            self.assertEqual(f(dict(four, **{"5": {"racer_exhibition_time": v}})), set(), repr(v))
+        self.assertEqual(f(dict(five, x={"racer_exhibition_time": 6.0})), {2}, "艇番でない鍵は数えない")
+        self.assertEqual(f(dict(five, **{"6": None})), {2})
+        self.assertEqual(f(None), set())
+
+    def test_parts_add_up_to_all(self):
+        """base（手元の日）+ v2（上流）= all。v2 はモーター・入れ替えの記録・ほかの欄に触らない。motors はモーターだけ"""
+        def day(part, s=None):
+            s = s if s is not None else ag._empty_stats()
+            r, p, g = ag.upstream_to_local(_up_day("results", "20261110"), _up_day("previews", "20261110"),
+                                           _up_day("programs", "20261110", (15,)))
+            ag.fold_day(s, "20261110", r, p, g, part=part)
+            return s
+        full = day("all")
+        split = day("v2", day("base"))
+        self.assertEqual(split["racers"], full["racers"])
+        for k in ("motors", "motor_epoch", "motor_last"):
+            self.assertEqual(split[k], full[k], k)
+        self.assertTrue(full["motors"] and full["motor_epoch"])
+        v2 = day("v2")
+        self.assertEqual((v2["motors"], v2["motor_epoch"], v2["motor_last"]), ({}, {}, ""))
+        self.assertEqual({k for e in v2["racers"].values() for mm in e["m"].values() for k in mm}, set(ag.RACER_V2_KEYS))
+        self.assertTrue(all("name" not in e for e in v2["racers"].values()))
+        base = day("base")
+        self.assertFalse({k for e in base["racers"].values() for mm in e["m"].values() for k in mm} & set(ag.RACER_V2_KEYS))
+        mot = day("motors")
+        self.assertEqual(mot["racers"], {})
+        self.assertEqual(mot["motors"], full["motors"])
+        with self.assertRaises(ValueError):
+            day("racers")
+
+
+class TestRankLetters(unittest.TestCase):
+    def test_letters_by_share_of_better_values(self):
+        vals = {str(i): i for i in range(100)}
+
+        def count(g):
+            return {k: list(g.values()).count(k) for k in ("SS", "S", "A", "B", "C")}
+        hi = ag.rank_letters(vals, True)
+        self.assertEqual(count(hi), {"SS": 3, "S": 7, "A": 20, "B": 30, "C": 40}, "上位 3%・10%・30%・60%")
+        self.assertEqual([hi[k] for k in ("99", "97", "96", "90", "89", "70", "69", "40", "39", "0")],
+                         ["SS", "SS", "S", "S", "A", "A", "B", "B", "C", "C"])
+        lo = ag.rank_letters(vals, False)
+        self.assertEqual([lo[k] for k in ("0", "2", "3", "99")], ["SS", "SS", "S", "C"], "小さいほど上")
+        self.assertEqual(ag.rank_letters({"a": 5, "b": 5, "c": 5, "d": 1}, True),
+                         {"a": "SS", "b": "SS", "c": "SS", "d": "C"}, "同じ値は同じ評価（自分より良い値の数で決める）")
+        self.assertEqual(ag.rank_letters({"a": 0.1, "b": 0.1, "c": 0.1, "d": 0.2}, False),
+                         {"a": "SS", "b": "SS", "c": "SS", "d": "C"}, "小さいほど上でも同じ")
+        self.assertEqual(ag.rank_letters({}, True), {})
+
+
+class TestRankedView(unittest.TestCase):
+    TODAY = datetime.date(2026, 12, 11)
+
+    def setUp(self):
+        self._min = ag.RANK_MIN_DAYS
+        ag.RANK_MIN_DAYS = 3
+
+    def tearDown(self):
+        ag.RANK_MIN_DAYS = self._min
+
+    def _stats(self, rdays=3):
+        """40 人（i が大きいほど勝率が高い・平均 ST が速い・コース 1 の ST が遅い・ズレが大きい）+ 出走の少ない 4999"""
+        s = ag._empty_stats()
+        s["processed"] = {f"202612{x:02d}": 10 for x in range(1, 6)}
+        s["processed_r"] = {f"202612{x:02d}": 10 for x in range(1, 1 + rdays)}
+        n = 40
+        for i in range(40):
+            s["racers"][str(5000 + i)] = {"m": {"202612": {
+                "c": {"1": [n, 0, 0, 0], "3": [n, 0, 0, 0]},
+                "pt": {"1": [4 * n + 2 * i, n], "3": [2 * n + (39 - i), n]},
+                "sc": {"1": [round((0.10 + i / 1000) * n, 4), n]},
+                "st": [round((0.20 - i / 1000) * n, 4), n, 0, 0],
+                "sz": [0, round((0.01 + i / 1000) * n, 4), n],
+                "ex": [20, i % 20],
+            }}}
+        s["racers"]["4999"] = {"m": {"202612": {"c": {"1": [5, 5, 5, 5]}, "pt": {"1": [50, 5]}, "sc": {"1": [0.5, 5]},
+                                                "st": [0.5, 5, 0, 0], "sz": [0, 0.05, 5], "ex": [3, 3]}}}
+        return s
+
+    def test_values_and_letters(self):
+        v = ag.build_view(self._stats(), self.TODAY)
+        self.assertEqual((v["window"]["ranked"], v["window"]["rank_days"], v["window"]["days"]), (True, 3, 5))
+        r = v["racers"]
+        top, low = r["5039"], r["5000"]
+        self.assertEqual(top["w"], [round((6 * 40 + 39 + 39) / 80, 2), "SS"])
+        self.assertEqual([r[str(5000 + i)]["w"][1] for i in (38, 37, 36, 35, 28, 27, 16, 15)],
+                         ["SS", "S", "S", "A", "A", "B", "B", "C"])
+        self.assertEqual(low["w"][1], "C")
+        self.assertEqual(top["cw"], {"1": [round((160 + 78) / 40, 2), "SS"], "3": [2.0, "C"]}, "コースごとに比べる")
+        self.assertEqual(low["cw"]["3"], [round((80 + 39) / 40, 2), "SS"])
+        self.assertEqual(low["cst"], {"1": [0.1, "SS"]}, "コース別の平均 ST は小さいほど上")
+        self.assertEqual(top["cst"], {"1": [0.14, "C"]})
+        self.assertEqual((top["sr"], low["sr"]), ("SS", "C"), "平均 ST は小さいほど上")
+        self.assertEqual((low["zr"], top["zr"]), ("SS", "C"), "ズレ（絶対値の平均）は小さいほど上")
+        self.assertEqual((r["5019"]["ex"], r["5039"]["ex"], r["5018"]["ex"]), ([20, 19, "SS"], [20, 19, "SS"], [20, 18, "S"]))
+        self.assertEqual(r["5000"]["ex"], [20, 0, "C"])
+        few = r["4999"]
+        self.assertEqual(few["w"], [10.0, None], "出走 30 未満: 値は出す・評価は付けない（比べる相手にも入れない）")
+        self.assertEqual(few["cw"], {"1": [10.0, None]})
+        self.assertEqual(few["cst"], {"1": [0.1, None]})
+        self.assertEqual(few["ex"], [3, 3, None])
+        self.assertNotIn("sr", few)
+        self.assertNotIn("zr", few)
+
+    def test_no_new_fields_until_enough_days(self):
+        """版 2 の欄をそろえた日が RANK_MIN_DAYS に満たない間（作り直しの途中）は、勝率などの欄も評価も出さない"""
+        s = self._stats(rdays=2)
+        s["motors"] = {"1": {"11": {"202612": [30, 10, 20, 25]}}}
+        v = ag.build_view(s, self.TODAY)
+        self.assertEqual((v["window"]["ranked"], v["window"]["rank_days"]), (False, 2))
+        self.assertEqual({k for x in v["racers"].values() for k in x}, {"c", "st", "sz"})
+        self.assertEqual(v["motors"]["1"]["11"], [30, 10, 20, 25])
+        s["processed_r"]["20251130"] = 10
+        self.assertFalse(ag.build_view(s, self.TODAY)["window"]["ranked"], "窓（12 か月）の外の日は数えない")
+        s["processed_r"]["20261204"] = 0
+        self.assertFalse(ag.build_view(s, self.TODAY)["window"]["ranked"], "0 件の日（上流に無い日）は数えない")
+        s["processed_r"]["20261205"] = 9
+        self.assertTrue(ag.build_view(s, self.TODAY)["window"]["ranked"])
+
+    def test_motor_rank_since_first_use_within_venue(self):
+        s = self._stats()
+        s["motors"] = {
+            "1": {"11": {"202606": [30, 2, 20, 25], "202612": [10, 1, 5, 8]},   # 初卸から 40 走・2 連 25 = 62.5%（1 着 7.5%）
+                  "12": {"202612": [40, 10, 10, 20]},                           # 2 連 25%（1 着 25%）
+                  "13": {"202612": [19, 19, 19, 19]},                           # 19 走 → 評価なし
+                  "14": {"202605": [40, 40, 40, 40]}},                          # 6 か月の外だけ → 出さないが比べる相手
+            "2": {"21": {"202612": [20, 1, 2, 3]}},
+        }
+        m = ag.build_view(s, self.TODAY)["motors"]
+        self.assertEqual(m["1"]["11"], [10, 1, 5, 8, "B"], "数は 6 か月・評価は初卸からの 2 連率（2 番 / 3 台 = 上位 33%）")
+        self.assertEqual(m["1"]["12"], [40, 10, 10, 20, "C"])
+        self.assertEqual(m["1"]["13"], [19, 19, 19, 19])
+        self.assertNotIn("14", m["1"])
+        self.assertEqual(m["2"]["21"], [20, 1, 2, 3, "SS"], "場ごとに比べる")
+
+
+class TestRacerV2Refold(unittest.TestCase):
+    """選手の版 2 の欄を上流の過去日で足し直す（窓は 1 か月。今日 = 12/10 → 12/01〜12/08）"""
+
+    TODAY = datetime.date(2026, 12, 10)
+
+    def setUp(self):
+        self._vm, self._min = ag.VIEW_MONTHS, ag.RANK_MIN_DAYS
+        ag.VIEW_MONTHS = 1
+        ag.RANK_MIN_DAYS = 5
+
+    def tearDown(self):
+        ag.VIEW_MONTHS, ag.RANK_MIN_DAYS = self._vm, self._min
+
+    def _folded(self, d):
+        ag.run(d, self.TODAY, fetch=FakeUpstream(), backfill_sec=1000, sleep=_no_sleep)
+        return _stats(d)
+
+    def _save(self, d, stats):
+        with open(os.path.join(d, "db", ag.STATS_FILE), "w", encoding="utf-8") as f:
+            json.dump(stats, f)
+
+    def test_old_stats_keep_other_fields_and_refold_v2_from_upstream(self):
+        with tempfile.TemporaryDirectory() as d:
+            ref = self._folded(d)
+            self.assertEqual(sorted(ref["processed_r"]), sorted(ref["processed"]))
+            old = json.loads(json.dumps(ref))
+            del old["racer_v"], old["processed_r"]
+            for e in old["racers"].values():
+                for m in e["m"].values():
+                    for k in ("pt", "sc", "ex"):
+                        m.pop(k, None)
+                    if "sz" in m:
+                        m["sz"] = [9.0, 9.0, 99]  # 手元の previews から足した古い値（消して足し直す）
+            self._save(d, old)
+            up = FakeUpstream()
+            out = ag.run(d, self.TODAY, fetch=up, backfill_sec=1000, sleep=_no_sleep)
+            self.assertTrue(out["racer_v2_reset"])
+            self.assertEqual(sorted({k for k, _ in up.calls}), ["previews", "results"], "番組表は取らない")
+            self.assertEqual(len(up.days()), 8)
+            s = _stats(d)
+            self.assertEqual(s["racers"], ref["racers"], "版 2 の欄は上流から足し直し、ほかの欄はそのまま")
+            for k in ("processed", "motors", "motor_epoch", "motor_last", "processed_r"):
+                self.assertEqual(s[k], ref[k], k)
+            self.assertEqual(s["racer_v"], ag.RACER_V)
+            self.assertTrue(_view(d)["window"]["ranked"])
+            up2 = FakeUpstream()
+            out2 = ag.run(d, self.TODAY, fetch=up2, backfill_sec=1000, sleep=_no_sleep)
+            self.assertNotIn("racer_v2_reset", out2)
+            self.assertEqual(up2.calls, [], "足し終えた日は取らない")
+            self.assertEqual(_stats(d)["racers"], ref["racers"], "二重に足さない")
+
+    def test_refold_in_steps_ranks_after_enough_days(self):
+        with tempfile.TemporaryDirectory() as d:
+            ref = self._folded(d)
+            old = json.loads(json.dumps(ref))
+            old["racer_v"] = 1
+            self._save(d, old)
+            up = FakeUpstream()
+            out = ag.run(d, self.TODAY, fetch=up, backfill_sec=6, clock=lambda: len(up.calls), sleep=_no_sleep)
+            self.assertEqual((out["backfill"]["days"], out["backfill"]["left"]), (3, 5), "1 日 2 件ずつ取る")
+            v = _view(d)
+            self.assertEqual((v["window"]["ranked"], v["window"]["rank_days"], v["window"]["days"]), (False, 3, 8))
+            self.assertFalse(any("w" in x or "cw" in x for x in v["racers"].values()), "途中は勝率などを出さない")
+            self.assertTrue(any(m.get("pt") for e in _stats(d)["racers"].values() for m in e["m"].values()))
+            out2 = ag.run(d, self.TODAY, fetch=FakeUpstream(), backfill_sec=1000, sleep=_no_sleep)
+            self.assertEqual(out2["backfill"]["days"], 5)
+            v = _view(d)
+            self.assertTrue(v["window"]["ranked"])
+            # 勝率 = 着順点 ÷ 出走（どの日も同じ 11/29 の行 → 1 日分と同じ値）
+            rid = str(_rows("upstream", "results")[0]["boats"][0]["racer_number"])
+            fin = [b["racer_place_number"] for r in _rows("upstream", "results") for b in r["boats"]
+                   if str(b["racer_number"]) == rid and 1 <= b["racer_place_number"] <= 6]
+            self.assertEqual(v["racers"][rid]["w"][0], round(sum(ag.PLACE_POINTS[x] for x in fin) / len(fin), 2))
+            self.assertEqual(_stats(d)["racers"], ref["racers"])
+
+    def test_local_day_gets_v2_fields_from_upstream_two_days_later(self):
+        with tempfile.TemporaryDirectory() as d:
+            own = _rows("repo", "results")
+            for r in own:
+                r["_parse_v"] = 2
+            _write(d, "results", "20261209", {"results": own})
+            up = FakeUpstream()
+            ag.run(d, self.TODAY, fetch=up, backfill_sec=1000, sleep=_no_sleep)
+            s = _stats(d)
+            self.assertEqual(s["processed"]["20261209"], 24)
+            self.assertNotIn("20261209", s["processed_r"], "前の日は、ほかの欄だけ（版 2 の欄は 2 日前から）")
+            self.assertNotIn("20261209", up.days())
+            up = FakeUpstream()
+            ag.run(d, datetime.date(2026, 12, 11), fetch=up, backfill_sec=1000, sleep=_no_sleep)
+            self.assertEqual(sorted(k for k, y in up.calls if y == "20261209"), ["previews", "results"])
+            s = _stats(d)
+            self.assertEqual(s["processed"]["20261209"], 24, "ほかの欄は足し直さない")
+            self.assertEqual(s["processed_r"]["20261209"], 24)
+            full = ag._empty_stats()
+            for y in sorted(s["processed"], reverse=True):
+                r, p, g = ag.upstream_to_local(_up_day("results", y), _up_day("previews", y), None)
+                ag.fold_day(full, y, r, p, g, part="v2")
+            pick = {rid: {mk: {k: m[k] for k in ag.RACER_V2_KEYS if k in m} for mk, m in e["m"].items()}
+                    for rid, e in s["racers"].items()}
+            want = {rid: {mk: dict(m) for mk, m in e["m"].items()} for rid, e in full["racers"].items()}
+            self.assertEqual(pick, want, "版 2 の欄は上流の行だけから")
+
+    def test_ledger_outside_processed_resets_v2_fields(self):
+        with tempfile.TemporaryDirectory() as d:
+            ref = self._folded(d)
+            bad = json.loads(json.dumps(ref))
+            bad["processed_r"]["20261130"] = 24  # processed に無い日（あり得ない記録）→ 版 2 の欄を作り直す
+            for e in bad["racers"].values():
+                for m in e["m"].values():
+                    if "pt" in m:
+                        for v in m["pt"].values():
+                            v[0] += 1000
+            self._save(d, bad)
+            out = ag.run(d, self.TODAY, fetch=FakeUpstream(), backfill_sec=1000, sleep=_no_sleep)
+            self.assertTrue(out["racer_v2_reset"])
+            s = _stats(d)
+            self.assertEqual(s["racers"], ref["racers"])
+            self.assertEqual(s["processed_r"], ref["processed_r"])
+
+
+    def test_v2_fields_kept_only_inside_view_window(self):
+        """窓（ここでは 1 か月 = 12 月）の外の月からは版 2 の欄と processed_r を消す（ほかの欄は 24 か月残す）"""
+        with tempfile.TemporaryDirectory() as d:
+            ref = self._folded(d)
+            st = json.loads(json.dumps(ref))
+            rid = next(iter(st["racers"]))
+            st["racers"][rid]["m"]["202611"] = {"c": {"1": [1, 1, 1, 1]}, "pt": {"1": [10, 1]}, "sz": [0.1, 0.1, 1]}
+            st["racers"]["9999"] = {"m": {"202611": {"pt": {"1": [10, 1]}}}}
+            st["processed"]["20261130"] = 1
+            st["processed_r"]["20261130"] = 1
+            self._save(d, st)
+            out = ag.run(d, self.TODAY, fetch=FakeUpstream(), backfill_sec=1000, sleep=_no_sleep)
+            self.assertNotIn("racer_v2_reset", out)
+            s = _stats(d)
+            self.assertEqual(s["racers"][rid]["m"]["202611"], {"c": {"1": [1, 1, 1, 1]}})
+            self.assertNotIn("9999", s["racers"], "版 2 の欄しか無い月・選手は消える")
+            self.assertEqual(s["processed"]["20261130"], 1)
+            self.assertNotIn("20261130", s["processed_r"])
+            self.assertEqual(s["processed_r"], ref["processed_r"])
+            self.assertEqual(s["racers"][rid]["m"]["202612"], ref["racers"][rid]["m"]["202612"], "窓の中はそのまま")
 
 
 if __name__ == "__main__":

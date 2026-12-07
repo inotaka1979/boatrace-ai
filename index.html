@@ -57,8 +57,8 @@
 <!-- PI-fix: critical + rest の両方を preload して起動を確実にする
      （rest 内に renderStats / predictRace / openRace / calcTodayStats 等
       ユーザ操作で即必要な関数があり、lazy load では race condition の温床） -->
-<link rel="preload" href="assets/app-critical.min.js?v=43a7fa6a" as="script">
-<link rel="preload" href="assets/app-rest.min.js?v=43a7fa6a" as="script">
+<link rel="preload" href="assets/app-critical.min.js?v=ed0f0653" as="script">
+<link rel="preload" href="assets/app-rest.min.js?v=ed0f0653" as="script">
 <!-- PG-8: critical data fetch を preload で先行（HTML parse と並列化） -->
 <link rel="preload" href="https://boatraceopenapi.github.io/programs/v2/today.json" as="fetch" crossorigin>
 <link rel="preload" href="https://boatraceopenapi.github.io/previews/v2/today.json" as="fetch" crossorigin>
@@ -338,10 +338,42 @@ table.lg td{white-space:nowrap}table.lg .lg-v{text-align:left}table.lg .pl{margi
 
 /* Race Detail - Macour horizontal table */
 .detail-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin-bottom:8px}
-.detail-table{border-collapse:collapse;background:var(--card-bg);border:1px solid var(--border);font-size:11px;table-layout:fixed}
-.detail-table th{background:#F8F8F8;padding:6px 4px;text-align:center;font-weight:500;color:var(--text-sub);border:1px solid var(--border);white-space:nowrap;position:sticky;right:0;z-index:2;min-width:56px;max-width:56px;font-size:10px}
-.detail-table td{padding:5px 4px;text-align:center;border:1px solid var(--border);white-space:nowrap;min-width:72px;vertical-align:middle}
-.detail-table .boat-col-header{text-align:center;font-weight:700;padding:6px 4px;min-width:72px}
+.detail-table{width:100%;border-collapse:collapse;background:var(--card-bg);border:1px solid var(--border);font-size:11px;table-layout:fixed}
+.detail-table th{background:#F8F8F8;padding:4px 1px;text-align:center;font-weight:500;color:var(--text-sub);border:1px solid var(--border);position:sticky;right:0;z-index:2;width:44px;font-size:10px;line-height:13px;word-break:keep-all;overflow-wrap:anywhere}
+.detail-table td{padding:5px 1px;text-align:center;border:1px solid var(--border);vertical-align:middle;line-height:15px;word-break:keep-all;overflow-wrap:anywhere}
+.detail-table .boat-col-header{text-align:center;font-weight:700;padding:6px 1px}
+.detail-table .dt-group td{background:#EEF3F8;color:var(--text-sub);font-weight:700;text-align:left;padding:4px 6px}
+.dt-s{font-size:10px;line-height:13px}
+.dt-me{font-size:11px;color:var(--text-sub)}
+@media (max-width:359px){.detail-table td{font-size:10px;line-height:14px}.detail-table .fs-9,.dt-me{font-size:10px}}
+.ev-head{display:flex;align-items:flex-end;width:100%;min-height:40px;margin:0 0 8px;padding:8px 0 4px;border:0;border-bottom:2px solid var(--accent);background:none;color:var(--text);font-family:inherit;font-size:13px;font-weight:700;line-height:18px;text-align:left;cursor:pointer}
+.ev-fold{margin-left:auto;padding-left:8px;font-size:12px;font-weight:400;line-height:18px;color:var(--accent);white-space:nowrap}
+.ev-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.ev-table{width:100%;border-collapse:collapse;table-layout:fixed;background:var(--card-bg);border:1px solid var(--border)}
+.ev-table th{background:#F8F8F8;color:var(--text-sub);font-size:10px;font-weight:500;line-height:12px;padding:4px 0;text-align:center;border-bottom:1px solid var(--border);word-break:keep-all;width:35px}
+.ev-table td{padding:5px 0;text-align:center;vertical-align:middle;border-bottom:1px solid var(--border);line-height:14px}
+.ev-table .ev-waku{width:18px;padding:0;font-size:12px;font-weight:700}
+.ev-table .ev-name{width:auto;text-align:left;padding:5px 2px 5px 5px;overflow:hidden}
+.ev-table th.ev-name{font-size:9px;line-height:11px}
+.ev-table .ev-mt{width:42px}
+.ev-w1{background:#FFFFFF;color:#000000;border-right:1px solid var(--border)}.ev-w2{background:#000000;color:#FFFFFF}
+.ev-w3{background:#FF1122;color:#FFFFFF}.ev-w4{background:#2255FF;color:#FFFFFF}
+.ev-w5{background:#FFD700;color:#000000}.ev-w6{background:#22CC44;color:#FFFFFF}
+.ev-meta{display:block;font-size:9px;line-height:11px;color:var(--text-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ev-meta i,.ev-nm i{font-style:normal;white-space:nowrap}
+.ev-nm{display:block;font-size:13px;font-weight:700;line-height:17px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ev-absent{color:var(--text-dim);text-decoration:line-through}
+.ev-pill{display:inline-block;box-sizing:border-box;width:28px;height:20px;border-radius:4px;font-size:12px;font-weight:700;line-height:20px;text-align:center;vertical-align:middle}
+.ev-ss{background:#C2185B;color:#FFFFFF}.ev-s{background:#BF360C;color:#FFFFFF}.ev-a{background:#F4B400;color:#3E2700}
+.ev-b{background:#E8EEF8;color:#1F3A68;border:1px solid #9AAED0;line-height:18px}
+.ev-c{background:#F3F3F3;color:#6E6E6E;border:1px solid #D6D6D6;line-height:18px}
+.ev-none{color:var(--text-dim)}
+.ev-table .ev-out{background:#FAFAFA}
+.ev-table tbody tr{height:43px}
+.ev-sub{display:block;font-size:9px;line-height:11px;color:var(--text-sub);margin-top:1px}
+.ev-few{color:var(--text-dim)}
+.ev-help{margin:4px 2px 12px}.ev-help summary{font-size:12px;line-height:16px;color:var(--accent);padding:6px 0;cursor:pointer}
+.ev-note{font-size:11px;line-height:16px;color:var(--text-sub)}
+@media (max-width:359px){.ev-table th{width:30px;font-size:9px;line-height:11px}.ev-table .ev-waku{width:16px}.ev-table .ev-mt{width:38px}.ev-pill{width:25px;height:19px;font-size:11px;line-height:19px}.ev-b,.ev-c{line-height:17px}.ev-nm{font-size:12px;line-height:16px;white-space:normal}.ev-meta{white-space:normal}}
 .boat-badge{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:4px;font-size:12px;font-weight:700;flex-shrink:0}
 .boat-badge-lg{width:28px;height:28px;font-size:14px;border-radius:5px}
 .motor-a{color:#E53935;font-weight:700;font-size:14px}
@@ -932,7 +964,7 @@ button.action-btn:active{background:#F0F0F0}
      旧 lazy 方式は code split 境界で race condition を起こし、ユーザ操作で
      ReferenceError が頻発するため撤廃。?v=N は HTTP cache bypass の
      cache-bust（SW は normalizeRequest で query を剥がす）。 -->
-<script src="assets/app-critical.min.js?v=43a7fa6a" defer></script>
-<script src="assets/app-rest.min.js?v=43a7fa6a" defer></script>
+<script src="assets/app-critical.min.js?v=ed0f0653" defer></script>
+<script src="assets/app-rest.min.js?v=ed0f0653" defer></script>
 </body>
 </html>

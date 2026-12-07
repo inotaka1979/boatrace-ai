@@ -1198,3 +1198,21 @@ node scripts/build_form.mjs --update
 - 当日の前のレースの結果は、予想に入らない（集計は 1 日単位）。
 - 集計に居ない選手（新人・3 年出ていない選手）は、平均の値になる。
 - workflow が毎晩 1.3MB のファイルを commit する。リポジトリの増え方は測っていない。
+
+## 21. レース詳細の評価（SS〜C）が出ない / 選手の集計を作り直す（2026-12-08）
+
+レース詳細の出走表の上の「評価」の表（選手 × 勝率・平均ST・枠勝率・枠平ST・STズレ・展示信頼・モーターの SS〜C）。
+元は `scripts/aggregate_racer_stats.py` の選手・モーターの月別の集計 (`data/db/racer_stats.json`) と、アプリ用の
+`data/db/racer_stats_view.json`。経過は `docs/history/2026-12-3.md`「日和の評価」「日和の画面と同じ形の表」。
+
+- 出るのは、view の `window.ranked` が true の時だけ（窓 12 か月の中で、評価の元の欄 = 版 2 の欄を足した日 `rank_days` が
+  300 日以上）。false の間は評価の表が無い（出走表は前と同じ）。
+- 版 2 の欄（着順点・コース別 ST・展示タイム 1 番・展示とのズレ）は、上流の過去日の results と previews だけから足す
+  （2 日前より前の日。scrape-all の最後の集計で、1 回 110 秒まで。新しい日から）。版 (`RACER_V`) を変えると、この欄だけを
+  消して足し直す（scrape-all の 2 回ほど。コース成績などの欄とモーターは、そのまま）。
+- 確かめる順番:
+  1. `python3 -c "import json;w=json.load(open('data/db/racer_stats_view.json'))['window'];print(w)"` の `ranked`・`rank_days`・`days`。
+  2. scrape-all のログの `aggregate_racer_stats` の行: `"backfill": {"days": 畳んだ日, "left": 残り, "error": 止めた日と理由}`。
+     `racer_v2_reset: true` は、その回に版 2 の欄を消した印。`error` が続く時は、上流の過去日のファイル（§20.4 の URL）を見る。
+  3. 手元で 1 回: `cp -r data /tmp/d && python3 scripts/aggregate_racer_stats.py --data /tmp/d`（上流へ 1 日 2〜3 件取りに行く）。
+- 版 2 の欄の意味を変えたら `RACER_V` を上げる（足し直さないと、前の数え方の値と混ざる）。窓の外の月からは消える。
