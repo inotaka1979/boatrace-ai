@@ -17503,12 +17503,35 @@ async function _loadNextOpen(){
     var n = typeof v === "number" ? v : parseInt(v, 10);
     return isFinite(n) && n > 0 ? Math.floor(n) : 0;
   }
+  var EV_OPEN_KEY = "boatrace_ev_open";
+  function _evIsOpen() {
+    if (typeof globalThis._evOpen !== "boolean") {
+      globalThis._evOpen = !(typeof safeParse === "function" && safeParse(EV_OPEN_KEY, true) === false);
+    }
+    return globalThis._evOpen;
+  }
+  function _evFoldLabel(open) {
+    return open ? "\u305F\u305F\u3080 \u25B4" : "\u3072\u3089\u304F \u25BE";
+  }
+  function _evToggle() {
+    var open = !_evIsOpen();
+    globalThis._evOpen = open;
+    if (typeof safeSet === "function") safeSet(EV_OPEN_KEY, open);
+    if (typeof document === "undefined") return;
+    var body = document.getElementById("evBody");
+    var head = document.getElementById("evHead");
+    var fold = document.getElementById("evFold");
+    if (body) body.hidden = !open;
+    if (head) head.setAttribute("aria-expanded", open ? "true" : "false");
+    if (fold) fold.textContent = _evFoldLabel(open);
+  }
   function _racerRankTable(boatMap, pvMap, sid, absent, favSet) {
     var V = _rankedView();
     if (!V || !V.racers) return "";
     favSet = favSet || {};
     var months = V.window && V.window.racer_months || 12;
-    var h = '<div class="section-title">\u8A55\u4FA1<span class="sec-hint">SS\u301CC\u30FB\u76F4\u8FD1 ' + months + ' \u304B\u6708\u306E\u96C6\u8A08</span></div><div class="ev-wrap"><table class="ev-table"><thead><tr><th class="ev-waku">\u67A0</th><th class="ev-name">\u767B\u756A/\u652F\u90E8/\u7D1A/\u5E74\u9F62<br>\u9078\u624B\u540D</th><th>\u52DD\u7387</th><th>\u5E73\u5747<br>ST</th><th>\u67A0<br>\u52DD\u7387</th><th>\u67A0<br>\u5E73ST</th><th>ST<br>\u30BA\u30EC</th><th>\u5C55\u793A<br>\u4FE1\u983C</th><th class="ev-mt">\u30E2\u30FC\u30BF\u30FC</th></tr></thead><tbody>';
+    var open = _evIsOpen();
+    var h = '<button type="button" class="ev-head" id="evHead" data-action="evToggle" aria-expanded="' + (open ? "true" : "false") + '" aria-controls="evBody">\u8A55\u4FA1<span class="sec-hint">SS\u301CC\u30FB\u76F4\u8FD1 ' + months + ' \u304B\u6708\u306E\u96C6\u8A08</span><span class="ev-fold" id="evFold">' + _evFoldLabel(open) + '</span></button><div class="ev-body" id="evBody"' + (open ? "" : " hidden") + '><div class="ev-wrap"><table class="ev-table"><thead><tr><th class="ev-waku">\u67A0</th><th class="ev-name">\u767B\u756A/\u652F\u90E8/\u7D1A/\u5E74\u9F62<br>\u9078\u624B\u540D</th><th>\u52DD\u7387</th><th>\u5E73\u5747<br>ST</th><th>\u67A0<br>\u52DD\u7387</th><th>\u67A0<br>\u5E73ST</th><th>ST<br>\u30BA\u30EC</th><th>\u5C55\u793A<br>\u4FE1\u983C</th><th class="ev-mt">\u30E2\u30FC\u30BF\u30FC</th></tr></thead><tbody>';
     for (var bn = 1; bn <= 6; bn++) {
       var bt = boatMap[bn];
       if (!bt) continue;
@@ -17534,7 +17557,12 @@ async function _loadNextOpen(){
       ].join("</td><td>") + "</td>";
       h += '<tr><td class="ev-waku ev-w' + bn + '">' + bn + "</td>" + (rid ? '<td class="ev-name racer-link" role="button" tabindex="0" data-action="openRacer" data-arg-id="' + rid + '">' : '<td class="ev-name">') + '<span class="ev-meta">' + meta + '</span><span class="ev-nm' + (isAbsent ? " ev-absent" : "") + '">' + (rid ? '<span class="fav-mark" data-fav-mark="' + rid + '"' + (favSet[String(rid)] ? "" : " hidden") + ">\u2605</span>" : "") + nameHtml + "</span></td>" + cells + "</tr>";
     }
-    return h + '</tbody></table></div><details class="ev-help"><summary>\u8A55\u4FA1\u306E\u898B\u65B9</summary><div class="ev-note">\u5F53\u30A2\u30D7\u30EA\u306E\u96C6\u8A08\uFF08\u76F4\u8FD1 ' + months + " \u304B\u6708\u306E\u78BA\u5B9A\u7D50\u679C\uFF09\u306E\u4E2D\u306E\u9806\u4F4D\u3067\u3059\u3002SS \u4E0A\u4F4D 3%\u30FBS 10%\u30FBA 30%\u30FBB 60%\u30FBC \u305D\u308C\u4EE5\u4E0B\u3002\u300C-\u300D\u306F\u51FA\u8D70\u304C\u5C11\u306A\u304F\u8A55\u4FA1\u306A\u3057\u3002<br>\u30FB\u52DD\u7387: \u7740\u9806\u70B9\uFF081 \u7740 10 \u70B9\u301C6 \u7740 1 \u70B9\uFF09\u306E\u5E73\u5747<br>\u30FB\u67A0: \u3053\u306E\u30EC\u30FC\u30B9\u306E\u30B3\u30FC\u30B9\uFF08\u5C55\u793A\u306E\u9032\u5165\u3002\u7121\u3051\u308C\u3070\u8247\u756A\uFF09<br>\u30FBST\u30BA\u30EC: \u5C55\u793A\u3068\u672C\u756A\u306E ST \u306E\u5DEE\u306E\u5C0F\u3055\u3055<br>\u30FB\u5C55\u793A\u4FE1\u983C: \u5C55\u793A\u30BF\u30A4\u30E0\u304C 1 \u756A\u3060\u3063\u305F\u6642\u306E 1 \u7740\u7387\uFF08\u4E0B\u306E\u6570\u5B57\u3002\u8584\u3044\u5B57\u306F\u56DE\u6570\u304C\u5C11\u306A\u304F\u8A55\u4FA1\u306A\u3057\uFF09<br>\u30FB\u30E2\u30FC\u30BF\u30FC: \u5834\u306E\u4E2D\u3067\u3001\u521D\u5378\u304B\u3089\u306E 2 \u9023\u7387<br>\u4E88\u60F3\u306E\u8A08\u7B97\u306B\u306F\u4F7F\u3063\u3066\u3044\u307E\u305B\u3093\u3002</div></details>";
+    return h + '</tbody></table></div><details class="ev-help"><summary>\u8A55\u4FA1\u306E\u898B\u65B9</summary><div class="ev-note">\u5F53\u30A2\u30D7\u30EA\u306E\u96C6\u8A08\uFF08\u76F4\u8FD1 ' + months + " \u304B\u6708\u306E\u78BA\u5B9A\u7D50\u679C\uFF09\u306E\u4E2D\u306E\u9806\u4F4D\u3067\u3059\u3002SS \u4E0A\u4F4D 3%\u30FBS 10%\u30FBA 30%\u30FBB 60%\u30FBC \u305D\u308C\u4EE5\u4E0B\u3002\u300C-\u300D\u306F\u51FA\u8D70\u304C\u5C11\u306A\u304F\u8A55\u4FA1\u306A\u3057\u3002<br>\u30FB\u52DD\u7387: \u7740\u9806\u70B9\uFF081 \u7740 10 \u70B9\u301C6 \u7740 1 \u70B9\uFF09\u306E\u5E73\u5747<br>\u30FB\u67A0: \u3053\u306E\u30EC\u30FC\u30B9\u306E\u30B3\u30FC\u30B9\uFF08\u5C55\u793A\u306E\u9032\u5165\u3002\u7121\u3051\u308C\u3070\u8247\u756A\uFF09<br>\u30FBST\u30BA\u30EC: \u5C55\u793A\u3068\u672C\u756A\u306E ST \u306E\u5DEE\u306E\u5C0F\u3055\u3055<br>\u30FB\u5C55\u793A\u4FE1\u983C: \u5C55\u793A\u30BF\u30A4\u30E0\u304C 1 \u756A\u3060\u3063\u305F\u6642\u306E 1 \u7740\u7387\uFF08\u4E0B\u306E\u6570\u5B57\u3002\u8584\u3044\u5B57\u306F\u56DE\u6570\u304C\u5C11\u306A\u304F\u8A55\u4FA1\u306A\u3057\uFF09<br>\u30FB\u30E2\u30FC\u30BF\u30FC: \u5834\u306E\u4E2D\u3067\u3001\u521D\u5378\u304B\u3089\u306E 2 \u9023\u7387<br>\u4E88\u60F3\u306E\u8A08\u7B97\u306B\u306F\u4F7F\u3063\u3066\u3044\u307E\u305B\u3093\u3002</div></details></div>";
+  }
+  if (typeof ACTION_HANDLERS === "object" && ACTION_HANDLERS) {
+    ACTION_HANDLERS.evToggle = function() {
+      _evToggle();
+    };
   }
   function _racerStatsRows(boatMap, pvMap, sid) {
     var V = globalThis._racerStatsView;
@@ -17588,6 +17616,7 @@ async function _loadNextOpen(){
   globalThis._renderRaceDetailBoats = _renderRaceDetailBoats;
   globalThis._racerStatsRows = _racerStatsRows;
   globalThis._racerRankTable = _racerRankTable;
+  globalThis._evToggle = _evToggle;
   globalThis._seriesSlotsFor = _seriesSlotsFor;
 })();
 

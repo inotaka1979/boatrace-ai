@@ -176,6 +176,7 @@ function evCells(row) {
   // 枠・選手の後の評価のセル（7 つ。欠場の艇はつないだ 1 つ）
   return row.split(/<td(?: [^>]*)?>/).slice(3).map((c) => c.replace(/<\/td>(<\/tr>)?$/, ''));
 }
+const EV_HEAD_OPEN = '<button type="button" class="ev-head" id="evHead" data-action="evToggle" aria-expanded="true" aria-controls="evBody">評価<span class="sec-hint">SS〜C・直近 12 か月の集計</span><span class="ev-fold" id="evFold">たたむ ▴</span></button><div class="ev-body" id="evBody"><div class="ev-wrap"><table class="ev-table">';
 const pill = (x) => '<span class="ev-pill ev-' + x.toLowerCase() + '">' + x + '</span>';
 const NONE = '<span class="ev-none">-</span>';
 function richBoats() {
@@ -192,7 +193,7 @@ function richBoats() {
 t('評価の表: 見出し（日和の画面と同じ並び）と、1 号艇の行（印 6 つと展示信頼の率）', async () => {
   const s = await loaded(RANKED);
   const html = s.ctx._racerRankTable(richBoats(), {}, 15, [], {});
-  assert.ok(html.startsWith('<div class="section-title">評価<span class="sec-hint">SS〜C・直近 12 か月の集計</span></div><div class="ev-wrap"><table class="ev-table">'), html.slice(0, 200));
+  assert.ok(html.startsWith(EV_HEAD_OPEN), html.slice(0, 300));
   const heads = html.slice(html.indexOf('<thead>'), html.indexOf('</thead>')).match(/<th[^>]*>.*?<\/th>/g).map((h) => h.replace(/<[^>]+>/g, ''));
   assert.deepStrictEqual(heads, ['枠', '登番/支部/級/年齢選手名', '勝率', '平均ST', '枠勝率', '枠平ST', 'STズレ', '展示信頼', 'モーター']);
   const r1 = evRow(html, 1);
@@ -294,7 +295,64 @@ t('評価の表: 見方（たたんだ注記）', async () => {
   const note = html.slice(html.indexOf('<details class="ev-help">'));
   assert.ok(note.startsWith('<details class="ev-help"><summary>評価の見方</summary><div class="ev-note">'), note.slice(0, 80));
   ['SS 上位 3%', '「-」は出走が少なく評価なし', '着順点', '枠: このレースのコース', 'STズレ', '展示信頼', '初卸から', '予想の計算には使っていません'].forEach((k) => assert.ok(note.includes(k), k));
-  assert.ok(note.endsWith('</div></details>'));
+  assert.ok(note.endsWith('</div></details></div>'), '注記まで、たためる入れ物の中');
+});
+
+// たためる入れ物: 見出しのボタンで開閉し、開閉は端末に覚える（描き直しても・次に開いても同じ）
+function fakeFoldDom(s) {
+  const els = {
+    evBody: { hidden: false },
+    evHead: { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } },
+    evFold: { textContent: '' },
+  };
+  s.ctx.document.getElementById = (id) => els[id] || null;
+  return els;
+}
+
+t('評価の表: 見出しを押すと たたむ / ひらく（その場で切り替え、端末に覚える）', async () => {
+  const s = await loaded(RANKED);
+  assert.ok(s.ctx._racerRankTable(richBoats(), {}, 15, [], {}).startsWith(EV_HEAD_OPEN), '既定は開く');
+  const els = fakeFoldDom(s);
+  s.ctx.ACTION_HANDLERS.evToggle();
+  assert.strictEqual(els.evBody.hidden, true);
+  assert.strictEqual(els.evHead.attrs['aria-expanded'], 'false');
+  assert.strictEqual(els.evFold.textContent, 'ひらく ▾');
+  assert.strictEqual(s.ctx.localStorage.getItem('boatrace_ev_open'), 'false');
+  // 描き直しても、たたんだまま（定期の更新・集計が届いた時）
+  const folded = s.ctx._racerRankTable(richBoats(), {}, 15, [], {});
+  assert.ok(folded.startsWith('<button type="button" class="ev-head" id="evHead" data-action="evToggle" aria-expanded="false" aria-controls="evBody">'), folded.slice(0, 160));
+  assert.ok(folded.includes('<span class="ev-fold" id="evFold">ひらく ▾</span></button><div class="ev-body" id="evBody" hidden><div class="ev-wrap">'), folded.slice(0, 400));
+  s.ctx._evToggle();
+  assert.strictEqual(els.evBody.hidden, false);
+  assert.strictEqual(els.evHead.attrs['aria-expanded'], 'true');
+  assert.strictEqual(els.evFold.textContent, 'たたむ ▴');
+  assert.strictEqual(s.ctx.localStorage.getItem('boatrace_ev_open'), 'true');
+  assert.ok(s.ctx._racerRankTable(richBoats(), {}, 15, [], {}).startsWith(EV_HEAD_OPEN));
+});
+
+t('評価の表: 端末に書けない時（容量・プライベートモード）も、開いている間は開閉を保つ', async () => {
+  const s = await loaded(RANKED);
+  s.ctx.localStorage.setItem = () => { throw new Error('denied'); };
+  fakeFoldDom(s);
+  s.ctx._evToggle();
+  const html = s.ctx._racerRankTable(richBoats(), {}, 15, [], {});
+  assert.ok(html.includes('aria-expanded="false"') && html.includes('id="evBody" hidden>'), '描き直してもたたんだまま: ' + html.slice(0, 300));
+});
+
+t('評価の表: 次にアプリを開いた時も、覚えた開閉のまま（読めない値は開く）', async () => {
+  const s = setup(RANKED);
+  s.ctx.localStorage.setItem('boatrace_ev_open', 'false');
+  s.ctx._racerStatsRows(s.boatMap, {}, 15);
+  await tick(); await tick(); await tick();
+  const html = s.ctx._racerRankTable(richBoats(), {}, 15, [], {});
+  assert.ok(html.includes('aria-expanded="false"') && html.includes('<div class="ev-body" id="evBody" hidden>'), html.slice(0, 400));
+  for (const raw of ['abc', '"x"', '0', 'null']) {
+    const s2 = setup(RANKED);
+    s2.ctx.localStorage.setItem('boatrace_ev_open', raw);
+    s2.ctx._racerStatsRows(s2.boatMap, {}, 15);
+    await tick(); await tick(); await tick();
+    assert.ok(s2.ctx._racerRankTable(richBoats(), {}, 15, [], {}).startsWith(EV_HEAD_OPEN), '読めない値 ' + raw + ' は開く');
+  }
 });
 
 function renderBoats(s, absent) {
@@ -313,7 +371,7 @@ function renderBoats(s, absent) {
 t('レース詳細: 評価の表は出走表の上（評価のある時だけ）、出走表のモーターには印を付けない', async () => {
   const html = renderBoats(await loaded(RANKED), [3]);
   const at = (k) => html.indexOf(k);
-  assert.ok(html.startsWith('<div class="section-title">評価<span'), html.slice(0, 80));
+  assert.ok(html.startsWith('<button type="button" class="ev-head"'), html.slice(0, 80));
   assert.ok(at('</details>') < at('<div class="section-title">出走表'), '評価の表 → 出走表の順');
   assert.ok(html.includes('<b>33</b><br><span class="fs-9">45.2%</span></td>'), '出走表のモーターは印なし');
   assert.ok(evRow(html, 3).includes('class="ev-out"'), '欠場は ctx.absent');
@@ -371,6 +429,11 @@ t('index.html: 評価の表（画面の幅に収める・縦に積む部品の l
   assert.ok(/white-space:nowrap/.test(rule('.ev-meta i,.ev-nm i')), '登番/支部/級/年齢と名前は区切りでだけ折り返す');
   assert.ok(/@media \(max-width:359px\)\{[^@]*\.ev-nm\{[^}]*white-space:normal[^}]*\}\.ev-meta\{white-space:normal\}/.test(css), '幅 320 では名前と登番などを折り返す（切らない）');
   assert.ok(!/\.rk\{/.test(css) && !/\.rk-ss\{/.test(css) && !/\.rk-note\{/.test(css), '出走表の中の小さな印の CSS は消した');
+  const head = rule('.ev-head');
+  assert.ok(/width:100%/.test(head) && /border:0/.test(head) && /border-bottom:2px solid/.test(head) && /background:none/.test(head), '見出しのボタンは、ほかの見出しと同じ見た目: ' + head);
+  assert.ok(/min-height:\d+px/.test(head) && /line-height:\d+px/.test(head) && /cursor:pointer/.test(head), head);
+  assert.ok(/margin-left:auto/.test(rule('.ev-fold')) && /white-space:nowrap/.test(rule('.ev-fold')), '「たたむ / ひらく」は右端');
+  assert.ok(!/\.ev-body\{[^}]*display:/.test(css), 'hidden で隠せる（display を上書きしない）');
 });
 
 (async () => {

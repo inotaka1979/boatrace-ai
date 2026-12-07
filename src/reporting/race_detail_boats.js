@@ -550,16 +550,52 @@ function _posInt(v) {
   return isFinite(n) && n > 0 ? Math.floor(n) : 0;
 }
 
+// 2026-12-08: 評価の表は、見出しを押すと たたむ / ひらく（利用者の依頼）。レース詳細は定期の更新で描き直すので、
+//   開閉は globalThis._evOpen に持ち、端末にも覚える（次にアプリを開いた時も同じ）。既定は開く。
+var EV_OPEN_KEY = 'boatrace_ev_open';
+
+function _evIsOpen() {
+  if (typeof globalThis._evOpen !== 'boolean') {
+    globalThis._evOpen = !(typeof safeParse === 'function' && safeParse(EV_OPEN_KEY, true) === false);
+  }
+  return globalThis._evOpen;
+}
+
+function _evFoldLabel(open) {
+  return open ? 'たたむ ▴' : 'ひらく ▾';
+}
+
+// 開く / たたむ（表を描き直さず、その場で切り替える）
+function _evToggle() {
+  var open = !_evIsOpen();
+  globalThis._evOpen = open;
+  if (typeof safeSet === 'function') safeSet(EV_OPEN_KEY, open);
+  if (typeof document === 'undefined') return;
+  var body = document.getElementById('evBody');
+  var head = document.getElementById('evHead');
+  var fold = document.getElementById('evFold');
+  if (body) body.hidden = !open;
+  if (head) head.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (fold) fold.textContent = _evFoldLabel(open);
+}
+
 // 評価の表（出走表の上）。集計の作り直しが済んでいない時は ''
 function _racerRankTable(boatMap, pvMap, sid, absent, favSet) {
   var V = _rankedView();
   if (!V || !V.racers) return '';
   favSet = favSet || {};
   var months = (V.window && V.window.racer_months) || 12;
+  var open = _evIsOpen();
   var h =
-    '<div class="section-title">評価<span class="sec-hint">SS〜C・直近 ' +
+    '<button type="button" class="ev-head" id="evHead" data-action="evToggle" aria-expanded="' +
+    (open ? 'true' : 'false') +
+    '" aria-controls="evBody">評価<span class="sec-hint">SS〜C・直近 ' +
     months +
-    ' か月の集計</span></div>' +
+    ' か月の集計</span><span class="ev-fold" id="evFold">' +
+    _evFoldLabel(open) +
+    '</span></button><div class="ev-body" id="evBody"' +
+    (open ? '' : ' hidden') +
+    '>' +
     '<div class="ev-wrap"><table class="ev-table"><thead><tr>' +
     '<th class="ev-waku">枠</th><th class="ev-name">登番/支部/級/年齢<br>選手名</th>' +
     '<th>勝率</th><th>平均<br>ST</th><th>枠<br>勝率</th><th>枠<br>平ST</th><th>ST<br>ズレ</th>' +
@@ -642,8 +678,15 @@ function _racerRankTable(boatMap, pvMap, sid, absent, favSet) {
     '<br>・展示信頼: 展示タイムが 1 番だった時の 1 着率（下の数字。薄い字は回数が少なく評価なし）' +
     '<br>・モーター: 場の中で、初卸からの 2 連率' +
     '<br>予想の計算には使っていません。' +
-    '</div></details>'
+    '</div></details></div>'
   );
+}
+
+// data-action のハンドラ（critical の ACTION_HANDLERS に後から足す）
+if (typeof ACTION_HANDLERS === 'object' && ACTION_HANDLERS) {
+  ACTION_HANDLERS.evToggle = function () {
+    _evToggle();
+  };
 }
 
 // 出走表の追加の行（コース成績 / 決まり手 / ST / 展示比 / モーター）
@@ -743,4 +786,5 @@ function _racerStatsRows(boatMap, pvMap, sid) {
 globalThis._renderRaceDetailBoats = _renderRaceDetailBoats;
 globalThis._racerStatsRows = _racerStatsRows;
 globalThis._racerRankTable = _racerRankTable;
+globalThis._evToggle = _evToggle;
 globalThis._seriesSlotsFor = _seriesSlotsFor;
