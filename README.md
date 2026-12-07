@@ -1,16 +1,73 @@
 # 競艇予想AI (BoatRace Oracle)
 
-全24場対応の競艇AI予想PWAアプリ
+全 24 場・全レースを予想する、競艇（ボートレース）の AI 予想アプリ（PWA）です。
+iPhone のホーム画面に追加して使えます。
 
-## 特徴
-- 9要素スコアリングによるAI予想
-- 全24場対応、リアルタイムデータ取得
-- 3連単BOX・2連単の推奨買い目提案
-- スコア内訳の透明性表示
-- PWA対応（スマホホーム画面に追加可能）
+> 予想は参考情報です。的中や利益を保証しません。
 
 ## アクセス
+
 https://inotaka1979.github.io/boatrace-ai/
+
+## 特徴
+
+### 予想
+
+- 全 24 場・全レースで、各艇の 1 着の確率と印（◎○▲△×）を出します。番組表・展示・気象・オッズを自動で取り込み、
+  締切までに予想を更新します。展示が届く前は「番組表だけの予想」を出します。
+- 予想の中身: データで当てはめたモデル（条件付きロジット。1 艇 122 項目、約 49 万レースで当てはめ）が 95%、
+  ルールの採点が 5%。
+  - 10 年分の確定結果の集計（選手 × コース・選手の全体と今節・モーター・場 × コース）を毎晩更新して使います。
+  - 風は、過去 3 年の集計（場 × 風の向きと強さ × コース）で加減します。
+  - 欠場の艇は予想・買い目から外し、進入は枠（内から何番目か）で考えます。
+- 買い目: 3 連単 0〜12 点・2 連単 0〜10 点・穴 0〜6 点（設定で変えられます。0 = 買わない）。
+  2 着・3 着は、1 着の確率から計算します。
+- レースの見立て: 本命 / 混戦 / 穴。
+
+### レース詳細
+
+- 出走表: 6 艇を 1 画面に並べます（幅の狭い iPhone でも）。級・年齢・体重・F / L・モーターとボート・全国 / 当地の勝率・
+  今節成績・直近 12 か月のコース別成績と決まり手。
+- 評価 SS〜C の表: 勝率・平均 ST・枠勝率・枠平 ST・ST ズレ・展示信頼・モーターを、直近 12 か月の集計の中の順位で
+  SS（上位 3%）〜C に分けます。見出しを押すと折りたためます。予想の計算には使っていません。
+  評価の付け方は「ボートレース日和」の考え方を参考にし、値はこのアプリの集計から計算しています（日和のデータは使っていません）。
+- 展示・気象（風の向き）・部品交換・オリジナル展示（対応する場）・オッズ・結果と払戻。
+- レース名・グレード・何日目・最終日・中止 / 順延、欠場、締切の変更、「まもなく締切」。
+
+### 選手・通知
+
+- お気に入り選手（★、100 人まで）。選手ページ: プロフィール・今後の出場予定・過去 3 節・コース別・出走ログ・明日の出走。
+- お気に入り選手が出るレースの締切の数分前に通知します（アプリを閉じていても届く Web Push。iPhone はホーム画面に追加した時）。
+
+### 成績・場の特徴
+
+- 成績・日別・検証の画面で、予想の的中率と回収率を確かめられます。
+- 場の特徴（1 コースの強さ・決まり手・季節・風など。過去 3 年の集計）を、レース一覧の見出しの下に出します。
+
+### 止まりにくい仕組み
+
+- データの元が遅れたり止まったりしても、Cloudflare Worker と端末の控えで表示を続けます。
+- 監視役の Worker が 5 分ごとに見回り、止まっていれば取り直します。
+
+## 予想の検証（参考）
+
+当てはめに使っていない直近 2 年（2024-12〜2026-11。展示あり 110,066 レース）での結果です。
+
+| 買い方 | 的中率 | 回収率 |
+| --- | --- | --- |
+| ◎（1 着の予想） | 57.7% | — |
+| 3 連単 10 点 | 53.3% | 0.81 |
+| 2 連単 5 点 | 66.9% | 0.82 |
+
+回収率は 1 を下回ります（1 号艇の単勝を買い続けた場合は 0.905）。**優位性は確認できていません。**
+詳しくは [docs/BACKTEST.md](docs/BACKTEST.md)。
+
+## しくみ
+
+- アプリ: GitHub Pages（このリポジトリの main をそのまま公開）。
+- データの中継: Cloudflare Worker（番組表・展示・結果・オッズ・通知）。
+- データの元: 公開データ（boatraceopenapi）と、公式サイト（boatrace.jp）。
+- 定期の取得と集計: GitHub Actions（`scrape-all.yml`）。取得したデータは `data/` に保存して公開します。
 
 ## 開発
 
@@ -20,27 +77,22 @@ https://inotaka1979.github.io/boatrace-ai/
 git clone git@github-boatrace:inotaka1979/boatrace-ai.git
 cd boatrace-ai
 make install    # npm ci (root + build/)
-make gate       # lint + type + test + build:check   ← push 前必須
+npm run gate    # lint → format → type → テスト（134 ステップ）→ build:check（push 前に必ず。約 5 分）
 ```
-
-`make gate` が `✅ gate passed — safe to push` を出すまで push しないこと。
-
-### アーキテクチャ
-
-Clearwing 4 層パターン (`capabilities` / `context` / `discovery` / `analysis` /
-`reporting` / `utils`) で構造化されています。詳細は **[docs/architecture.md](docs/architecture.md)** 参照。
-
-### コントリビュート
-
-新規 PR を出す前に **[CONTRIBUTING.md](CONTRIBUTING.md)** のレビュー基準と
-コミット規約 (Conventional Commits) を確認してください。
 
 ### 主要コマンド
 
 | コマンド | 内容 |
-|----------|------|
-| `make gate` | lint + type + test + build-check（push 前必須） |
-| `make build` | esbuild bundle 注入 + minify + sw/index.html version sync |
-| `make test` | 34 テストステップ（Python / Node / bash / snapshot / deprecated pattern） |
-| `make snapshots-update` | スナップショット再生成（要 PR description で理由記載） |
-| `make type` | tsc --noEmit -p jsconfig.json (JSDoc strict, 5 ファイル) |
+| --- | --- |
+| `npm run gate`（`make gate`） | push 前の全検査 |
+| `cd build && node build.mjs && python3 ../scripts/split_app.py && node build.mjs` | ビルド（`src/` や `assets/app.js` を変えたら必ず。生成物も commit する） |
+| `npm test` | テストだけ（`scripts/tests/run_all.sh`） |
+| `make test-e2e-local` | E2E（Chromium。`PW_CHROMIUM_PATH` が必要） |
+| `make snapshots-update` | スナップショットの作り直し（理由を PR に書く） |
+
+### 文書
+
+- 決まりと構成: [CLAUDE.md](CLAUDE.md)
+- 障害の時の手順: [docs/RUNBOOK.md](docs/RUNBOOK.md)
+- 作業の記録: [docs/history/](docs/history/README.md)
+- 構造: [docs/architecture.md](docs/architecture.md)・PR の決まり: [CONTRIBUTING.md](CONTRIBUTING.md)
