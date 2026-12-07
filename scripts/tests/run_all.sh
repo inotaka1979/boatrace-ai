@@ -289,7 +289,7 @@ step "Post-deploy check of /racer-proxy (scripts/verify_racer_proxy.sh)" \
 step "Watched races: the result notice fires once per race per day / stars belong to the day they were set" \
      "node scripts/tests/test_watched_notify.js"
 step "Racer tests under other dates (no real-clock dependence)" \
-     "( for w in 2027-01-05T09:00:00+09:00 2027-07-02T23:55:00+09:00 2025-03-01T00:10:00+09:00; do for f in test_racer_fav.js test_racer_page.js test_racer_log.js test_tomorrow.js test_fav_notify.js test_watched_notify.js test_fav_push.js test_push_worker.mjs test_push_crypto.mjs test_preview_weather.mjs test_preview_weather_app.js test_worker_serve_stale.mjs test_worker_payout_carry.mjs test_worker_late_payouts.mjs test_worker_programs_eve.mjs test_stadium_waiting.js test_race_name.js test_origin_guard.js test_venue_traits.js test_wind_score.js test_worker_protocol.js test_absent_boats.js test_absent_worker.mjs test_l2_pretrained.js test_order_model.js test_form_state.js test_form_loader.js test_build_form.mjs test_features_pipeline.js; do FAKE_NOW=\$w node -r ./scripts/tests/_fake_clock.js scripts/tests/\$f >/dev/null 2>&1 || { echo \"FAIL: \$f at \$w\"; exit 1; }; done; done )"
+     "( for w in 2027-01-05T09:00:00+09:00 2027-07-02T23:55:00+09:00 2025-03-01T00:10:00+09:00; do for f in test_racer_fav.js test_racer_page.js test_racer_log.js test_tomorrow.js test_fav_notify.js test_watched_notify.js test_fav_push.js test_push_worker.mjs test_push_crypto.mjs test_preview_weather.mjs test_preview_weather_app.js test_worker_serve_stale.mjs test_worker_payout_carry.mjs test_worker_late_payouts.mjs test_worker_programs_eve.mjs test_worker_close_times.mjs test_stadium_waiting.js test_race_name.js test_origin_guard.js test_venue_traits.js test_wind_score.js test_worker_protocol.js test_absent_boats.js test_absent_worker.mjs test_l2_pretrained.js test_order_model.js test_form_state.js test_form_loader.js test_build_form.mjs test_features_pipeline.js; do FAKE_NOW=\$w node -r ./scripts/tests/_fake_clock.js scripts/tests/\$f >/dev/null 2>&1 || { echo \"FAIL: \$f at \$w\"; exit 1; }; done; done )"
 # 2026-11-25: 意図した見た目の変更の申告（tests/e2e/vrt-baseline-request → VRT の baseline を自動で差し替える）
 step "VRT baseline request (scripts/vrt_request.sh)" \
      "python3 -m unittest scripts.tests.test_vrt_request -v"
@@ -332,6 +332,10 @@ step "scrape-all workflow: starts from the branch tip / once-a-day cron lines / 
      "python3 -m unittest scripts.tests.test_scrape_all_workflow"
 step "Worker: programs from the evening before / rows of another day never mix into today's" \
      "node scripts/tests/test_worker_programs_eve.mjs"
+# 2026-12-06: 場が遅らせた・早めた締切を、公式のページの「締切予定時刻」から番組表と通知の索引に入れる
+#   （12/06 の唐津: 番組表は 12R 14:42 のまま、場は 14:20 に戻していた）
+step "Worker: close times moved by the venue (official 'close time' row -> programs / push index / scrape windows)" \
+     "node scripts/tests/test_worker_close_times.mjs"
 step "TOP: a venue racing today without programs shows 'waiting', not 'next series'" \
      "node scripts/tests/test_stadium_waiting.js"
 
