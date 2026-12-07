@@ -936,7 +936,248 @@ async function scrapeBeforeinfoFull(sid, rno, hd, closeMin) {
   const boats = parseBeforeinfoHTML(html);
   // 気象は、展示が出ていて、そのレースの締切前の計測値だと分かる時だけ使う
   const fits = !!boats && weatherFitsRace(parseWeatherAsOf(html), rno, closeMin == null ? null : closeMin);
-  return { boats, weather: fits ? parseBeforeinfoWeather(html) : null, absent: parseBeforeinfoAbsent(html) };
+  return {
+    boats,
+    weather: fits ? parseBeforeinfoWeather(html) : null,
+    absent: parseBeforeinfoAbsent(html),
+    closeTimes: parseCloseTimesRow(html, jcd, hd), // 2026-12-06: その場の 1R〜12R の締切予定時刻（下の説明）
+  };
+}
+
+// -----------------------------------------------------------------------
+// 2026-12-06: 締切の遅れ・早まりを番組表に入れる（利用者の依頼「締切の件も直してください」）
+//   番組表の締切時刻は、取った時点のもの（上流と前の晩に取った分は元の時刻、自前の分は取った時点の遅れ込み）。
+//   場が遅れたり、遅れを取り戻すために間を詰めたりすると、ずれたままになる。12/06 の唐津は朝 22 分遅れ、5R から間を
+//   詰めて 12R を元の 14:20 に戻した。自前の番組表（8:45 に取った分）は 12R 14:42 のままで、アプリの締切の表示・
+//   まもなく締切・通知と、この Worker の展示の窓が最大 22 分ずれた。
+//   公式のレースのページ（直前情報など）の上には、その場の 1R〜12R の「締切予定時刻」の行がある。展示を取るために
+//   読んでいるページから、この行を読む。場ごとの時刻を KV (CLOSE_TIMES_KEY) に置き、番組表を配る前に重ねる:
+//     - 展示を取ったページから読む（公式への取得は増えない）
+//     - その回に展示を取らなかった場は、場ごとにずらして 25 分に 1 回（CLOSE_TIMES_EVERY_TICKS。場の番号を 5 で割った
+//       余りで 5 組に分け、組ごとに別の回）、次のレースの出走表を 1 ページ取る（1 件ずつ・締切が全部過ぎた場は取らない）。
+//       1 回に取るのは 1 組（多くて 5 場 = CLOSE_TIMES_MAX_FETCH_PER_RUN。組の全部を取るので、次の回まで待たされる場は無い）。
+//       取り始めてから CLOSE_TIMES_FETCH_BUDGET_MS を過ぎたら、残りは次の組の回に回す（公式サイトは 1 件 8〜10 秒かかる）。
+//       取るのは、次のレースの締切が CLOSE_TIMES_HORIZON_MS（2 時間）より先でない場だけ（夜中・開催の前・ナイターの午前は
+//       取らない。朝の霧などで開始を遅らせた場も、1R の 2 時間前から読む）
+//     - 置くのは、番組表（重ねる前）と時刻が違う場だけ。同じになったら消す。書くのは中身が変わった時だけ、
+//       1 日 CLOSE_TIMES_MAX_WRITES 回まで（KV の書込枠は本体・通知・sentinel で共用）
+//     - 自前の番組表（公式から取ったもの）が、その場の時刻を読んだ後に取られていれば、番組表のほうを使う
+// -----------------------------------------------------------------------
+const CLOSE_TIMES_KEY = 'closetimes:today';
+const CLOSE_TIMES_EVERY_TICKS = 5;
+const CLOSE_TIMES_MAX_FETCH_PER_RUN = 5;
+const CLOSE_TIMES_FETCH_BUDGET_MS = 50000;
+const CLOSE_TIMES_HORIZON_MS = 2 * 3600 * 1000;
+const CLOSE_TIMES_MAX_WRITES = 48;
+const CLOSE_TIMES_FETCH_TIMEOUT_MS = 20000;
+
+// 公式のレースのページの「締切予定時刻」の行 → 12 レース分の 'HH:MM'（読めない欄は null）。
+//   jcd ('01'〜'24') と hd ('YYYYMMDD') を渡すと、行のすぐ上の見出し（各レースへのリンク）が、すべてその場・その日の
+//   ものの時だけ読む（別の日・別の場のページの時刻を使わない）。
+//   行が無い・時刻が 1 つも読めない・後のレースの時刻が前のレースより早い（表の形が変わった）時は null。
+function parseCloseTimesRow(html, jcd, hd) {
+  const s = String(html || '');
+  const i = s.indexOf('締切予定時刻');
+  if (i < 0) return null;
+  if (jcd && hd) {
+    const th = s.lastIndexOf('<thead', i);
+    if (th < 0 || i - th > 8000) return null;
+    const links = [...s.slice(th, i).matchAll(/jcd=(\d{2})&(?:amp;)?hd=(\d{8})/g)];
+    if (!links.length || links.some((m) => m[1] !== jcd || m[2] !== hd)) return null;
+  }
+  const cellsFrom = s.indexOf('</td>', i);
+  const rowEnd = s.indexOf('</tr>', i);
+  if (cellsFrom < 0 || rowEnd < 0 || rowEnd < cellsFrom) return null;
+  const cells = [...s.slice(cellsFrom + 5, rowEnd).matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((m) =>
+    m[1].replace(/<[^>]*>/g, '').trim()
+  );
+  if (!cells.length || cells.length > 12) return null;
+  const out = [];
+  let prev = -1;
+  let any = false;
+  for (let k = 0; k < 12; k++) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(cells[k] || '');
+    const h = m ? parseInt(m[1], 10) : NaN;
+    const mi = m ? parseInt(m[2], 10) : NaN;
+    if (!m || h > 23 || mi > 59) {
+      out.push(null);
+      continue;
+    }
+    if (h * 60 + mi < prev) return null;
+    prev = h * 60 + mi;
+    out.push(String(h).padStart(2, '0') + ':' + m[2]);
+    any = true;
+  }
+  return any ? out : null;
+}
+
+// 締切 "YYYY-MM-DD HH:MM:SS"（JST）→ ms（読めなければ null）
+function closeJstMsOf(closedAtStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(String(closedAtStr || ''));
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 9, +m[5], +m[6]) : null;
+}
+
+// この回（5 分の区切り）に、その場の締切予定時刻を取り直すか。場ごとにずらして CLOSE_TIMES_EVERY_TICKS 回に 1 回
+function closeTimesDue(sid, nowMs) {
+  return (Math.floor(nowMs / 300000) + Number(sid)) % CLOSE_TIMES_EVERY_TICKS === 0;
+}
+
+// その場のレースの出走表を 1 ページ取り、締切予定時刻の行だけ読む
+//   （出走表にも直前情報と同じ行がある。直前情報は展示を取る分 = mergeBoatraceJpExhibition と分けておく）
+async function scrapeCloseTimes(sid, rno, hd) {
+  const jcd = String(sid).padStart(2, '0');
+  const url = `https://www.boatrace.jp/owpc/pc/race/racelist?rno=${rno}&jcd=${jcd}&hd=${hd}`;
+  const opt = {
+    headers: { 'User-Agent': 'Mozilla/5.0 boatrace-scrape-worker/1.1' },
+    cf: { cacheTtl: 20, cacheEverything: true },
+  };
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    opt.signal = AbortSignal.timeout(CLOSE_TIMES_FETCH_TIMEOUT_MS);
+  }
+  const res = await fetch(url, opt);
+  if (!res.ok) throw new Error(`racelist ${res.status}: stadium=${sid} race=${rno}`);
+  return parseCloseTimesRow(await res.text(), jcd, hd);
+}
+
+// この回に展示を取らなかった場（sink に無い場）のうち、取り直す回に当たった場の締切予定時刻を取る。
+//   取るのは、その場の次のレース（締切がまだ来ていない最初のレース。2 時間より先なら取らない）の出走表。1 件ずつ、締切の近い場から
+//   CLOSE_TIMES_MAX_FETCH_PER_RUN ページまで（取り始めて CLOSE_TIMES_FETCH_BUDGET_MS を過ぎたら止める）。
+//   読めた時刻は sink（場 → 12 レース分）に入れる。
+async function refreshDueCloseTimes(programs, today, nowMs, sink) {
+  const next = new Map();
+  for (const p of (programs && programs.programs) || []) {
+    if (!p || p.race_date !== today) continue;
+    const ms = closeJstMsOf(p.race_closed_at);
+    if (ms == null || ms < nowMs || ms > nowMs + CLOSE_TIMES_HORIZON_MS) continue;
+    const cur = next.get(p.race_stadium_number);
+    if (!cur || ms < cur.ms) next.set(p.race_stadium_number, { rno: p.race_number, ms });
+  }
+  const due = [...next.entries()]
+    .filter(([sid]) => !sink.has(sid) && closeTimesDue(sid, nowMs))
+    .sort((a, b) => a[1].ms - b[1].ms);
+  const hd = today.replace(/-/g, '');
+  const started = Date.now();
+  let fetched = 0;
+  let failed = 0;
+  for (const [sid, v] of due.slice(0, CLOSE_TIMES_MAX_FETCH_PER_RUN)) {
+    if (Date.now() - started >= CLOSE_TIMES_FETCH_BUDGET_MS) break;
+    try {
+      const t = await scrapeCloseTimes(sid, v.rno, hd);
+      fetched++;
+      if (t) sink.set(sid, t);
+    } catch (_) {
+      failed++;
+    }
+  }
+  return { due: due.length, fetched, failed };
+}
+
+// 置いてある締切予定時刻（今日の分）。読めなかった時は ok: false（呼ぶ側は、この回の番組表に書かない）。
+//   別の日の分・形の違う中身は、今日の空の文書として返す。
+//   { race_date, writes: 今日書いた回数, venues: { 場: { at: 読んだ時刻 (ISO), t: [12 レース分の 'HH:MM' | null] } } }
+async function readCloseTimes(env, today) {
+  if (!env || !env.BOATRACE_KV) return { ok: false, doc: null };
+  let raw;
+  try {
+    raw = await env.BOATRACE_KV.get(CLOSE_TIMES_KEY);
+  } catch (_) {
+    return { ok: false, doc: null };
+  }
+  let d = null;
+  try {
+    d = raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    d = null;
+  }
+  if (!d || typeof d !== 'object' || d.race_date !== today || !d.venues || typeof d.venues !== 'object') {
+    return { ok: true, doc: { race_date: today, writes: 0, venues: {} } };
+  }
+  if (typeof d.writes !== 'number') d.writes = 0;
+  return { ok: true, doc: d };
+}
+
+// 自前の番組表（公式から取った分）を取った時刻。それより前に読んだ場の時刻は使わない（番組表のほうが新しい）
+function _ownProgramsAtMs(programs) {
+  return programs && programs._source_base === 'official' ? Date.parse(programs.updated_at || '') : NaN;
+}
+
+// 番組表の今日の行に、置いてある締切予定時刻を重ねる。base = 重ねる前の締切（'場-R' → race_closed_at）。
+//   初めて見る行は base に入れる（重ね直す時は base から戻す = 消した場は元の時刻に戻る）。
+//   返り値は、重ねる前と締切が違うレースの数。
+function applyCloseTimes(programs, ctDoc, today, base) {
+  const rows = programs && Array.isArray(programs.programs) ? programs.programs : [];
+  const venues = (ctDoc && ctDoc.venues) || {};
+  const ownAt = _ownProgramsAtMs(programs);
+  let n = 0;
+  for (const p of rows) {
+    if (!p || typeof p !== 'object' || p.race_date !== today) continue;
+    const key = `${p.race_stadium_number}-${p.race_number}`;
+    if (!base.has(key)) base.set(key, p.race_closed_at);
+    const orig = base.get(key);
+    let want = orig;
+    const v = venues[String(p.race_stadium_number)];
+    if (v && Array.isArray(v.t) && !(Date.parse(v.at) < ownAt)) {
+      const hm = v.t[p.race_number - 1];
+      if (typeof hm === 'string' && /^\d{2}:\d{2}$/.test(hm)) want = `${today} ${hm}:00`;
+    }
+    p.race_closed_at = want;
+    if (want !== orig) n++;
+  }
+  return n;
+}
+
+// 読めた締切予定時刻 (sink) で、置いてある分を新しくする。番組表（重ねる前 = base）と同じ場は置かない
+//   （前に置いた分は消す）。返り値は変わった場の数（0 なら書かない）。
+function updateCloseTimes(ctDoc, sink, base, today, nowIso, programs) {
+  const ownAt = _ownProgramsAtMs(programs);
+  let changed = 0;
+  for (const [sid, t] of sink) {
+    const key = String(sid);
+    let differs = false;
+    for (let r = 1; r <= t.length; r++) {
+      const orig = base.get(`${sid}-${r}`);
+      if (!t[r - 1] || orig == null) continue; // 読めなかった欄・番組表に無いレースは比べない
+      if (orig !== `${today} ${t[r - 1]}:00`) differs = true;
+    }
+    const old = ctDoc.venues[key];
+    if (!differs) {
+      if (old) {
+        delete ctDoc.venues[key];
+        changed++;
+      }
+      continue;
+    }
+    const older = !!old && Date.parse(old.at) < ownAt; // 自前の番組表のほうが後に取られた → 読んだ時刻を付け直す
+    if (!old || older || JSON.stringify(old.t) !== JSON.stringify(t)) {
+      ctDoc.venues[key] = { at: nowIso, t };
+      changed++;
+    }
+  }
+  return changed;
+}
+
+// 置いてある締切予定時刻を書く（1 日 CLOSE_TIMES_MAX_WRITES 回まで）
+async function writeCloseTimes(env, ctDoc) {
+  if ((ctDoc.writes || 0) >= CLOSE_TIMES_MAX_WRITES) return { wrote: false, capped: true };
+  ctDoc.writes = (ctDoc.writes || 0) + 1;
+  try {
+    await env.BOATRACE_KV.put(CLOSE_TIMES_KEY, JSON.stringify(ctDoc), { expirationTtl: 86400 * 2 });
+    return { wrote: true };
+  } catch (e) {
+    ctDoc.writes--;
+    _noteKvPutFailure(e);
+    return { wrote: false, error: String(e && e.message ? e.message : e).slice(0, 100) };
+  }
+}
+
+// 番組表（今日の分）に、置いてある締切予定時刻を重ねる（cron 以外の経路: 古い KV の取り直し・その場の補完）。
+//   読めなかった時は ok: false（重ねていない番組表を KV に書かない）。
+async function applyStoredCloseTimes(env, programs) {
+  const today = _jstDayIso();
+  if (rowsByDay(programs, 'programs', today).same === 0) return { ok: true, applied: 0 };
+  const ct = await readCloseTimes(env, today);
+  if (!ct.ok) return { ok: false, applied: 0 };
+  return { ok: true, applied: applyCloseTimes(programs, ct.doc, today, new Map()) };
 }
 
 // 2026-12-06: 遅れの取り直しの窓: now が (close + 5min, close + 45min] にあるか（EXHIBITION_WINDOW_LATE_MIN の説明）
@@ -1287,7 +1528,8 @@ async function mergeBoatraceJpResults(programs, results, nowMs, maxScrapes = MAX
 // 展示窓内かつ openapi が boats 空のレースを抽出し、boatrace.jp 直スクレイプ
 //   maxScrapes: 1 invocation で許す HTML スクレイプ上限。cron は MAX_HTML_SCRAPES_PER_RUN(20)、
 //   オンデマンド (serveFromKV 経由) は MAX_ONDEMAND_SCRAPES(3) を渡して CPU を厳格に抑える。
-async function mergeBoatraceJpExhibition(programs, previews, nowMs, maxScrapes = MAX_HTML_SCRAPES_PER_RUN) {
+// closeSink（Map。省略可）: 取ったページの締切予定時刻の行（場 → 12 レース分）を入れる（2026-12-06）
+async function mergeBoatraceJpExhibition(programs, previews, nowMs, maxScrapes = MAX_HTML_SCRAPES_PER_RUN, closeSink = null) {
   const scrapeTargets = [];
   const progByKey = new Map();
   for (const p of (programs.programs || [])) {
@@ -1334,6 +1576,8 @@ async function mergeBoatraceJpExhibition(programs, previews, nowMs, maxScrapes =
   for (const r of results) {
     if (r.status !== 'fulfilled' || !r.value.got) continue;
     const { t, got } = r.value;
+    // 2026-12-06: 締切予定時刻の行は、展示の前のページにもある（場ごとに 1 つ。同じ場の別のレースのページも同じ行）
+    if (closeSink && got.closeTimes) closeSink.set(t.sid, got.closeTimes);
     // 2026-11-29: 欠場の印は、展示がまだ出ていないページからも読める。先に書く（展示の前から、アプリは
     //   欠場の艇を予想から外せる）。展示が出ていなければ、ほかの欄には触らない。
     if (applyBeforeinfoAbsent(t.pv, got.absent) > 0) absentCount++;
@@ -1605,6 +1849,23 @@ async function refreshAll(env, opts) {
   // 2026-05-24: 内部診断フィールド _kv_merge を KV/レスポンスから除外
   if (results && results._kv_merge) delete results._kv_merge;
 
+  // 2026-12-06: 置いてある締切予定時刻（場が遅れた・早めた分）を、番組表の今日の行に重ねてから書く
+  //   （CLOSE_TIMES_KEY の説明）。closeBase = 重ねる前の締切。読めなかった回は重ねず、番組表と通知の索引を書かない
+  //   （重ねていない時刻で、前の回に書いた分を戻さない）。後ろで新しくもしない。
+  const closeBase = new Map();
+  let closeDoc = null;
+  let closeUnread = false;
+  if (programsToday && env.BOATRACE_KV) {
+    const ct = await readCloseTimes(env, today);
+    out.close_times = { read: ct.ok };
+    if (ct.ok) {
+      closeDoc = ct.doc;
+      out.close_times.applied = applyCloseTimes(programs, closeDoc, today, closeBase);
+    } else {
+      closeUnread = true;
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // 2026-09-06 base-first 書込 (Phase 1)
   //   upstream 取得 + KV carry merge が終わった時点で、まず KV に書く。
@@ -1616,7 +1877,7 @@ async function refreshAll(env, opts) {
   // ---------------------------------------------------------------------------
   const kvAvail = !!env.BOATRACE_KV;
   // 2026-11-27: 引き継げなかった文書（上の pvSafe / rsSafe）と、形の壊れた previews は書かない
-  const unsafe = { previews: !pvSafe || !isValidPreviewsShape(previews), results: !rsSafe };
+  const unsafe = { previews: !pvSafe || !isValidPreviewsShape(previews), results: !rsSafe, programs: closeUnread };
   async function writeKey(kind, data, tag) {
     if (!kvAvail || !data) return;
     if (unsafe[kind]) { out[kind].kv_write_skipped = true; return; }
@@ -1631,7 +1892,7 @@ async function refreshAll(env, opts) {
   }
   // 2026-11-27: 締切前通知 (Web Push) 用の索引。番組表から締切時刻と出場選手だけを抜き出して KV に置く
   //   （毎分の確認は 600KB の番組表を読めない）。中身が変わった時だけ書く。base と heartbeat の後ろ。
-  if (kvAvail && programs) {
+  if (kvAvail && programs && !unsafe.programs) {
     try { out.push_index = await writePushIndex(env, programs); }
     catch (e) { out.push_index = { error: String(e).slice(0, 100) }; }
   }
@@ -1642,10 +1903,11 @@ async function refreshAll(env, opts) {
   // ---------------------------------------------------------------------------
   const nowMs = Date.now();
   let exMerged = 0, rsMerged = 0;
+  const closeSink = new Map(); // 2026-12-06: 取ったページの締切予定時刻の行（場 → 12 レース分）
   // 展示データを補完（この回 previews を書けない時は取りに行かない: 取っても置けない）
   if (previews && programs && !unsafe.previews) {
     try {
-      const mergeStats = await mergeBoatraceJpExhibition(programs, previews, nowMs);
+      const mergeStats = await mergeBoatraceJpExhibition(programs, previews, nowMs, MAX_HTML_SCRAPES_PER_RUN, closeSink);
       out.exhibition_scrape = mergeStats;
       // 展示が増えたレース + 欠場の印だけが増えたレース（どちらも previews を書き直す）
       exMerged = ((mergeStats && mergeStats.merged) || 0) + ((mergeStats && mergeStats.absent) || 0);
@@ -1669,6 +1931,33 @@ async function refreshAll(env, opts) {
   if (exMerged > 0) await writeKey('previews', previews, 'kv_ok');
   if (results && results._kv_merge) delete results._kv_merge;
   if (rsMerged > 0) await writeKey('results', results, 'kv_ok');
+
+  // 2026-12-06: 締切予定時刻を新しくする。展示を取ったページで読めた場 + この回に当たった場の出走表を取り直した分。
+  //   置いてある分が変わった時だけ書き、書けた時は番組表に重ね直して、番組表と通知の索引を書く
+  //   （書けなかった時は重ねない: 次の回は置いてある分を読み直すので、番組表が行ったり来たりしない）。
+  //   出走表は 1 件ずつ取る（数十秒かかりうる）ので、展示・結果を書いた後ろに置く（途中で止められても、展示・結果は残る）。
+  if (closeDoc) {
+    try {
+      out.close_times.pages = closeSink.size;
+      Object.assign(out.close_times, await refreshDueCloseTimes(programs, today, nowMs, closeSink));
+      const changed = updateCloseTimes(closeDoc, closeSink, closeBase, today, new Date().toISOString(), programs);
+      out.close_times.changed = changed;
+      if (changed > 0) {
+        const w = await writeCloseTimes(env, closeDoc);
+        Object.assign(out.close_times, w);
+        if (w.wrote) {
+          out.close_times.applied = applyCloseTimes(programs, closeDoc, today, closeBase);
+          await writeKey('programs', programs, 'kv_close_ok');
+          try { out.push_index_close = await writePushIndex(env, programs); }
+          catch (e) { out.push_index_close = { error: String(e).slice(0, 100) }; }
+        }
+      }
+      out.close_times.venues = Object.keys(closeDoc.venues).length;
+      out.close_times.writes = closeDoc.writes;
+    } catch (e) {
+      out.close_times.error = String(e && e.message ? e.message : e).slice(0, 100);
+    }
+  }
   return out;
 }
 
@@ -1759,6 +2048,7 @@ async function boundedOnDemandExhibition(env, previews, nowMs) {
     _ondemandExhibitionAt = nowMs;
     if (!previews || !Array.isArray(previews.previews)) return;
     const programs = await fetchProgramsBase();
+    await applyStoredCloseTimes(env, programs); // 2026-12-06: 展示の窓は、場が遅れた・早めた締切で見る
     // 2026-11-28: 番組表が今日の分なら、別の日の行には足さない（refreshAll と同じ。足して書くと、前日の行で
     //   KV の今日の分を上書きする）。今日の行が無ければ、足す先が無いので何も書かない。
     const today = _jstDayIso(nowMs);
@@ -1794,6 +2084,7 @@ async function boundedOnDemandResults(env, results, nowMs) {
     _ondemandResultsAt = nowMs;
     if (!results || !Array.isArray(results.results)) return;
     const programs = await fetchProgramsBase();
+    await applyStoredCloseTimes(env, programs); // 2026-12-06: 結果の窓も、場が遅れた・早めた締切で見る
     // 2026-11-28: 番組表が今日の分なら、別の日の行は落としてから足す（前日の「確定済み」の行があると、今日の
     //   同じ場・同じ R を取りに行かない。足して書くと、前日の行が今日の結果に混ざる）。
     const today = _jstDayIso(nowMs);
@@ -1848,6 +2139,10 @@ async function serveFromKV(env, kind, ctx) {
   //     4. cron が動いている間は、そもそも「古い」と判定されないようにする（kvWrite の KV_TOUCH_MS）。
   try {
     let data = await fetchKindBase(kind);
+    // 2026-12-06: 番組表には、置いてある締切予定時刻（場が遅れた・早めた分）を重ねて返す（cron の refreshAll と同じ）。
+    //   読めなかった時は、重ねていない番組表を KV に書かない（cron が重ねて書いた分を、元の時刻で上書きしない）。
+    let closeTimesOk = true;
+    if (kind === 'programs') closeTimesOk = (await applyStoredCloseTimes(env, data)).ok;
     const old = kvWrapped && kvWrapped.data ? kvWrapped.data : null;
     // 2026-11-28: 上流がまだ別の日（前日）のままで、KV は今日の分を持っている時は、KV の中身を返す。
     //   朝、番組表は前の晩に取った分から今日のものを出せるので、cron は previews を番組表から作り、results は
@@ -1890,7 +2185,7 @@ async function serveFromKV(env, kind, ctx) {
     //   先取りした確定結果を mergeKVOverOpenapi (巻き戻り対策) を経由せず破壊するため。
     // 2026-11-27: previews も同じ扱いにする（上の 2.）。ここで書くのは programs だけ
     //   （取り直した中身が KV と同じなので、書いても何も失わない）。
-    if (canWrite && kind === 'programs') {
+    if (canWrite && kind === 'programs' && closeTimesOk) {
       kvWrite(env, KV_KEYS[kind], data, 'serve').catch(() => {});
     }
     // rt-fix3 P1-1: previews が stale (= cron が書けていない) なら、少数の展示スクレイプを
