@@ -31,6 +31,7 @@ const VIEW = {
     4001: { c: { 1: [20, 12, 15, 17], 2: [5, 1, 2, 3] }, kw: { 1: { 1: 11, 5: 1 } }, l1: { 2: 4, 3: 2 }, st: [0.14, 40, 1, 0], sz: [0.03, 0.05, 10] },
     4002: { c: { 2: [10, 2, 4, 6] }, kw: { 2: { 2: 2 } }, st: [0.16, 30, 0, 0], sz: [-0.01, 0.04, 2] },
     4003: { c: { 3: [8, 0, 1, 3] }, st: [0.18, 8, 0, 0] },
+    4004: { c: { 4: [6, 4, 4, 5] }, kw: { 4: { 3: 1, 4: 3 } } },
   },
   motors: { 15: { 33: [50, 10, 22, 30] } },
 };
@@ -65,15 +66,25 @@ function setup(view) {
   return { ctx, boatMap, calls: () => calls };
 }
 const tick = () => new Promise((r) => setTimeout(r, 0));
+// 見出し (th) が label の行の <tr>…</tr>
+function rowWith(html, label) {
+  const end = html.indexOf('<th>' + label + '</th></tr>');
+  assert.ok(end >= 0, '行が無い: ' + label);
+  const start = html.lastIndexOf('<tr', end);
+  return html.slice(start, end);
+}
+const GROUP = '<tr class="dt-group"><td colspan="7">直近 12 か月の成績（当アプリの集計）</td></tr>';
 
-t('初回は空文字で取得を始め、届いた後は 4 行を返す（取得は 1 回だけ）', async () => {
+t('初回は空文字で取得を始め、届いた後は集計の行を返す（取得は 1 回だけ）', async () => {
   const s = setup();
   assert.strictEqual(s.ctx._racerStatsRows(s.boatMap, {}, 15), '');
   s.ctx._racerStatsRows(s.boatMap, {}, 15);
   await tick(); await tick(); await tick();
   const html = s.ctx._racerStatsRows(s.boatMap, {}, 15);
   assert.strictEqual(s.calls(), 1);
-  ['コース<br>成績', '決まり手', 'ST傾向', 'モーター'].forEach((k) => assert.ok(html.includes(k), k));
+  assert.ok(html.startsWith(GROUP), '期間は見出しの行に 1 回だけ: ' + html.slice(0, 120));
+  ['<th>コース<br>成績</th>', '<th>決まり手</th>', '<th>平均ST</th>', '<th>展示比</th>', 'モーター'].forEach((k) => assert.ok(html.includes(k), k));
+  assert.ok(!html.includes('12か月</span></th>'), '行ごとの「12か月」は無くした');
 });
 
 t('1 コース: 1着率・逃げ率・負け方、モーター 2連率', async () => {
@@ -82,9 +93,10 @@ t('1 コース: 1着率・逃げ率・負け方、モーター 2連率', async (
   await tick(); await tick(); await tick();
   const html = s.ctx._racerStatsRows(s.boatMap, {}, 15);
   assert.ok(html.includes('<td>60%<br><span class="fs-9">2連75% (20)</span></td>'), '1 号艇のコース成績');
-  assert.ok(html.includes('逃げ55%<br><span class="fs-9">差され20%<br>捲られ10%</span>'), '逃げ率と負け方（1 行に 1 つ）');
+  assert.ok(html.includes('逃げ 55%<br><span class="dt-s">差され 20%<br>捲られ 10%</span>'), '逃げ率と負け方（1 行に 1 つ。数の前の空白で折り返す）');
   assert.ok(html.includes('<td>44%<br><span class="fs-9">(50)</span></td>'), 'モーター 22/50');
-  assert.ok(html.includes('0.14<br><span class="fs-9">展示比+0.03</span>'), 'ST と展示比');
+  assert.ok(rowWith(html, '平均ST').startsWith('<tr><td>0.14<br><span style="color:var(--danger);font-size:11px">F1</span></td>'), '平均 ST と F 回数');
+  assert.ok(rowWith(html, '展示比').startsWith('<tr><td>+0.03</td>'), '展示比は別の行');
   assert.ok(/F1<\/span>/.test(html), 'F 回数');
 });
 
@@ -93,9 +105,11 @@ t('他コースは勝ち決まり手、展示ズレは 3 件未満なら出さ�
   s.ctx._racerStatsRows(s.boatMap, {}, 15);
   await tick(); await tick(); await tick();
   const html = s.ctx._racerStatsRows(s.boatMap, {}, 15);
-  assert.ok(html.includes('<td>差し2</td>'), '2 号艇');
-  assert.ok(!html.includes('展示比-0.01'), 'n=2 のズレを出した');
+  assert.ok(html.includes('<td><span class="dt-s">差し 2</span></td>'), '2 号艇');
+  assert.ok(!html.includes('-0.01'), 'n=2 のズレを出した');
+  assert.strictEqual(rowWith(html, '展示比').split('<td>-</td>').length - 1, 5, '展示比は 1 号艇だけ');
   assert.ok(html.includes('<td>勝ちなし</td>'), '3 号艇');
+  assert.ok(html.includes('<td><span class="dt-s">捲り差し 3<br>まくり 1</span></td>'), '4 号艇: 多い順・まくり差しは「捲り差し」');
 });
 
 t('進入コースは展示の値で引く（前付けで 2 号艇が 1 コース）', async () => {
@@ -131,31 +145,33 @@ t('作り直しの途中の印 (ranked: false) が付いた集計も、評価を
   const html = s.ctx._racerStatsRows(s.boatMap, {}, 15);
   assert.ok(!html.includes('<th>勝率') && !html.includes('class="rk '), html.slice(0, 200));
   assert.ok(!html.includes('枠0.') && !html.includes('展示<br>信頼'), '枠平 ST・展示信頼も出さない');
-  assert.ok(html.includes('<td>0.14<br><span class="fs-9">展示比+0.03</span><br>'), '前からの ST の欄はそのまま');
+  assert.ok(rowWith(html, '平均ST').startsWith('<tr><td>0.14<br><span style="color:var(--danger)'), '平均 ST の値は出す（印なし）');
+  assert.ok(rowWith(html, '展示比').startsWith('<tr><td>+0.03</td>'), '展示比の値は出す（印なし）');
   assert.strictEqual(s.ctx._motorRankBadge(15, 33), '');
 });
 
 t('勝率の行: 全コースの勝率と枠（このレースのコース）の勝率、それぞれの印', async () => {
   const s = await loaded(RANKED);
   const html = s.ctx._racerStatsRows(s.boatMap, {}, 15);
-  assert.ok(html.startsWith('<tr><td><b>6.12</b><span class="rk rk-a">A</span><br><span class="fs-9">枠7.05</span><span class="rk rk-s">S</span></td>'), html.slice(0, 220));
+  assert.ok(html.startsWith(GROUP + '<tr><td><b>6.12</b><span class="rk rk-a">A</span><br><span class="fs-9">枠7.05</span><span class="rk rk-s">S</span></td>'), html.slice(0, 320));
   assert.ok(html.includes('<td><b>4.50</b><br><span class="fs-9">枠4.50</span></td>'), '評価の無い選手は値だけ');
-  assert.ok(html.includes('<th>勝率<br><span class="fs-9">12か月</span></th></tr><tr>'), '行の見出し');
+  assert.ok(html.includes('<th>勝率</th></tr><tr>'), '行の見出し');
   assert.ok(html.indexOf('<th>勝率') < html.indexOf('コース<br>成績'), '勝率はコース成績の上');
 });
 
 t('枠は展示の進入コースで引く（前付けで 1 号艇が 2 コース）', async () => {
   const s = await loaded(RANKED);
   const html = s.ctx._racerStatsRows(s.boatMap, { 1: { racer_course_number: 2 }, 2: { racer_course_number: 1 } }, 15);
-  assert.ok(html.startsWith('<tr><td><b>6.12</b><span class="rk rk-a">A</span><br><span class="fs-9">枠5.40</span></td>'), html.slice(0, 200));
+  assert.ok(html.startsWith(GROUP + '<tr><td><b>6.12</b><span class="rk rk-a">A</span><br><span class="fs-9">枠5.40</span></td>'), html.slice(0, 300));
   assert.ok(html.includes('0.14<span class="rk rk-s">S</span><br><span class="fs-9">枠0.16</span><span class="rk rk-b">B</span>'), 'ST の枠も 2 コース');
   assert.ok(html.includes('<td><b>4.50</b></td>'), '2 号艇は 1 コース: 4002 の 1 コースの勝率は無い → 全体の勝率だけ');
 });
 
-t('ST の行: 平均 ST・枠平 ST・展示比のズレの印。F 回数はそのまま', async () => {
+t('平均 ST の行: 平均 ST・枠平 ST の印と F 回数 / 展示比の行: ズレの小ささの印', async () => {
   const s = await loaded(RANKED);
   const html = s.ctx._racerStatsRows(s.boatMap, {}, 15);
-  assert.ok(html.includes('<td>0.14<span class="rk rk-s">S</span><br><span class="fs-9">枠0.13</span><span class="rk rk-ss">SS</span><br><span class="fs-9">展示比+0.03</span><span class="rk rk-c">C</span><br><span style="color:var(--danger);font-size:11px">F1</span></td>'), html);
+  assert.ok(rowWith(html, '平均ST').startsWith('<tr><td>0.14<span class="rk rk-s">S</span><br><span class="fs-9">枠0.13</span><span class="rk rk-ss">SS</span><br><span style="color:var(--danger);font-size:11px">F1</span></td>'), html);
+  assert.ok(rowWith(html, '展示比').startsWith('<tr><td>+0.03<span class="rk rk-c">C</span></td><td>-</td>'), '展示比の行');
   assert.ok(html.includes('<td>0.16</td>'), '2 号艇: 印も枠平 ST も無い');
 });
 
@@ -163,7 +179,8 @@ t('展示信頼の行: 展示タイム 1 番の時の 1 着率と回数、印', 
   const s = await loaded(RANKED);
   const html = s.ctx._racerStatsRows(s.boatMap, {}, 15);
   assert.ok(html.includes('<tr><td>58%<span class="rk rk-a">A</span><br><span class="fs-9">1番12回</span></td><td>0%<br><span class="fs-9">1番3回</span></td><td>-</td>'), html);
-  assert.ok(html.indexOf('ST傾向') < html.indexOf('展示<br>信頼') && html.indexOf('展示<br>信頼') < html.indexOf('モーター<br>2連率'));
+  const at = (k) => html.indexOf(k);
+  assert.ok(at('<th>平均ST</th>') < at('<th>展示比</th>') && at('<th>展示比</th>') < at('展示<br>信頼') && at('展示<br>信頼') < at('モーター<br>2連率'));
 });
 
 t('印は SS / S / A / B / C だけ（ほかの文字列は出さない）', async () => {
@@ -171,7 +188,7 @@ t('印は SS / S / A / B / C だけ（ほかの文字列は出さない）', asy
   const html = s.ctx._racerStatsRows(s.boatMap, {}, 15);
   assert.ok(!html.includes('<img') && !html.includes('rk-X') && !html.includes('toString'), html);
   assert.ok(html.includes('<td><b>3.30</b><br><span class="fs-9">枠3.30</span></td>'), '3 号艇は値だけ');
-  const winCells = html.split('</tr>')[0].match(/<td>.*?<\/td>/g);
+  const winCells = rowWith(html, '勝率').match(/<td>.*?<\/td>/g);
   assert.strictEqual(winCells.length, 6);
   assert.strictEqual(winCells[3], '<td>-</td>', '4 号艇: 数でない勝率は出さない');
   assert.strictEqual(s.ctx._racerStatsRows.length, 3);
@@ -208,10 +225,35 @@ t('出走表: モーターの印は番組表のモーター 2 連率（初卸か
   assert.ok(html.includes('<b>33</b><br><span class="fs-9">45.2%</span><span class="rk rk-ss">SS</span></td>'), 'モーター 33');
   assert.ok(html.includes('<b>12</b><br><span class="fs-9">45.2%</span></td>'), '評価の無いモーター');
   assert.ok(/<\/table><\/div><div class="rk-note">評価 SS〜C は/.test(html), '注記');
-  assert.ok(html.includes('<th>勝率<br>') && html.includes('展示<br>信頼'));
+  assert.ok(html.includes('<th>勝率</th>') && html.includes('展示<br>信頼'));
+  // 2026-12-08: 全国・当地の 2 連率は「2連:」を見出しへ（6 艇を 1 画面に入れる）
+  assert.ok(html.includes('<th>全国勝率<br>2連率</th>') && html.includes('<th>当地勝率<br>2連率</th>'));
+  assert.ok(!html.includes('2連:'), '「2連:」はセルに書かない');
+  assert.ok(html.includes('<span class="dt-me">') && !html.includes('font-size:11px;color:var(--text-sub)'), 'モーター評価の言葉は class（幅 320 で小さくする）');
   const plain = renderBoats(await loaded());
   assert.ok(!plain.includes('class="rk') && !plain.includes('rk-note'), '評価の無い集計');
   assert.ok(plain.includes('<b>33</b><br><span class="fs-9">45.2%</span></td>'));
+});
+
+t('index.html: 出走表は画面の幅に 6 艇を並べる（横に動かさない）・縦に積む部品の line-height は px', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const css = fs.readFileSync(path.join(__dirname, '..', '..', 'index.html'), 'utf8');
+  const rule = (sel) => {
+    const m = new RegExp(sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\{([^}]*)\\}').exec(css);
+    assert.ok(m, 'CSS が無い: ' + sel);
+    return m[1];
+  };
+  const table = rule('.detail-table');
+  assert.ok(/width:100%/.test(table) && /table-layout:fixed/.test(table), table);
+  const td = rule('.detail-table td');
+  assert.ok(!/min-width/.test(td) && !/white-space:nowrap/.test(td), '列の幅を押し広げない: ' + td);
+  assert.ok(/word-break:keep-all/.test(td) && /line-height:\d+px/.test(td), td);
+  const th = rule('.detail-table th');
+  assert.ok(/width:44px/.test(th) && !/min-width/.test(th) && /line-height:\d+px/.test(th), th);
+  assert.ok(/line-height:\d+px/.test(rule('.dt-s')));
+  assert.ok(/\.dt-group td\{/.test(css), '見出しの行');
+  assert.ok(/@media \(max-width:359px\)\{\.detail-table td\{font-size:10px;line-height:\d+px\}/.test(css), '幅 320 では少し小さい字');
 });
 
 (async () => {

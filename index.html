@@ -57,8 +57,8 @@
 <!-- PI-fix: critical + rest の両方を preload して起動を確実にする
      （rest 内に renderStats / predictRace / openRace / calcTodayStats 等
       ユーザ操作で即必要な関数があり、lazy load では race condition の温床） -->
-<link rel="preload" href="assets/app-critical.min.js?v=a18887e0" as="script">
-<link rel="preload" href="assets/app-rest.min.js?v=a18887e0" as="script">
+<link rel="preload" href="assets/app-critical.min.js?v=ec66f4e4" as="script">
+<link rel="preload" href="assets/app-rest.min.js?v=ec66f4e4" as="script">
 <!-- PG-8: critical data fetch を preload で先行（HTML parse と並列化） -->
 <link rel="preload" href="https://boatraceopenapi.github.io/programs/v2/today.json" as="fetch" crossorigin>
 <link rel="preload" href="https://boatraceopenapi.github.io/previews/v2/today.json" as="fetch" crossorigin>
@@ -338,10 +338,14 @@ table.lg td{white-space:nowrap}table.lg .lg-v{text-align:left}table.lg .pl{margi
 
 /* Race Detail - Macour horizontal table */
 .detail-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin-bottom:8px}
-.detail-table{border-collapse:collapse;background:var(--card-bg);border:1px solid var(--border);font-size:11px;table-layout:fixed}
-.detail-table th{background:#F8F8F8;padding:6px 4px;text-align:center;font-weight:500;color:var(--text-sub);border:1px solid var(--border);white-space:nowrap;position:sticky;right:0;z-index:2;min-width:56px;max-width:56px;font-size:10px}
-.detail-table td{padding:5px 4px;text-align:center;border:1px solid var(--border);white-space:nowrap;min-width:72px;vertical-align:middle}
-.detail-table .boat-col-header{text-align:center;font-weight:700;padding:6px 4px;min-width:72px}
+.detail-table{width:100%;border-collapse:collapse;background:var(--card-bg);border:1px solid var(--border);font-size:11px;table-layout:fixed}
+.detail-table th{background:#F8F8F8;padding:4px 1px;text-align:center;font-weight:500;color:var(--text-sub);border:1px solid var(--border);position:sticky;right:0;z-index:2;width:44px;font-size:10px;line-height:13px;word-break:keep-all;overflow-wrap:anywhere}
+.detail-table td{padding:5px 1px;text-align:center;border:1px solid var(--border);vertical-align:middle;line-height:15px;word-break:keep-all;overflow-wrap:anywhere}
+.detail-table .boat-col-header{text-align:center;font-weight:700;padding:6px 1px}
+.detail-table .dt-group td{background:#EEF3F8;color:var(--text-sub);font-weight:700;text-align:left;padding:4px 6px}
+.dt-s{font-size:10px;line-height:13px}
+.dt-me{font-size:11px;color:var(--text-sub)}
+@media (max-width:359px){.detail-table td{font-size:10px;line-height:14px}.detail-table .fs-9,.dt-me{font-size:10px}}
 .rk{display:inline-block;min-width:12px;margin-left:1px;padding:0 1px;border-radius:3px;font-size:10px;font-weight:700;line-height:13px;text-align:center;vertical-align:1px}
 .rk-ss{background:#8E0000;color:#fff}.rk-s{background:#D32F2F;color:#fff}.rk-a{background:#FFCDD2;color:#8E0000}
 .rk-b{background:#ECEFF1;color:#37474F}.rk-c{background:#F5F5F5;color:#616161}
@@ -936,7 +940,7 @@ button.action-btn:active{background:#F0F0F0}
      旧 lazy 方式は code split 境界で race condition を起こし、ユーザ操作で
      ReferenceError が頻発するため撤廃。?v=N は HTTP cache bypass の
      cache-bust（SW は normalizeRequest で query を剥がす）。 -->
-<script src="assets/app-critical.min.js?v=a18887e0" defer></script>
-<script src="assets/app-rest.min.js?v=a18887e0" defer></script>
+<script src="assets/app-critical.min.js?v=ec66f4e4" defer></script>
+<script src="assets/app-rest.min.js?v=ec66f4e4" defer></script>
 </body>
 </html>

@@ -698,7 +698,7 @@
         }
         var mr = pf(bt.racer_assigned_motor_top_2_percent);
         var me = motorEvalGrade(mr);
-        boatsHtml += '<td><span class="' + me.cls + '">' + me.grade + '</span> <span style="font-size:11px;color:var(--text-sub)">' + me.label + "</span></td>";
+        boatsHtml += '<td><span class="' + me.cls + '">' + me.grade + '</span> <span class="dt-me">' + me.label + "</span></td>";
       }
       boatsHtml += "<th>\u30E2\u30FC\u30BF\u30FC</th></tr>";
       boatsHtml += "<tr>";
@@ -724,9 +724,9 @@
         var wr = pf(bt.racer_national_top_1_percent);
         var t2 = pf(bt.racer_national_top_2_percent);
         var hlCls = wr >= 6 ? "hl-pink" : "";
-        boatsHtml += '<td class="' + hlCls + '"><b>' + wr.toFixed(2) + '</b><br><span class="fs-9">2\u9023:' + t2.toFixed(1) + "%</span></td>";
+        boatsHtml += '<td class="' + hlCls + '"><b>' + wr.toFixed(2) + '</b><br><span class="fs-9">' + t2.toFixed(1) + "%</span></td>";
       }
-      boatsHtml += "<th>\u5168\u56FD\u52DD\u7387</th></tr>";
+      boatsHtml += "<th>\u5168\u56FD\u52DD\u7387<br>2\u9023\u7387</th></tr>";
       boatsHtml += "<tr>";
       for (var bn = 1; bn <= 6; bn++) {
         var bt = boatMap[bn];
@@ -737,9 +737,9 @@
         var lwr = pf(bt.racer_local_top_1_percent);
         var lt2 = pf(bt.racer_local_top_2_percent);
         var hlCls = lwr >= 6 ? "hl-pink" : "";
-        boatsHtml += '<td class="' + hlCls + '"><b>' + lwr.toFixed(2) + '</b><br><span class="fs-9">2\u9023:' + lt2.toFixed(1) + "%</span></td>";
+        boatsHtml += '<td class="' + hlCls + '"><b>' + lwr.toFixed(2) + '</b><br><span class="fs-9">' + lt2.toFixed(1) + "%</span></td>";
       }
-      boatsHtml += "<th>\u5F53\u5730\u52DD\u7387</th></tr>";
+      boatsHtml += "<th>\u5F53\u5730\u52DD\u7387<br>2\u9023\u7387</th></tr>";
       boatsHtml += "<tr>";
       for (var bn = 1; bn <= 6; bn++) {
         var bt = boatMap[bn];
@@ -886,7 +886,7 @@
     }
     return slots;
   }
-  var TECH_SHORT = { 1: "\u9003\u3052", 2: "\u5DEE\u3057", 3: "\u307E\u304F\u308A", 4: "\u307E\u304F\u308A\u5DEE\u3057", 5: "\u629C\u304D", 6: "\u6075\u307E\u308C" };
+  var TECH_SHORT = { 1: "\u9003\u3052", 2: "\u5DEE\u3057", 3: "\u307E\u304F\u308A", 4: "\u6372\u308A\u5DEE\u3057", 5: "\u629C\u304D", 6: "\u6075\u307E\u308C" };
   var LOSS_SHORT = { 2: "\u5DEE\u3055\u308C", 3: "\u6372\u3089\u308C", 4: "\u6372\u3089\u308C\u5DEE\u3057", 5: "\u629C\u304B\u308C", 6: "\u6075\u307E\u308C" };
   function _onRacerStatsLoaded() {
     try {
@@ -932,7 +932,7 @@
     var rb = ranked ? _rankBadge : function() {
       return "";
     };
-    var rows = { win: "", course: "", tech: "", st: "", ex: "", motor: "" };
+    var rows = { win: "", course: "", tech: "", st: "", sz: "", ex: "", motor: "" };
     for (var bn = 1; bn <= 6; bn++) {
       var bt = boatMap[bn];
       var pv = pvMap[bn];
@@ -953,22 +953,22 @@
       if (rs && c && c[0] > 0) {
         var kw = rs.kw && rs.kw[String(course)] || {};
         if (course === 1) {
-          tech = "\u9003\u3052" + _pct(kw["1"] || 0, c[0]);
+          tech = "\u9003\u3052 " + _pct(kw["1"] || 0, c[0]);
           var l1 = rs.l1 || {};
           var parts = [];
           Object.keys(l1).sort(function(a, b) {
             return l1[b] - l1[a];
           }).slice(0, 2).forEach(function(k) {
-            parts.push((LOSS_SHORT[k] || "\u4ED6") + _pct(l1[k], c[0]));
+            parts.push((LOSS_SHORT[k] || "\u4ED6") + " " + _pct(l1[k], c[0]));
           });
-          if (parts.length) tech += '<br><span class="fs-9">' + parts.join("<br>") + "</span>";
+          if (parts.length) tech += '<br><span class="dt-s">' + parts.join("<br>") + "</span>";
         } else {
           var ks = Object.keys(kw).sort(function(a, b) {
             return kw[b] - kw[a];
           });
-          tech = ks.length ? ks.slice(0, 2).map(function(k) {
-            return (TECH_SHORT[k] || "\u4ED6") + kw[k];
-          }).join("<br>") : "\u52DD\u3061\u306A\u3057";
+          tech = ks.length ? '<span class="dt-s">' + ks.slice(0, 2).map(function(k) {
+            return (TECH_SHORT[k] || "\u4ED6") + " " + kw[k];
+          }).join("<br>") + "</span>" : "\u52DD\u3061\u306A\u3057";
         }
       }
       rows.tech += "<td>" + tech + "</td>";
@@ -978,10 +978,9 @@
       var cst = ranked && rs && rs.cst ? rs.cst[String(course)] : null;
       if (st && st[0] != null && Array.isArray(cst) && _num2(cst[0]) != null)
         stCell += '<br><span class="fs-9">\u67A0' + _num2(cst[0]) + "</span>" + rb(cst[1]);
-      if (sz && sz[2] >= 3)
-        stCell += '<br><span class="fs-9">\u5C55\u793A\u6BD4' + (sz[0] >= 0 ? "+" : "") + sz[0].toFixed(2) + "</span>" + rb(rs.zr);
       if (st && st[2] > 0) stCell += '<br><span style="color:var(--danger);font-size:11px">F' + st[2] + "</span>";
       rows.st += "<td>" + stCell + "</td>";
+      rows.sz += sz && sz[2] >= 3 ? "<td>" + (sz[0] >= 0 ? "+" : "") + sz[0].toFixed(2) + rb(rs.zr) + "</td>" : "<td>-</td>";
       var ex = rs && Array.isArray(rs.ex) ? rs.ex : null;
       rows.ex += ex && ex[0] > 0 ? "<td>" + _pct(ex[1], ex[0]) + _rankBadge(ex[2]) + '<br><span class="fs-9">1\u756A' + ex[0] + "\u56DE</span></td>" : "<td>-</td>";
       var mno = bt && bt.racer_assigned_motor_number;
@@ -989,7 +988,7 @@
       rows.motor += mv ? "<td>" + _pct(mv[2], mv[0]) + '<br><span class="fs-9">(' + mv[0] + ")</span></td>" : "<td>-</td>";
     }
     var win = V.window && V.window.racer_months ? V.window.racer_months : 12;
-    return (ranked ? "<tr>" + rows.win + '<th>\u52DD\u7387<br><span class="fs-9">' + win + "\u304B\u6708</span></th></tr>" : "") + "<tr>" + rows.course + '<th>\u30B3\u30FC\u30B9<br>\u6210\u7E3E<br><span class="fs-9">' + win + "\u304B\u6708</span></th></tr><tr>" + rows.tech + "<th>\u6C7A\u307E\u308A\u624B</th></tr><tr>" + rows.st + '<th>ST\u50BE\u5411<br><span class="fs-9">' + (V.window && V.window.racer_months || 12) + "\u304B\u6708</span></th></tr>" + (ranked ? "<tr>" + rows.ex + '<th>\u5C55\u793A<br>\u4FE1\u983C<br><span class="fs-9">' + win + "\u304B\u6708</span></th></tr>" : "") + "<tr>" + rows.motor + '<th>\u30E2\u30FC\u30BF\u30FC<br>2\u9023\u7387<br><span class="fs-9">' + (V.window && V.window.motor_months || 6) + "\u304B\u6708</span></th></tr>";
+    return '<tr class="dt-group"><td colspan="7">\u76F4\u8FD1 ' + win + " \u304B\u6708\u306E\u6210\u7E3E\uFF08\u5F53\u30A2\u30D7\u30EA\u306E\u96C6\u8A08\uFF09</td></tr>" + (ranked ? "<tr>" + rows.win + "<th>\u52DD\u7387</th></tr>" : "") + "<tr>" + rows.course + "<th>\u30B3\u30FC\u30B9<br>\u6210\u7E3E</th></tr><tr>" + rows.tech + "<th>\u6C7A\u307E\u308A\u624B</th></tr><tr>" + rows.st + "<th>\u5E73\u5747ST</th></tr><tr>" + rows.sz + "<th>\u5C55\u793A\u6BD4</th></tr>" + (ranked ? "<tr>" + rows.ex + "<th>\u5C55\u793A<br>\u4FE1\u983C</th></tr>" : "") + "<tr>" + rows.motor + '<th>\u30E2\u30FC\u30BF\u30FC<br>2\u9023\u7387<br><span class="fs-9">' + (V.window && V.window.motor_months || 6) + "\u304B\u6708</span></th></tr>";
   }
   globalThis._renderRaceDetailBoats = _renderRaceDetailBoats;
   globalThis._racerStatsRows = _racerStatsRows;

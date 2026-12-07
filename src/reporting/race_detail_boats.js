@@ -235,13 +235,7 @@ function _renderRaceDetailBoats(ctx) {
       var mr = pf(bt.racer_assigned_motor_top_2_percent);
       var me = motorEvalGrade(mr);
       boatsHtml +=
-        '<td><span class="' +
-        me.cls +
-        '">' +
-        me.grade +
-        '</span> <span style="font-size:11px;color:var(--text-sub)">' +
-        me.label +
-        '</span></td>';
+        '<td><span class="' + me.cls + '">' + me.grade + '</span> <span class="dt-me">' + me.label + '</span></td>';
     }
     boatsHtml += '<th>モーター</th></tr>';
 
@@ -286,11 +280,12 @@ function _renderRaceDetailBoats(ctx) {
         hlCls +
         '"><b>' +
         wr.toFixed(2) +
-        '</b><br><span class="fs-9">2連:' +
+        '</b><br><span class="fs-9">' +
         t2.toFixed(1) +
         '%</span></td>';
     }
-    boatsHtml += '<th>全国勝率</th></tr>';
+    // 2026-12-08: 「2連:」は見出しへ（6 艇を 1 画面に入れると、セルの幅は 43〜55px）
+    boatsHtml += '<th>全国勝率<br>2連率</th></tr>';
 
     // Row 8: 当地勝率 + 2連率
     boatsHtml += '<tr>';
@@ -308,11 +303,11 @@ function _renderRaceDetailBoats(ctx) {
         hlCls +
         '"><b>' +
         lwr.toFixed(2) +
-        '</b><br><span class="fs-9">2連:' +
+        '</b><br><span class="fs-9">' +
         lt2.toFixed(1) +
         '%</span></td>';
     }
-    boatsHtml += '<th>当地勝率</th></tr>';
+    boatsHtml += '<th>当地勝率<br>2連率</th></tr>';
 
     // Row 9: 平均ST
     boatsHtml += '<tr>';
@@ -497,7 +492,8 @@ function _seriesSlotsFor(sid, rdForRace, bn, rid) {
 // ---------------------------------------------------------------------------
 // 2026-11-20: 選手・モーターの長期集計（直近 12 か月 / モーター 6 か月）
 //   取得は discovery 層 (src/discovery/racer_stats_loader.js)、ここは globalThis._racerStatsView を読むだけ。
-var TECH_SHORT = { 1: '逃げ', 2: '差し', 3: 'まくり', 4: 'まくり差し', 5: '抜き', 6: '恵まれ' };
+// 2026-12-08: 6 艇を 1 画面に並べる（セルの幅 43〜55px）ので、まくり差しは「捲り差し」、数との間は空白（空白で折り返す）
+var TECH_SHORT = { 1: '逃げ', 2: '差し', 3: 'まくり', 4: '捲り差し', 5: '抜き', 6: '恵まれ' };
 var LOSS_SHORT = { 2: '差され', 3: '捲られ', 4: '捲られ差し', 5: '抜かれ', 6: '恵まれ' };
 
 // 集計が届いたら、開いているレース詳細を描き直す（届く前に描いた分は 4 行が無いため）
@@ -566,7 +562,7 @@ function _racerStatsRows(boatMap, pvMap, sid) {
     : function () {
         return '';
       };
-  var rows = { win: '', course: '', tech: '', st: '', ex: '', motor: '' };
+  var rows = { win: '', course: '', tech: '', st: '', sz: '', ex: '', motor: '' };
   for (var bn = 1; bn <= 6; bn++) {
     var bt = boatMap[bn];
     var pv = pvMap[bn];
@@ -592,7 +588,7 @@ function _racerStatsRows(boatMap, pvMap, sid) {
     if (rs && c && c[0] > 0) {
       var kw = (rs.kw && rs.kw[String(course)]) || {};
       if (course === 1) {
-        tech = '逃げ' + _pct(kw['1'] || 0, c[0]);
+        tech = '逃げ ' + _pct(kw['1'] || 0, c[0]);
         var l1 = rs.l1 || {};
         var parts = [];
         Object.keys(l1)
@@ -601,36 +597,40 @@ function _racerStatsRows(boatMap, pvMap, sid) {
           })
           .slice(0, 2)
           .forEach(function (k) {
-            parts.push((LOSS_SHORT[k] || '他') + _pct(l1[k], c[0]));
+            parts.push((LOSS_SHORT[k] || '他') + ' ' + _pct(l1[k], c[0]));
           });
         // 2026-12-06: 負け方は 1 行に 1 つ（12 か月分そろうと、ほぼ全員が 2 つ持つ。横に並べると 1 号艇の列だけ広がる）
-        if (parts.length) tech += '<br><span class="fs-9">' + parts.join('<br>') + '</span>';
+        //   2026-12-08: 負け方は少し小さい字 (.dt-s。「捲られ差し」が 55px の列に入る)
+        if (parts.length) tech += '<br><span class="dt-s">' + parts.join('<br>') + '</span>';
       } else {
         var ks = Object.keys(kw).sort(function (a, b) {
           return kw[b] - kw[a];
         });
         tech = ks.length
-          ? ks
+          ? '<span class="dt-s">' +
+            ks
               .slice(0, 2)
               .map(function (k) {
-                return (TECH_SHORT[k] || '他') + kw[k];
+                return (TECH_SHORT[k] || '他') + ' ' + kw[k];
               })
-              .join('<br>')
+              .join('<br>') +
+            '</span>'
           : '勝ちなし';
       }
     }
     rows.tech += '<td>' + tech + '</td>';
-    // ST: 平均 ST（評価）/ 枠平 ST（評価）/ 展示との平均ズレ（ズレの小ささの評価）/ F 回数
+    // 平均 ST（評価）/ 枠平 ST（評価）/ F 回数。2026-12-08: 展示との平均ズレは別の行（1 つのセルに 4 行は読みにくい）
     var st = rs && rs.st;
     var sz = rs && rs.sz;
     var stCell = st && st[0] != null ? st[0].toFixed(2) + rb(rs.sr) : '-';
     var cst = ranked && rs && rs.cst ? rs.cst[String(course)] : null;
     if (st && st[0] != null && Array.isArray(cst) && _num2(cst[0]) != null)
       stCell += '<br><span class="fs-9">枠' + _num2(cst[0]) + '</span>' + rb(cst[1]);
-    if (sz && sz[2] >= 3)
-      stCell += '<br><span class="fs-9">展示比' + (sz[0] >= 0 ? '+' : '') + sz[0].toFixed(2) + '</span>' + rb(rs.zr);
     if (st && st[2] > 0) stCell += '<br><span style="color:var(--danger);font-size:11px">F' + st[2] + '</span>';
     rows.st += '<td>' + stCell + '</td>';
+    // 展示比: 本番 ST − 展示 ST の平均（3 件以上）。評価はズレの小ささ
+    rows.sz +=
+      sz && sz[2] >= 3 ? '<td>' + (sz[0] >= 0 ? '+' : '') + sz[0].toFixed(2) + rb(rs.zr) + '</td>' : '<td>-</td>';
     // 展示信頼: 展示タイムが 1 番だった時の 1 着率（評価）/ 1 番だった回数
     var ex = rs && Array.isArray(rs.ex) ? rs.ex : null;
     rows.ex +=
@@ -645,22 +645,25 @@ function _racerStatsRows(boatMap, pvMap, sid) {
       : '<td>-</td>';
   }
   var win = V.window && V.window.racer_months ? V.window.racer_months : 12;
+  // 2026-12-08: 集計の行の前に見出しの行（期間は見出しに 1 回だけ書く）
   return (
-    (ranked ? '<tr>' + rows.win + '<th>勝率<br><span class="fs-9">' + win + 'か月</span></th></tr>' : '') +
+    '<tr class="dt-group"><td colspan="7">直近 ' +
+    win +
+    ' か月の成績（当アプリの集計）</td></tr>' +
+    (ranked ? '<tr>' + rows.win + '<th>勝率</th></tr>' : '') +
     '<tr>' +
     rows.course +
-    '<th>コース<br>成績<br><span class="fs-9">' +
-    win +
-    'か月</span></th></tr>' +
+    '<th>コース<br>成績</th></tr>' +
     '<tr>' +
     rows.tech +
     '<th>決まり手</th></tr>' +
     '<tr>' +
     rows.st +
-    '<th>ST傾向<br><span class="fs-9">' +
-    ((V.window && V.window.racer_months) || 12) +
-    'か月</span></th></tr>' +
-    (ranked ? '<tr>' + rows.ex + '<th>展示<br>信頼<br><span class="fs-9">' + win + 'か月</span></th></tr>' : '') +
+    '<th>平均ST</th></tr>' +
+    '<tr>' +
+    rows.sz +
+    '<th>展示比</th></tr>' +
+    (ranked ? '<tr>' + rows.ex + '<th>展示<br>信頼</th></tr>' : '') +
     '<tr>' +
     rows.motor +
     '<th>モーター<br>2連率<br><span class="fs-9">' +
