@@ -1201,11 +1201,12 @@ node scripts/build_form.mjs --update
 
 ## 21. レース詳細の評価（SS〜C）が出ない / 選手の集計を作り直す（2026-12-08）
 
-レース詳細の勝率・展示信頼の行と、印（SS〜C）。元は `scripts/aggregate_racer_stats.py` の選手・モーターの月別の集計
-(`data/db/racer_stats.json`) と、アプリ用の `data/db/racer_stats_view.json`。経過は `docs/history/2026-12-3.md`「日和の評価」。
+レース詳細の出走表の上の「評価」の表（選手 × 勝率・平均ST・枠勝率・枠平ST・STズレ・展示信頼・モーターの SS〜C）。
+元は `scripts/aggregate_racer_stats.py` の選手・モーターの月別の集計 (`data/db/racer_stats.json`) と、アプリ用の
+`data/db/racer_stats_view.json`。経過は `docs/history/2026-12-3.md`「日和の評価」「日和の画面と同じ形の表」。
 
 - 出るのは、view の `window.ranked` が true の時だけ（窓 12 か月の中で、評価の元の欄 = 版 2 の欄を足した日 `rank_days` が
-  300 日以上）。false の間、レース詳細は前と同じ（勝率・展示信頼の行と印が無い）。
+  300 日以上）。false の間は評価の表が無い（出走表は前と同じ）。
 - 版 2 の欄（着順点・コース別 ST・展示タイム 1 番・展示とのズレ）は、上流の過去日の results と previews だけから足す
   （2 日前より前の日。scrape-all の最後の集計で、1 回 110 秒まで。新しい日から）。版 (`RACER_V`) を変えると、この欄だけを
   消して足し直す（scrape-all の 2 回ほど。コース成績などの欄とモーターは、そのまま）。
