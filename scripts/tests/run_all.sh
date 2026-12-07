@@ -330,6 +330,9 @@ step "Programs ahead of the day: scrape tomorrow's racelist the evening before (
      "python3 -m unittest scripts.tests.test_scrape_programs_tomorrow"
 step "scrape-all workflow: starts from the branch tip / once-a-day cron lines / time left for the commit / form update step" \
      "python3 -m unittest scripts.tests.test_scrape_all_workflow"
+# 2026-12-08: Dependabot の自動マージが、この job 自身のチェックを待って毎回 25 分で時間切れになっていた
+step "Dependabot auto-merge: waits for the other checks (not itself), merges only when gate is green" \
+     "python3 -m unittest scripts.tests.test_dependabot_automerge_workflow"
 step "Worker: programs from the evening before / rows of another day never mix into today's" \
      "node scripts/tests/test_worker_programs_eve.mjs"
 # 2026-12-06: 場が遅らせた・早めた締切を、公式のページの「締切予定時刻」から番組表と通知の索引に入れる
