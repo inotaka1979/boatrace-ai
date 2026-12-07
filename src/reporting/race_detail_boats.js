@@ -256,8 +256,17 @@ function _renderRaceDetailBoats(ctx) {
       var mNum = bt.racer_assigned_motor_number || '-';
       var mr2 = pf(bt.racer_assigned_motor_top_2_percent);
       var hlCls = mr2 >= 40 ? 'hl-pink' : '';
+      // 2026-12-08: 場の中の評価（初卸から。集計が届いて作り直しが済んでいる時だけ）
       boatsHtml +=
-        '<td class="' + hlCls + '"><b>' + mNum + '</b><br><span class="fs-9">' + mr2.toFixed(1) + '%</span></td>';
+        '<td class="' +
+        hlCls +
+        '"><b>' +
+        mNum +
+        '</b><br><span class="fs-9">' +
+        mr2.toFixed(1) +
+        '%</span>' +
+        _motorRankBadge(ctx.sid, bt.racer_assigned_motor_number) +
+        '</td>';
     }
     boatsHtml += '<th>モーター</th></tr>';
 
@@ -372,7 +381,7 @@ function _renderRaceDetailBoats(ctx) {
       }
     }
 
-    boatsHtml += '</table></div>';
+    boatsHtml += '</table></div>' + _racerRankNote();
   }
   document.getElementById('detailBoats').innerHTML = boatsHtml;
 
@@ -505,20 +514,75 @@ function _pct(a, b) {
   return b > 0 ? Math.round((a / b) * 100) + '%' : '-';
 }
 
-// 出走表の追加 4 行（コース成績 / 決まり手 / ST / モーター）
+// 2026-12-08: 日和式の評価（SS〜C）。自前の集計の中の順位（scripts/aggregate_racer_stats.py の build_view）。
+//   集計の作り直しの途中 (window.ranked = false) は、勝率・展示信頼の行も評価も出さない。
+var RANK_CLS = { SS: 'rk-ss', S: 'rk-s', A: 'rk-a', B: 'rk-b', C: 'rk-c' };
+
+function _rankBadge(letter) {
+  var cls =
+    typeof letter === 'string' && Object.prototype.hasOwnProperty.call(RANK_CLS, letter) ? RANK_CLS[letter] : '';
+  return cls ? '<span class="rk ' + cls + '">' + letter + '</span>' : '';
+}
+
+function _num2(v) {
+  return typeof v === 'number' && isFinite(v) ? v.toFixed(2) : null;
+}
+
+function _rankedView() {
+  var V = globalThis._racerStatsView;
+  return V && V.window && V.window.ranked === true ? V : null;
+}
+
+// モーターの評価（場ごと・初卸から）。番組表のモーター 2 連率（これも初卸から）の横に出す
+function _motorRankBadge(sid, mno) {
+  var V = _rankedView();
+  var sm = V && V.motors && mno ? V.motors[String(sid)] : null;
+  var mv = sm ? sm[String(mno)] : null;
+  return Array.isArray(mv) && mv.length > 4 ? _rankBadge(mv[4]) : '';
+}
+
+// 出走表の下の注記（評価を出した時だけ）
+function _racerRankNote() {
+  if (!_rankedView()) return '';
+  return (
+    '<div class="rk-note">' +
+    '評価 SS〜C は、当アプリの集計（直近 12 か月の確定結果）の中の順位です（SS 上位 3%・S 10%・A 30%・B 60%・C それ以下）。' +
+    '勝率 = 着順点（1 着 10 点〜6 着 1 点）の平均。枠 = このレースのコース。展示比の評価 = 展示と本番の ST の差の小ささ。' +
+    '展示信頼 = 展示タイムが 1 番だった時の 1 着率。モーターは場の中で、初卸からの 2 連率で比べます。' +
+    '</div>'
+  );
+}
+
+// 出走表の追加の行（勝率 / コース成績 / 決まり手 / ST / 展示信頼 / モーター）
 function _racerStatsRows(boatMap, pvMap, sid) {
   var V = globalThis._racerStatsView;
   if (!V) {
     if (typeof _loadRacerStatsView === 'function') _loadRacerStatsView(_onRacerStatsLoaded);
     return '';
   }
-  var rows = { course: '', tech: '', st: '', motor: '' };
+  var ranked = !!_rankedView();
+  var rb = ranked
+    ? _rankBadge
+    : function () {
+        return '';
+      };
+  var rows = { win: '', course: '', tech: '', st: '', ex: '', motor: '' };
   for (var bn = 1; bn <= 6; bn++) {
     var bt = boatMap[bn];
     var pv = pvMap[bn];
     var course = pv && pv.racer_course_number >= 1 && pv.racer_course_number <= 6 ? pv.racer_course_number : bn;
     var rs = bt && bt.racer_number ? V.racers[String(bt.racer_number)] : null;
     var c = rs && rs.c ? rs.c[String(course)] : null;
+    // 勝率（全コース）と枠勝率（このレースのコース）
+    var w = rs && Array.isArray(rs.w) ? rs.w : null;
+    var cw = rs && rs.cw ? rs.cw[String(course)] : null;
+    var winCell = '-';
+    if (w && _num2(w[0]) != null) {
+      winCell = '<b>' + _num2(w[0]) + '</b>' + _rankBadge(w[1]);
+      if (Array.isArray(cw) && _num2(cw[0]) != null)
+        winCell += '<br><span class="fs-9">枠' + _num2(cw[0]) + '</span>' + _rankBadge(cw[1]);
+    }
+    rows.win += '<td>' + winCell + '</td>';
     // コース成績: 1着率 / 2連対率（出走数）
     rows.course += c
       ? '<td>' + _pct(c[1], c[0]) + '<br><span class="fs-9">2連' + _pct(c[2], c[0]) + ' (' + c[0] + ')</span></td>'
@@ -556,14 +620,23 @@ function _racerStatsRows(boatMap, pvMap, sid) {
       }
     }
     rows.tech += '<td>' + tech + '</td>';
-    // ST: 平均 ST / 展示との平均ズレ / F 回数
+    // ST: 平均 ST（評価）/ 枠平 ST（評価）/ 展示との平均ズレ（ズレの小ささの評価）/ F 回数
     var st = rs && rs.st;
     var sz = rs && rs.sz;
-    var stCell = st && st[0] != null ? st[0].toFixed(2) : '-';
+    var stCell = st && st[0] != null ? st[0].toFixed(2) + rb(rs.sr) : '-';
+    var cst = ranked && rs && rs.cst ? rs.cst[String(course)] : null;
+    if (st && st[0] != null && Array.isArray(cst) && _num2(cst[0]) != null)
+      stCell += '<br><span class="fs-9">枠' + _num2(cst[0]) + '</span>' + rb(cst[1]);
     if (sz && sz[2] >= 3)
-      stCell += '<br><span class="fs-9">展示比' + (sz[0] >= 0 ? '+' : '') + sz[0].toFixed(2) + '</span>';
+      stCell += '<br><span class="fs-9">展示比' + (sz[0] >= 0 ? '+' : '') + sz[0].toFixed(2) + '</span>' + rb(rs.zr);
     if (st && st[2] > 0) stCell += '<br><span style="color:var(--danger);font-size:11px">F' + st[2] + '</span>';
     rows.st += '<td>' + stCell + '</td>';
+    // 展示信頼: 展示タイムが 1 番だった時の 1 着率（評価）/ 1 番だった回数
+    var ex = rs && Array.isArray(rs.ex) ? rs.ex : null;
+    rows.ex +=
+      ex && ex[0] > 0
+        ? '<td>' + _pct(ex[1], ex[0]) + _rankBadge(ex[2]) + '<br><span class="fs-9">1番' + ex[0] + '回</span></td>'
+        : '<td>-</td>';
     // モーター（場 × 番号、直近 6 か月）: 2連対率（出走数）
     var mno = bt && bt.racer_assigned_motor_number;
     var mv = mno && V.motors && V.motors[String(sid)] ? V.motors[String(sid)][String(mno)] : null;
@@ -573,6 +646,7 @@ function _racerStatsRows(boatMap, pvMap, sid) {
   }
   var win = V.window && V.window.racer_months ? V.window.racer_months : 12;
   return (
+    (ranked ? '<tr>' + rows.win + '<th>勝率<br><span class="fs-9">' + win + 'か月</span></th></tr>' : '') +
     '<tr>' +
     rows.course +
     '<th>コース<br>成績<br><span class="fs-9">' +
@@ -586,6 +660,7 @@ function _racerStatsRows(boatMap, pvMap, sid) {
     '<th>ST傾向<br><span class="fs-9">' +
     ((V.window && V.window.racer_months) || 12) +
     'か月</span></th></tr>' +
+    (ranked ? '<tr>' + rows.ex + '<th>展示<br>信頼<br><span class="fs-9">' + win + 'か月</span></th></tr>' : '') +
     '<tr>' +
     rows.motor +
     '<th>モーター<br>2連率<br><span class="fs-9">' +
@@ -596,4 +671,6 @@ function _racerStatsRows(boatMap, pvMap, sid) {
 
 globalThis._renderRaceDetailBoats = _renderRaceDetailBoats;
 globalThis._racerStatsRows = _racerStatsRows;
+globalThis._motorRankBadge = _motorRankBadge;
+globalThis._racerRankNote = _racerRankNote;
 globalThis._seriesSlotsFor = _seriesSlotsFor;
