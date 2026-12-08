@@ -9944,11 +9944,14 @@ async function _applyResultsRaw(rawR){
   _noteUpdatedAt(rawR.updated_at);
   _noteTodayDataFromRaw(rawR,'results');
   // 2026-12-08: 結果を端末の集計に入れる前に、締切を過ぎたレースの予想を締切の時点の情報で確定させる
-  await _lockDeadlinePredictions();
-  // 2026-11-20: 学習を DB 更新より先に行う。逆順だと学習時の特徴量（コース別成績・直近フォーム等）に
-  //   当該レース自身の着順が入る（リーク）。learnFromResults は DB 適用済みのレースを学習しない。
-  await learnFromResults();
-  if(programData) updateDBFromResults(resultData, programData);
+  //   2026-12-09: 確定できなかった回 (LOCK_NOT_READY) は、結果を端末の集計に入れない（次の取得でやり直す）
+  var _lk = await _lockDeadlinePredictions();
+  if(_lk !== LOCK_NOT_READY){
+    // 2026-11-20: 学習を DB 更新より先に行う。逆順だと学習時の特徴量（コース別成績・直近フォーム等）に
+    //   当該レース自身の着順が入る（リーク）。learnFromResults は DB 適用済みのレースを学習しない。
+    await learnFromResults();
+    if(programData) updateDBFromResults(resultData, programData);
+  }
   updateHistoryWithResults();
 }
 
@@ -9997,8 +10000,9 @@ function _loadResultLive(sid,rno){
         var improved=(cur.isFinished&&!beforeFin)||(afterPay&&!beforePay);
         // 2026-12-08: 結果を端末の集計に入れる前に、締切を過ぎたレースの予想を確定させる（_lockDeadlinePredictions）
         var _lk = (typeof _lockDeadlinePredictions==='function') ? _lockDeadlinePredictions() : null;
-        return Promise.resolve(_lk).then(function(){
-          try{ if(programData && typeof updateDBFromResults==='function') updateDBFromResults(resultData, programData); }catch(e){}
+        return Promise.resolve(_lk).then(function(lk){
+          // 2026-12-09: 確定できなかった回 (LOCK_NOT_READY) は、結果を端末の集計に入れない（後の取得でやり直す）
+          try{ if(lk !== LOCK_NOT_READY && programData && typeof updateDBFromResults==='function') updateDBFromResults(resultData, programData); }catch(e){}
           try{ if(typeof updateHistoryWithResults==='function') updateHistoryWithResults(); }catch(e){}
           // 実際に改善した時(新規確定 or 払戻新着)だけ閲覧中レースを再描画
           if(improved) _dRev++;   // 一覧/トップは 90 秒 poll 側で再描画される
@@ -11166,15 +11170,20 @@ function _lockCandidates(today, now, history){
 
 async function _lockDeadlinePredictionsImpl(){
   if(!programData || typeof predictRace !== 'function') return 0;
+  var today = todayStr();
+  // 確定するレースが無ければ、集計を待たない（朝・前の回に確定済み）
+  if(!_lockCandidates(today, Date.now(), safeParse('boatrace_history', [])).length) return 0;
   // 集計 (form) の読み込みが終わってから（終わる前の予想は L1 だけの仮のもの）。起動の直後に「更新」が押された時なども、
-  //   ここで待つ（待たずに戻ると、呼ぶ側が結果を端末の集計に入れてしまい、そのレースは二度と確定できない）
+  //   ここで待つ。待てない（30 秒）・読めなかった時は LOCK_NOT_READY（2026-12-09: 従来は 0 を返し、呼ぶ側が結果を
+  //   端末の集計に入れてしまい、そのレースは二度と確定できなかった。電波が弱く 1.3MB の集計が 30 秒で届かない時など）
   if(typeof _formTried !== 'undefined' && !_formTried){
-    if(typeof _waitFormTried !== 'function' || !(await _waitFormTried(30000))) return 0;
+    if(typeof _waitFormTried !== 'function' || !(await _waitFormTried(30000))) return LOCK_NOT_READY;
   }
-  var today = todayStr(), now = Date.now();
+  if(typeof formDB === 'undefined' || !formDB) return LOCK_NOT_READY;
+  var now = Date.now();
   var cands = _lockCandidates(today, now, safeParse('boatrace_history', []));
   if(!cands.length) return 0;
-  var preds = [];
+  var preds = [], noForm = 0;
   // 予想は Web Worker で作る（夜に初めて開くと 100 レースを超える。画面を止めない）。Worker が無ければ main で作る
   var useWorker = typeof _getAppWorker === 'function' && !!_getAppWorker() && typeof predictRaceAsync === 'function';
   if(useWorker) _syncWorkerState();
@@ -11182,11 +11191,13 @@ async function _lockDeadlinePredictionsImpl(){
     try{
       var pred = useWorker ? await predictRaceAsync(cands[i].sid, parseInt(cands[i].rn))
                            : predictRace(cands[i].sid, parseInt(cands[i].rn));
-      if(pred && pred.formOk !== false && Array.isArray(pred.trifecta)) preds.push({ c: cands[i], pred: pred });
+      if(pred && pred.formOk === false) noForm++;              // 集計を使えなかった仮の予想は記録しない
+      else if(pred && Array.isArray(pred.trifecta)) preds.push({ c: cands[i], pred: pred });
     }catch(e){}
     if(i % 2 === 1) await _yieldToMain();
   }
-  if(!preds.length) return 0;
+  // 集計を使えず 1 件も記録できなかった → まだ（結果を集計に入れると、後から確定できない）
+  if(!preds.length) return noForm ? LOCK_NOT_READY : 0;
   // 履歴の読み書きは最後に 1 回だけ（読んでから書くまで await を挟まない。他の保存と競合しない）
   var history = safeParse('boatrace_history', []);
   var still = {};
@@ -11876,17 +11887,21 @@ async function loadDeferredData(rawPrograms, rawPreviews){
   //   PF-3: _backfillTodayPredictions は起動 critical path に入れず、この後 lazy に実行する
   try {
     // 2026-12-08: 当日の結果・展示を端末の集計に入れる前に、締切を過ぎたレースの予想を確定させる（_lockDeadlinePredictions）
-    await _lockDeadlinePredictions();
+    var _lk = await _lockDeadlinePredictions();
     if(rawPrograms) learnMotorStatsFromPrograms(rawPrograms);
-    if(rawPreviews) learnExhibitionStatsFromPreviews(rawPreviews);
-    if(rawPreviews && rawPrograms) learnRacerStFromPreviews(rawPreviews, rawPrograms);
-    if(resultData) learnEntryPatternFromResults(resultData);
-    await learnFromResults();              // PE-9: async + yield
-    // 2026-11-30: 対戦成績の学習は L2 の学習の後。先に行うと、L2 が学習する時の特徴量 (pairwiseH2H) に、
-    //   そのレース自身の着順が入る（リーク。再生では、この項目の重みが 0 → +0.7〜1.0 に育った）。
-    if(resultData) learnSeriesAndPairwiseFromResults(resultData);
-    // 2026-11-20: DB への結果反映は学習の後（_applyResultsRaw と同じ理由）
-    if(resultData) updateDBFromResults(resultData, programData);
+    // 2026-12-09: 確定できなかった回 (LOCK_NOT_READY) は、当日の展示・結果を学ばない・集計に入れない
+    //   （結果の取り込みは 90 秒ごとの取得でやり直す。展示・進入・対戦成績の学習は次の起動で。1 レース 1 回の印があるので重ならない）
+    if(_lk !== LOCK_NOT_READY){
+      if(rawPreviews) learnExhibitionStatsFromPreviews(rawPreviews);
+      if(rawPreviews && rawPrograms) learnRacerStFromPreviews(rawPreviews, rawPrograms);
+      if(resultData) learnEntryPatternFromResults(resultData);
+      await learnFromResults();              // PE-9: async + yield
+      // 2026-11-30: 対戦成績の学習は L2 の学習の後。先に行うと、L2 が学習する時の特徴量 (pairwiseH2H) に、
+      //   そのレース自身の着順が入る（リーク。再生では、この項目の重みが 0 → +0.7〜1.0 に育った）。
+      if(resultData) learnSeriesAndPairwiseFromResults(resultData);
+      // 2026-11-20: DB への結果反映は学習の後（_applyResultsRaw と同じ理由）
+      if(resultData) updateDBFromResults(resultData, programData);
+    }
     updateHistoryWithResults();
   } catch(e) {
     console.warn('[PE-8] learning step failed:', e);
@@ -12896,8 +12911,9 @@ async function refreshThisRace(){
     }catch(e){}
 
     // 2026-12-08: 結果を端末の集計に入れる前に、締切を過ぎたレースの予想を確定させる（_lockDeadlinePredictions）
-    if(typeof _lockDeadlinePredictions==='function') await _lockDeadlinePredictions();
-    if(resultData) updateDBFromResults(resultData,programData);
+    //   2026-12-09: 確定できなかった回 (LOCK_NOT_READY) は、結果を端末の集計に入れない
+    var _lk = (typeof _lockDeadlinePredictions==='function') ? await _lockDeadlinePredictions() : 0;
+    if(resultData && _lk !== LOCK_NOT_READY) updateDBFromResults(resultData,programData);
     updateHistoryWithResults();
 
     // 現在のレース詳細を再描画

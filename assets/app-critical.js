@@ -3180,7 +3180,12 @@ var _autoSaveBusy = false;
 //   呼ぶ側の決まり: 当日の結果を端末の集計に入れる処理（learnFromResults・updateDBFromResults・
 //   learnSeriesAndPairwiseFromResults・learnEntryPatternFromResults）と、展示を学ぶ処理（learnRacerStFromPreviews）の前に、
 //   必ずこれを await する。そうすれば、作り直す予想に、締切の後に分かった結果が混ざらない。
+//   戻り値が LOCK_NOT_READY（集計が読めず確定できなかった）の回は、当日の結果・展示を端末の集計に入れない（2026-12-09）。
 var _lockPromise = null;
+// 2026-12-09: 締切の確定ができなかった（集計の読み込みが終わらない・読めない・集計なしの予想しか作れない）時に返す値。
+//   呼ぶ側は、この回は当日の結果・展示を端末の集計に入れない（入れると、そのレースは二度と確定できない）。
+//   結果の取り込みは 90 秒ごとの取得 (_applyResultsRaw) でやり直す。起動の後の学習は、次の起動で行う
+var LOCK_NOT_READY = -1;
 /* MOVED: function _lockDeadlinePredictions */
 /* MOVED: function _lockCandidates */
 /* MOVED: function _lockDeadlinePredictionsImpl */

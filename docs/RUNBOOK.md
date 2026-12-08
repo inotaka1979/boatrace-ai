@@ -1234,7 +1234,9 @@ node scripts/build_form.mjs --update
 - 一覧と成績の数が合わない時: まず版をそろえる。結果の後に作った予想（一覧の「参考」）は成績に数えない。保存した予想が
   無いレースは「確定」とだけ出る。判定は `_raceOutcome` / `_judgeEntry` の 1 か所、行は `_pickHistoryEntry` で選ぶ。
 - 閉じていた間のレース: 開いた時に `_lockDeadlinePredictions` が、締切の時点の情報（展示込み）で記録する（`late`）。
-  結果がもう端末の集計に入ったレースは作り直さない（作ると、そのレースの結果が混ざる）。
+  結果がもう端末の集計に入ったレースは作り直さない（作ると、そのレースの結果が混ざる）。集計 (form) が読めない回は
+  確定せず（`LOCK_NOT_READY`）、結果も端末の集計に入れない。読めた後の回（90 秒ごとの取得・次の起動）に確定する
+  （集計が読めていない帯が出ている間は、この状態）。
 - 手元で確かめる: `node scripts/tests/test_app_update.js`（見張り役・入れ替え）・`test_sw_fallback.js`・
   `test_hit_consistency.js`・`test_deadline_lock.js`。実ブラウザでは、Pages と同じ `Cache-Control: max-age=600` を付ける
   手元のサーバで、前の版 → 新しい版の順に配る（道具はリポジトリに入れていない）。
