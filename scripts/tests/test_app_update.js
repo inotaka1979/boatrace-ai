@@ -408,6 +408,31 @@ t('画面に戻った時: 5 分に 1 回まで、新しい版が出ていない�
   assert.strictEqual(s.updates(), before + 1, '隠れた時は確かめない');
 });
 
+t('アプリの版: 予想の Web Worker（worker.js / worker_predictor.js）と見張り役も、版の計算に入っている', () => {
+  const crypto = require('crypto');
+  const root = path.join(__dirname, '..', '..');
+  const files = [
+    'assets/app-critical.min.js',
+    'assets/app-rest.min.js',
+    'assets/app-rest-stats.min.js',
+    'assets/app-rest-detail.min.js',
+    'assets/app-rest-racer.min.js',
+    'assets/worker.js',
+    'assets/worker_predictor.js',
+    'assets/app-guard.min.js',
+  ];
+  const buf = Buffer.concat(files.map((f) => fs.readFileSync(path.join(root, f))));
+  const ver = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 8);
+  const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
+  assert.strictEqual(
+    /const VERSION = 'br-oracle-([0-9a-f]+)'/.exec(sw)[1],
+    ver,
+    'sw.js の版（ビルドし直していない？）'
+  );
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert.ok(html.indexOf('app-critical.min.js?v=' + ver) >= 0, 'index.html の ?v=');
+});
+
 // ─── 3) 予想の Web Worker にも版の印
 t(
   '予想の Web Worker: assets/worker.js に ?v=（アプリの版）を付けて作り、worker_predictor.js にも同じ ?v= を付けて読む',

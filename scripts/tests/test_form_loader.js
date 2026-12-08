@@ -21,12 +21,19 @@ const { makeCtx, formWith } = require('./_vm_harness');
 
 const ROOT = path.join(__dirname, '..', '..');
 const APP_SRC = fs.readFileSync(path.join(ROOT, 'assets', 'app.js'), 'utf8');
-let pass = 0, fail = 0;
+let pass = 0,
+  fail = 0;
 const pending = [];
 function t(name, fn) {
   pending.push(async () => {
-    try { await fn(); console.log('  PASS:', name); pass++; }
-    catch (e) { console.log('  FAIL:', name, '\n    ', e && e.message); fail++; }
+    try {
+      await fn();
+      console.log('  PASS:', name);
+      pass++;
+    } catch (e) {
+      console.log('  FAIL:', name, '\n    ', e && e.message);
+      fail++;
+    }
   });
 }
 const section = (s) => pending.push(async () => console.log(s));
@@ -43,8 +50,13 @@ function setClock(ctx, ymd, hh, mm) {
   const ms = Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8), hh - 9, mm || 0);
   const Real = Date;
   ctx.Date = class extends Real {
-    constructor(...a) { if (a.length === 0) super(ms); else super(...a); }
-    static now() { return ms; }
+    constructor(...a) {
+      if (a.length === 0) super(ms);
+      else super(...a);
+    }
+    static now() {
+      return ms;
+    }
   };
   return ms;
 }
@@ -89,14 +101,17 @@ t('読み込めたら formDB に置く（URL は data/db/form.json に時刻を�
   assert.strictEqual(calls.length, 1);
   assert.ok(/^data\/db\/form\.json\?t=\d+$/.test(calls[0]), calls[0]);
 });
-t('同じファイル（同じ日・同じ書いた時刻）では置き換えない（Web Worker に送り直さないため、同じものを指したまま）', async () => {
-  const ctx = appAt('20261201', 9, 0);
-  const st = stateOf(ctx, '20261130');
-  fakeFetch(ctx, () => ok(JSON.parse(JSON.stringify(st))));
-  ctx.formDB = st;
-  assert.strictEqual(await ctx._loadFormDB(), false);
-  assert.strictEqual(ctx.formDB, st, '同じものを指したまま');
-});
+t(
+  '同じファイル（同じ日・同じ書いた時刻）では置き換えない（Web Worker に送り直さないため、同じものを指したまま）',
+  async () => {
+    const ctx = appAt('20261201', 9, 0);
+    const st = stateOf(ctx, '20261130');
+    fakeFetch(ctx, () => ok(JSON.parse(JSON.stringify(st))));
+    ctx.formDB = st;
+    assert.strictEqual(await ctx._loadFormDB(), false);
+    assert.strictEqual(ctx.formDB, st, '同じものを指したまま');
+  }
+);
 t('同じ日でも、書いた時刻が新しければ置き換える（夜に足した日を、結果がそろってから足し直した分）', async () => {
   const ctx = appAt('20261201', 9, 0);
   const st = stateOf(ctx, '20261130', '2026-11-30T12:40:00.000Z');
@@ -160,7 +175,13 @@ t('取れなかった時（404・通信の失敗・壊れた JSON）は false。
   assert.strictEqual(ctx.formDB, st);
   fakeFetch(ctx, new Error('offline'));
   assert.strictEqual(await ctx._loadFormDB(), false);
-  fakeFetch(ctx, { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token'); } });
+  fakeFetch(ctx, {
+    ok: true,
+    status: 200,
+    json: async () => {
+      throw new SyntaxError('Unexpected token');
+    },
+  });
   assert.strictEqual(await ctx._loadFormDB(), false);
   assert.strictEqual(ctx.formDB, st);
 });
@@ -219,7 +240,10 @@ t('古い時は取り直す。ただし 60 分に 1 回まで（取れなかっ�
   // 60 分後: 取りに行く。新しい集計が届いたら置き換えて、画面を描き直す
   setClock(ctx, '20261201', 10, 0);
   const next = stateOf(ctx, '20261130');
-  fakeFetch(ctx, (u) => { calls.push(u); return ok(next); });
+  fakeFetch(ctx, (u) => {
+    calls.push(u);
+    return ok(next);
+  });
   assert.strictEqual(await ctx._refreshFormDBIfStale(), true);
   assert.strictEqual(calls.length, 2);
   assert.strictEqual(ctx.formDB, next);
@@ -244,7 +268,9 @@ t('集計がまだ無い端末（起動の時に読めなかった）は、5 分
   const ctx = appAt('20261201', 9, 0);
   const pages = watchPages(ctx, { id: 'pageRaces' });
   let banner = 0;
-  ctx._renderDegradedBanner = () => { banner++; };
+  ctx._renderDegradedBanner = () => {
+    banner++;
+  };
   ctx.currentStadium = 12;
   fakeFetch(ctx, new Error('offline'));
   assert.strictEqual(await ctx._loadFormDB(), false, '起動の時');
@@ -271,7 +297,11 @@ t('読めないことが続いたら、間隔を 2 倍ずつ延ばす（5・10�
   assert.strictEqual(ctx._formFails, 0);
   assert.strictEqual(ctx._formRetryMin(), 5, 'まだ 1 回も試していない');
   let now = setClock(ctx, '20261201', 9, 0);
-  const at = (min) => { now += min * 60000; const d = new Date(now + 9 * 3600000); setClock(ctx, '20261201', d.getUTCHours(), d.getUTCMinutes()); };
+  const at = (min) => {
+    now += min * 60000;
+    const d = new Date(now + 9 * 3600000);
+    setClock(ctx, '20261201', d.getUTCHours(), d.getUTCMinutes());
+  };
   assert.strictEqual(await ctx._loadFormDB(), false, '起動の時');
   const waits = [];
   for (let i = 0; i < 6; i++) {
@@ -280,7 +310,7 @@ t('読めないことが続いたら、間隔を 2 倍ずつ延ばす（5・10�
     at(want - 1);
     const n0 = calls.length;
     assert.strictEqual(await ctx._refreshFormDBIfStale(), false);
-    assert.strictEqual(calls.length, n0, (want - 1) + ' 分後はまだ取りに行かない');
+    assert.strictEqual(calls.length, n0, want - 1 + ' 分後はまだ取りに行かない');
     at(1);
     assert.strictEqual(await ctx._refreshFormDBIfStale(), false);
     assert.strictEqual(calls.length, n0 + 1, want + ' 分後に取りに行く');
@@ -298,58 +328,92 @@ t('読めないことが続いたら、間隔を 2 倍ずつ延ばす（5・10�
 });
 
 section('[届いたら描き直す _rerenderAfterForm]');
-t('TOP → 場の一覧 / レース一覧 → その場を開き直して、スクロールの位置を戻す / レース詳細 → そのレースを開き直す', () => {
-  const ctx = appAt('20261201', 9, 0);
-  const page = { id: 'pageTop' };
-  const calls = watchPages(ctx, page);
-  ctx.currentStadium = 7; ctx.currentRace = 3;
-  ctx._rerenderAfterForm();
-  assert.deepStrictEqual(calls.splice(0), ['top']);
-  page.id = 'pageRaces';
-  ctx.window.scrollY = 420;
-  ctx._rerenderAfterForm();
-  assert.deepStrictEqual(calls.splice(0), ['races:7', 'scroll:0,420']);
-  page.id = 'pageDetail';
-  ctx._rerenderAfterForm();
-  assert.deepStrictEqual(calls.splice(0), ['detail:7:3']);
-});
+t(
+  'TOP → 場の一覧 / レース一覧 → その場を開き直して、スクロールの位置を戻す / レース詳細 → そのレースを開き直す',
+  () => {
+    const ctx = appAt('20261201', 9, 0);
+    const page = { id: 'pageTop' };
+    const calls = watchPages(ctx, page);
+    ctx.currentStadium = 7;
+    ctx.currentRace = 3;
+    ctx._rerenderAfterForm();
+    assert.deepStrictEqual(calls.splice(0), ['top']);
+    page.id = 'pageRaces';
+    ctx.window.scrollY = 420;
+    ctx._rerenderAfterForm();
+    assert.deepStrictEqual(calls.splice(0), ['races:7', 'scroll:0,420']);
+    page.id = 'pageDetail';
+    ctx._rerenderAfterForm();
+    assert.deepStrictEqual(calls.splice(0), ['detail:7:3']);
+  }
+);
 t('ほかの画面（成績・設定など）・画面が無い時・場やレースを開いていない時は、何もしない。例外を外に出さない', () => {
   const ctx = appAt('20261201', 9, 0);
   const page = { id: 'pageStats' };
   const calls = watchPages(ctx, page);
-  ctx.currentStadium = 7; ctx.currentRace = 3;
+  ctx.currentStadium = 7;
+  ctx.currentRace = 3;
   for (const id of ['pageStats', 'pageSettings', 'pageRacer', null]) {
     page.id = id;
     ctx._rerenderAfterForm();
   }
   assert.deepStrictEqual(calls, []);
   ctx.currentStadium = null;
-  page.id = 'pageRaces'; ctx._rerenderAfterForm();
-  page.id = 'pageDetail'; ctx._rerenderAfterForm();
-  ctx.currentStadium = 7; ctx.currentRace = null;
+  page.id = 'pageRaces';
+  ctx._rerenderAfterForm();
+  page.id = 'pageDetail';
+  ctx._rerenderAfterForm();
+  ctx.currentStadium = 7;
+  ctx.currentRace = null;
   ctx._rerenderAfterForm();
   assert.deepStrictEqual(calls, []);
   // 描き直しの中で例外が出ても、呼んだ側（90 秒ごとの更新）を止めない
   page.id = 'pageTop';
-  ctx.renderStadiums = () => { throw new Error('boom'); };
+  ctx.renderStadiums = () => {
+    throw new Error('boom');
+  };
   assert.doesNotThrow(() => ctx._rerenderAfterForm());
-  ctx.document.querySelector = () => { throw new Error('no dom'); };
+  ctx.document.querySelector = () => {
+    throw new Error('no dom');
+  };
   assert.doesNotThrow(() => ctx._rerenderAfterForm());
 });
 
 section('[予想とのつながり]');
 function boat(n) {
   return {
-    racer_boat_number: n, racer_number: 4000 + n, racer_class_number: [1, 2, 2, 3, 3, 4][n - 1],
-    racer_national_top_1_percent: [7.1, 6.2, 5.8, 5.1, 4.6, 3.9][n - 1], racer_local_top_1_percent: 5.5, racer_local_top_2_percent: 35,
-    racer_assigned_motor_top_2_percent: [41, 33, 36, 30, 38, 28][n - 1], racer_assigned_boat_top_2_percent: 33,
-    racer_average_start_timing: [0.14, 0.16, 0.15, 0.17, 0.18, 0.19][n - 1], racer_flying_count: 0, racer_late_count: 0, racer_weight: 52, racer_age: 35,
+    racer_boat_number: n,
+    racer_number: 4000 + n,
+    racer_class_number: [1, 2, 2, 3, 3, 4][n - 1],
+    racer_national_top_1_percent: [7.1, 6.2, 5.8, 5.1, 4.6, 3.9][n - 1],
+    racer_local_top_1_percent: 5.5,
+    racer_local_top_2_percent: 35,
+    racer_assigned_motor_top_2_percent: [41, 33, 36, 30, 38, 28][n - 1],
+    racer_assigned_boat_top_2_percent: 33,
+    racer_average_start_timing: [0.14, 0.16, 0.15, 0.17, 0.18, 0.19][n - 1],
+    racer_flying_count: 0,
+    racer_late_count: 0,
+    racer_weight: 52,
+    racer_age: 35,
   };
 }
 function seed(ctx) {
-  ctx.programData = { 12: { 5: { race_closed_at: '2026-12-01 13:05', race_date: '2026-12-01', race_grade_number: 0, boats: [1, 2, 3, 4, 5, 6].map(boat) } } };
-  ctx.previewData = {}; ctx.resultData = {}; ctx.oddsData = { odds: [] };
-  ctx.racerDB = {}; ctx.stadiumDB = {}; ctx.pairwiseDB = {};
+  ctx.programData = {
+    12: {
+      5: {
+        race_closed_at: '2026-12-01 13:05',
+        race_date: '2026-12-01',
+        race_grade_number: 0,
+        boats: [1, 2, 3, 4, 5, 6].map(boat),
+      },
+    },
+  };
+  ctx.previewData = {};
+  ctx.resultData = {};
+  ctx.oddsData = { odds: [] };
+  ctx.racerDB = {};
+  ctx.stadiumDB = {};
+  ctx.pairwiseDB = {};
   ctx.settings = { betCount3: 10, betCount2: 5, betCountAna: 3, betMethod: 'prob', evMode: false, kpiMode: 'off' };
 }
 t('集計が届く前の予想は L1 だけ。届いた後の予想は、集計を使った値に変わる（だから描き直す）', async () => {
@@ -386,7 +450,11 @@ t('集計が届く前の予想は L1 だけ。届いた後の予想は、集計�
 
 section('[履歴: 集計の最初の読み込みが終わるまでの予想は入れない]');
 const hist = (ctx) => JSON.parse(ctx.localStorage.getItem('boatrace_history') || '[]');
-const RES = { isFinished: true, race_date: '2026-12-01', results: [2, 1, 3, 4, 5, 6].map((b, i) => ({ racer_boat_number: b, place: i + 1 })) };
+const RES = {
+  isFinished: true,
+  race_date: '2026-12-01',
+  results: [2, 1, 3, 4, 5, 6].map((b, i) => ({ racer_boat_number: b, place: i + 1 })),
+};
 const strong6 = (ctx) => {
   const st = formWith(ctx, '20261130', [4001, 4002, 4003, 4004, 4005, { rid: 4006, jr: 1.2, res: -1.5, mult: 2.5 }]);
   st.updated_at = '2026-11-30T13:00:00.000Z';
@@ -396,7 +464,10 @@ t('最初の読み込みが終わった印 (_formTried): 読めても読めな�
   const ctx = appAt('20261201', 9, 0);
   ctx._formTried = false; // 起動した直後
   let release;
-  ctx.fetch = () => new Promise((res) => { release = () => res(ok(stateOf(ctx, '20261130'))); });
+  ctx.fetch = () =>
+    new Promise((res) => {
+      release = () => res(ok(stateOf(ctx, '20261130')));
+    });
   const pr = ctx._loadFormDB();
   assert.strictEqual(ctx._formTried, false, '読み込みの途中');
   release();
@@ -460,100 +531,136 @@ t('集計が届いた後の予想は入る（印 noform は false）。集計を
   assert.strictEqual(hist(c2).length, 2);
   assert.strictEqual(hist(c2)[1].noform, false);
 });
-t('読めなかった時（読み込みは終わったが集計が無い）の予想は、印 (noform) を付けて入れる。集計が届いたら、締切前の予想は書き換わって印が消える', async () => {
-  const ctx = appAt('20261201', 9, 0);
-  seed(ctx);
-  ctx._formTried = false;
-  ctx.localStorage.setItem('boatrace_history', '[]');
-  fakeFetch(ctx, new Error('offline'));
-  assert.strictEqual(await ctx._loadFormDB(), false);
-  ctx.savePrediction('20261201', 12, 5, ctx.predictRace(12, 5), null);
-  let h = hist(ctx);
-  assert.strictEqual(h.length, 1);
-  assert.strictEqual(h[0].noform, true);
-  assert.strictEqual(h[0].backfilled, false);
-  const p6 = h[0].mark_probs.find((m) => m.boat === 6).prob;
-  // 5 分後に届いた（6 号艇がとても強い集計）
-  fakeFetch(ctx, ok(strong6(ctx)));
-  setClock(ctx, '20261201', 9, 5);
-  assert.strictEqual(await ctx._refreshFormDBIfStale(), true);
-  ctx.savePrediction('20261201', 12, 5, ctx.predictRace(12, 5), null);
-  h = hist(ctx);
-  assert.strictEqual(h.length, 1);
-  assert.strictEqual(h[0].noform, false, '印が消える');
-  assert.ok(h[0].mark_probs.find((m) => m.boat === 6).prob > p6 + 0.03, '予想も書き換わる');
-});
-t('結果の付いた予想は書き換えない: 読めなかった時に入れた L1 だけの予想は、集計が届いた後も、印つきのまま残る', async () => {
-  const ctx = appAt('20261201', 14, 0); // 締切 13:05 の後・結果あり
-  seed(ctx);
-  ctx._formTried = false;
-  ctx.localStorage.setItem('boatrace_history', '[]');
-  fakeFetch(ctx, new Error('offline'));
-  assert.strictEqual(await ctx._loadFormDB(), false);
-  ctx.savePrediction('20261201', 12, 5, ctx.predictRace(12, 5), RES);
-  const first = hist(ctx);
-  assert.strictEqual(first.length, 1);
-  assert.strictEqual(first[0].noform, true);
-  assert.strictEqual(first[0].backfilled, true, '結果が出た後に作った予想');
-  assert.deepStrictEqual(first[0].actual, [2, 1, 3, 4, 5, 6]);
-  fakeFetch(ctx, ok(strong6(ctx)));
-  setClock(ctx, '20261201', 14, 5);
-  assert.strictEqual(await ctx._refreshFormDBIfStale(), true);
-  ctx.savePrediction('20261201', 12, 5, ctx.predictRace(12, 5), RES);
-  assert.deepStrictEqual(hist(ctx), first);
-});
-t('起動の直後にレース一覧を開いても、集計が届く前は何も入らない。届いて描き直した時に、集計を使った予想が入る（結果つきのレースも）', async () => {
-  const ctx = appAt('20261201', 14, 0);
-  seed(ctx);
-  // 5R は確定済み。6R はこれから（締切 15:05）
-  ctx.programData[12][6] = Object.assign({}, ctx.programData[12][5], { race_closed_at: '2026-12-01 15:05' });
-  ctx.resultData = { 12: { 5: RES } };
-  ctx._formTried = false;
-  ctx.localStorage.setItem('boatrace_history', '[]');
-  // レース一覧 (openStadium) と同じ呼び方: 全レースの predictRace → savePrediction
-  const saveAll = () => {
-    for (const rn of [5, 6]) {
-      const pred = ctx.predictRace(12, rn);
-      const res = ctx.resultData[12][rn];
-      ctx.savePrediction('20261201', 12, rn, pred, res && res.isFinished ? res : null);
-    }
-  };
-  saveAll();
-  assert.deepStrictEqual(hist(ctx), [], '集計が届く前');
-  fakeFetch(ctx, ok(strong6(ctx)));
-  assert.strictEqual(await ctx._loadFormDB(), true);
-  saveAll();
-  const h = hist(ctx);
-  assert.deepStrictEqual(h.map((e) => [e.race, e.noform, e.backfilled]), [[5, false, true], [6, false, false]]);
-  // 6 号艇が強い集計を使った予想になっている（L1 だけなら、1 号艇が◎）
-  assert.strictEqual(ctx.predictRace(12, 5).marks[0].boat, h[0].predicted[0]);
-  const l1 = (() => { const c = appAt('20261201', 14, 0); seed(c); return c.predictRace(12, 5); })();
-  assert.notDeepStrictEqual(h[0].mark_probs.map((m) => m.prob), [1, 2, 3, 4, 5, 6].map((b) => l1.marks.find((m) => m.boat === b).prob));
-});
-t('アプリのレース一覧 (openStadium)・締切前の保存・確定レースの保存は、どれも savePrediction を通る（止める所は 1 か所）', () => {
-  const calls = APP_SRC.match(/savePrediction\(/g) || [];
-  // 定義 1 + 呼び出し 3（レース一覧・締切前の保存・確定レースの保存）+ コメントの中の名前
-  const code = APP_SRC.split('\n').filter((l) => /savePrediction\(/.test(l) && !/^\s*\/\//.test(l) && !/^\s*\*/.test(l));
-  assert.strictEqual(code.length, 4, code.map((l) => l.trim().slice(0, 80)).join(' | ') + ' / ' + calls.length);
-  const a = APP_SRC.indexOf('function savePrediction(');
-  const head = APP_SRC.slice(a, a + 1500);
-  const gate = head.indexOf('if(pred && pred.formOk === false && !_formTried) return;');
-  assert.ok(gate > 0, '止める行が無い');
-  assert.ok(gate < head.indexOf('safeParse(key, [])'), '履歴を読む前に止める');
-});
+t(
+  '読めなかった時（読み込みは終わったが集計が無い）の予想は、印 (noform) を付けて入れる。集計が届いたら、締切前の予想は書き換わって印が消える',
+  async () => {
+    const ctx = appAt('20261201', 9, 0);
+    seed(ctx);
+    ctx._formTried = false;
+    ctx.localStorage.setItem('boatrace_history', '[]');
+    fakeFetch(ctx, new Error('offline'));
+    assert.strictEqual(await ctx._loadFormDB(), false);
+    ctx.savePrediction('20261201', 12, 5, ctx.predictRace(12, 5), null);
+    let h = hist(ctx);
+    assert.strictEqual(h.length, 1);
+    assert.strictEqual(h[0].noform, true);
+    assert.strictEqual(h[0].backfilled, false);
+    const p6 = h[0].mark_probs.find((m) => m.boat === 6).prob;
+    // 5 分後に届いた（6 号艇がとても強い集計）
+    fakeFetch(ctx, ok(strong6(ctx)));
+    setClock(ctx, '20261201', 9, 5);
+    assert.strictEqual(await ctx._refreshFormDBIfStale(), true);
+    ctx.savePrediction('20261201', 12, 5, ctx.predictRace(12, 5), null);
+    h = hist(ctx);
+    assert.strictEqual(h.length, 1);
+    assert.strictEqual(h[0].noform, false, '印が消える');
+    assert.ok(h[0].mark_probs.find((m) => m.boat === 6).prob > p6 + 0.03, '予想も書き換わる');
+  }
+);
+t(
+  '結果の付いた予想は書き換えない: 読めなかった時に入れた L1 だけの予想は、集計が届いた後も、印つきのまま残る',
+  async () => {
+    const ctx = appAt('20261201', 14, 0); // 締切 13:05 の後・結果あり
+    seed(ctx);
+    ctx._formTried = false;
+    ctx.localStorage.setItem('boatrace_history', '[]');
+    fakeFetch(ctx, new Error('offline'));
+    assert.strictEqual(await ctx._loadFormDB(), false);
+    ctx.savePrediction('20261201', 12, 5, ctx.predictRace(12, 5), RES);
+    const first = hist(ctx);
+    assert.strictEqual(first.length, 1);
+    assert.strictEqual(first[0].noform, true);
+    assert.strictEqual(first[0].backfilled, true, '結果が出た後に作った予想');
+    assert.deepStrictEqual(first[0].actual, [2, 1, 3, 4, 5, 6]);
+    fakeFetch(ctx, ok(strong6(ctx)));
+    setClock(ctx, '20261201', 14, 5);
+    assert.strictEqual(await ctx._refreshFormDBIfStale(), true);
+    ctx.savePrediction('20261201', 12, 5, ctx.predictRace(12, 5), RES);
+    assert.deepStrictEqual(hist(ctx), first);
+  }
+);
+t(
+  '起動の直後にレース一覧を開いても、集計が届く前は何も入らない。届いて描き直した時に、集計を使った予想が入る（結果つきのレースも）',
+  async () => {
+    const ctx = appAt('20261201', 14, 0);
+    seed(ctx);
+    // 5R は確定済み。6R はこれから（締切 15:05）
+    ctx.programData[12][6] = Object.assign({}, ctx.programData[12][5], { race_closed_at: '2026-12-01 15:05' });
+    ctx.resultData = { 12: { 5: RES } };
+    ctx._formTried = false;
+    ctx.localStorage.setItem('boatrace_history', '[]');
+    // レース一覧 (openStadium) と同じ呼び方: 全レースの predictRace → savePrediction
+    const saveAll = () => {
+      for (const rn of [5, 6]) {
+        const pred = ctx.predictRace(12, rn);
+        const res = ctx.resultData[12][rn];
+        ctx.savePrediction('20261201', 12, rn, pred, res && res.isFinished ? res : null);
+      }
+    };
+    saveAll();
+    assert.deepStrictEqual(hist(ctx), [], '集計が届く前');
+    fakeFetch(ctx, ok(strong6(ctx)));
+    assert.strictEqual(await ctx._loadFormDB(), true);
+    saveAll();
+    const h = hist(ctx);
+    assert.deepStrictEqual(
+      h.map((e) => [e.race, e.noform, e.backfilled]),
+      [
+        [5, false, true],
+        [6, false, false],
+      ]
+    );
+    // 6 号艇が強い集計を使った予想になっている（L1 だけなら、1 号艇が◎）
+    assert.strictEqual(ctx.predictRace(12, 5).marks[0].boat, h[0].predicted[0]);
+    const l1 = (() => {
+      const c = appAt('20261201', 14, 0);
+      seed(c);
+      return c.predictRace(12, 5);
+    })();
+    assert.notDeepStrictEqual(
+      h[0].mark_probs.map((m) => m.prob),
+      [1, 2, 3, 4, 5, 6].map((b) => l1.marks.find((m) => m.boat === b).prob)
+    );
+  }
+);
+t(
+  'アプリのレース一覧 (openStadium)・レース詳細・締切前の保存・確定レースの保存は、どれも savePrediction を通る（止める所は 1 か所）',
+  () => {
+    const calls = APP_SRC.match(/savePrediction\(/g) || [];
+    // 定義 1 + 呼び出し 4（レース一覧・レース詳細（2026-12-08: 結果を記録に付ける）・締切前の保存・確定レースの保存）
+    //   + コメントの中の名前
+    const code = APP_SRC.split('\n').filter(
+      (l) => /savePrediction\(/.test(l) && !/^\s*\/\//.test(l) && !/^\s*\*/.test(l)
+    );
+    assert.strictEqual(code.length, 5, code.map((l) => l.trim().slice(0, 80)).join(' | ') + ' / ' + calls.length);
+    const a = APP_SRC.indexOf('function savePrediction(');
+    const head = APP_SRC.slice(a, a + 1500);
+    const gate = head.indexOf('if(pred && pred.formOk === false && !_formTried) return;');
+    assert.ok(gate > 0, '止める行が無い');
+    assert.ok(gate < head.indexOf('safeParse(key, [])'), '履歴を読む前に止める');
+  }
+);
 
 section('[アプリの中での呼び方]');
 t('起動の後の読み込み (loadDeferredData) が集計を読み、届いたら TOP 以外の画面も描き直す', () => {
   const a = APP_SRC.indexOf('async function loadDeferredData(');
   const b = APP_SRC.indexOf('\nasync function ', a + 10);
   const body = APP_SRC.slice(a, b > 0 ? b : a + 20000);
-  assert.ok(/var _formTask=_loadFormDB\(\);\s*tasks\.push\(_formTask\);/.test(body), '集計の読み込みを、ほかの DB と並べて行う');
+  assert.ok(
+    /var _formTask=_loadFormDB\(\);\s*tasks\.push\(_formTask\);/.test(body),
+    '集計の読み込みを、ほかの DB と並べて行う'
+  );
   const after = body.slice(body.indexOf('await Promise.allSettled(tasks)'));
   assert.ok(after.indexOf("if(formDB && _fpg && _fpg.id!=='pageTop') _rerenderAfterForm();") > 0, '届いた後の描き直し');
-  assert.ok(after.indexOf('renderStadiums()') > 0 && after.indexOf('renderStadiums()') < after.indexOf('_rerenderAfterForm()'), 'TOP は、その前に描き直している');
+  assert.ok(
+    after.indexOf('renderStadiums()') > 0 && after.indexOf('renderStadiums()') < after.indexOf('_rerenderAfterForm()'),
+    'TOP は、その前に描き直している'
+  );
 });
 t('90 秒ごとの更新が、古い集計の取り直しを呼ぶ（rest の関数なので typeof で守る）', () => {
-  assert.ok(APP_SRC.includes("try{ if(typeof _refreshFormDBIfStale==='function') _refreshFormDBIfStale(); }catch(e){}"));
+  assert.ok(
+    APP_SRC.includes("try{ if(typeof _refreshFormDBIfStale==='function') _refreshFormDBIfStale(); }catch(e){}")
+  );
 });
 t('集計の置き場: リポジトリに data/db/form.json があり、アプリの版と合っている', () => {
   const ctx = makeCtx({ form: null });
@@ -569,7 +676,10 @@ t('集計の置き場: リポジトリに data/db/form.json があり、アプ�
   for (const k of Object.keys(j.r).slice(0, 50)) assert.strictEqual(j.r[k].length, F.R_LEN, '選手 ' + k + ' の欄の数');
   // 最後に足した日は、足し直せる形（足す前の値の控えと、そろい具合つき）
   assert.ok(j.p && typeof j.p.day === 'number' && j.p.day < j.day, '控え p');
-  assert.ok(j.cov && typeof j.cov.np === 'number' && typeof j.cov.res === 'number' && typeof j.cov.ex === 'number', 'そろい具合 cov');
+  assert.ok(
+    j.cov && typeof j.cov.np === 'number' && typeof j.cov.res === 'number' && typeof j.cov.ex === 'number',
+    'そろい具合 cov'
+  );
   assert.ok(!Number.isNaN(Date.parse(j.updated_at)));
   // 大きさ: 2MB を超えたら、読み込みの重さを見直す
   assert.ok(fs.statSync(file).size < 2 * 1024 * 1024, 'data/db/form.json が ' + fs.statSync(file).size + ' バイト');

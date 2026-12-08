@@ -169,9 +169,11 @@ t('backfill: 確定レースを履歴に保存し、件数を返す。履歴の�
     '結果付き・事後生成の印が付いていない'
   );
   assert.strictEqual(s.histWrites(), 1, '履歴を ' + s.histWrites() + ' 回書いている（1 レース毎の書込に戻った）');
+  // 2026-12-08: 結果の後に作った予想 (backfilled) は、TOP・成績の数字に入れない（件数だけを出す）
   const acc = s.ctx.getAccuracy();
-  assert.strictEqual(acc.total, 3);
-  assert.strictEqual(acc.trifectaHit, 2);
+  assert.strictEqual(acc.total, 0);
+  assert.strictEqual(acc.trifectaHit, 0);
+  assert.strictEqual(acc.backfilled, 3);
 });
 
 t('backfill: 結果付きで保存済みのレースは再計算しない（90 秒 poll 毎の無駄を除去）', async () => {
@@ -221,7 +223,9 @@ t('backfill: 終わったら TOP のサマリーを描き直す（表示中の�
   assert.deepStrictEqual(nums(dom.summary).slice(0, 3), ['…', '…', '…'], '集計前は「…」のはず');
   await s.ctx._backfillTodayPredictions();
   assert.strictEqual(s.ctx._histReady, true, '_histReady が立っていない');
-  assert.deepStrictEqual(nums(dom.summary).slice(0, 3), ['3', '2', '66.7%'], 'backfill 後に TOP が描き直されていない');
+  // 結果の後に作った予想は数えない（0 件）。数えなかった件数を出す
+  assert.deepStrictEqual(nums(dom.summary).slice(0, 3), ['0', '0', '0.0%'], 'backfill 後に TOP が描き直されていない');
+  assert.ok(dom.summary.innerHTML.includes('結果の後に作った予想 3 件は数えていません'), dom.summary.innerHTML);
 });
 
 t('backfill: TOP 以外を表示中は DOM に触らず、showPage(top) で戻った時に描き直す', async () => {
@@ -233,7 +237,11 @@ t('backfill: TOP 以外を表示中は DOM に触らず、showPage(top) で戻�
   assert.strictEqual(dom.summary.innerHTML, 'STALE', '表示していない TOP を描き直した');
   dom.state.active = 'pageTop';
   s.ctx.showPage('top');
-  assert.deepStrictEqual(nums(dom.summary).slice(0, 3), ['3', '2', '66.7%'], 'TOP に戻ってもサマリーが古いまま');
+  assert.deepStrictEqual(nums(dom.summary).slice(0, 3), ['0', '0', '0.0%'], 'TOP に戻ってもサマリーが古いまま');
+  assert.ok(
+    dom.summary.innerHTML.includes('結果の後に作った予想 3 件は数えていません'),
+    'TOP に戻ってもサマリーが古いまま'
+  );
 });
 
 t('backfill: データが無くて早期 return しても集計済みの印は立つ（朝イチに「…」が残らない）', async () => {
@@ -253,7 +261,9 @@ t('サマリー: 履歴に本日分があれば、集計前でも実数を出す
   const dom = withDom(s.ctx, 'pageTop');
   s.ctx._histReady = false; // ページを開き直した直後を模す
   s.ctx._renderTopSummary();
-  assert.deepStrictEqual(nums(dom.summary).slice(0, 3), ['3', '2', '66.7%']);
+  // 結果の後に作った予想だけの日も「…」のままにせず、数えた結果（0 件）と、数えなかった件数を出す
+  assert.deepStrictEqual(nums(dom.summary).slice(0, 3), ['0', '0', '0.0%']);
+  assert.ok(dom.summary.innerHTML.includes('結果の後に作った予想 3 件は数えていません'));
 });
 
 t('結果が後から付いた時（updateHistoryWithResults）も TOP を描き直す', async () => {
@@ -353,11 +363,18 @@ t('savePrediction(batch): localStorage に触らず配列を更新し dirty を�
   assert.strictEqual(batch.history.length, 1);
   assert.strictEqual(batch.history[0].trifecta_hit, true);
   assert.strictEqual(s.histWrites(), 0, 'batch 指定なのに localStorage へ書いた');
-  // 確定済みの再保存は不変 = dirty を立てない
+  // 同じ結果での再保存は不変 = dirty を立てない
   const b2 = { history: batch.history, dirty: false };
-  s.ctx.savePrediction(s.ymd, 5, 7, pred(), result([6, 5, 4, 3, 2, 1], dashed), b2);
-  assert.strictEqual(b2.dirty, false, '確定済みエントリを書き換えた');
-  assert.deepStrictEqual(b2.history[0].actual, [1, 2, 3, 4, 5, 6]);
+  s.ctx.savePrediction(s.ymd, 5, 7, pred(), result([1, 2, 3, 4, 5, 6], dashed), b2);
+  assert.strictEqual(b2.dirty, false, '同じ結果なのに書き換えた');
+  // 2026-12-08: 結果が訂正された時は、判定だけをやり直す（一覧・詳細と同じ答えにする）。予想（買い目）は変えない
+  const bets = JSON.stringify(batch.history[0].trifecta_bets);
+  const b3 = { history: batch.history, dirty: false };
+  s.ctx.savePrediction(s.ymd, 5, 7, pred(), result([6, 5, 4, 3, 2, 1], dashed), b3);
+  assert.strictEqual(b3.dirty, true);
+  assert.deepStrictEqual(Array.from(b3.history[0].actual), [6, 5, 4, 3, 2, 1]);
+  assert.strictEqual(JSON.stringify(b3.history[0].trifecta_bets), bets, '買い目を書き換えた');
+  assert.strictEqual(s.histWrites(), 0, 'batch 指定なのに localStorage へ書いた');
 });
 
 t('predictRaceAsync: worker が失敗し続けたら 3 回で worker を使うのをやめる', async () => {

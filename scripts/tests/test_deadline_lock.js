@@ -244,12 +244,41 @@ t('結果の後に作った予想 (backfilled) も、結果がまだ集計に入
   assert.strictEqual(e1.late, true);
 });
 
-t('集計の読み込みが終わる前・集計が無い仮の予想では、確定しない', async () => {
+t(
+  '集計の読み込みが終わる前に呼ばれたら、終わるのを待ってから確定する（起動の直後に「更新」が押された時など）',
+  async () => {
+    const a = setup({ formTried: false });
+    const p = a._lockDeadlinePredictions();
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(a._calls.length, 0, '読み込みが終わる前には予想しない');
+    await a._loadFormDB(); // 読めなくても（harness は通信できない）、読み込みは「終わった」
+    assert.strictEqual(await p, 3);
+  }
+);
+
+t('集計の読み込みがいつまでも終わらない時（30 秒）・集計が無い仮の予想では、確定しない', async () => {
   const a = setup({ formTried: false });
+  a.setTimeout = (fn) => {
+    fn(); // 30 秒の待ちを、すぐ過ぎたことにする
+    return 0;
+  };
   assert.strictEqual(await a._lockDeadlinePredictions(), 0);
+  assert.strictEqual(a._calls.length, 0);
   const b = setup({ pred: (rno) => predOf([1, 2, 3, 4, 5, 6], AFTER[rno], { formOk: false }) });
   assert.strictEqual(await b._lockDeadlinePredictions(), 0);
   assert.strictEqual(hist(b).length, 0);
+});
+
+t('予想を作っている間に、そのレースの結果が集計に入ったら、記録しない（書く前に確かめ直す）', async () => {
+  const c = setup({
+    pred: (rno) => {
+      if (rno === 2) c._dbAppliedKeys = Object.assign({}, c._dbAppliedKeys || {}, { [c._day + '_' + SID + '_1']: 1 });
+      return predOf([1, 2, 3, 4, 5, 6], AFTER[rno] || ['1-2-3']);
+    },
+  });
+  await c._lockDeadlinePredictions();
+  assert.ok(!entryOf(c, 1), '1R は予想の途中で結果が集計に入った');
+  assert.ok(entryOf(c, 2));
 });
 
 t(

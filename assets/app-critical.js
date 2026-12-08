@@ -3501,7 +3501,7 @@ var _backfillTimer = null;
     var sumDiv = document.getElementById("topSummary");
     if (!sumDiv) return;
     var acc = getAccuracy();
-    var wait = !acc.total && !globalThis._histReady;
+    var wait = !acc.total && !acc.backfilled && !globalThis._histReady;
     sumDiv.innerHTML = '<div class="summary-bar"><div class="summary-item"><div class="s-num" style="color:var(--accent)">' + (wait ? "\u2026" : acc.total) + '</div><div class="s-label">\u5224\u5B9A\u6E08</div></div><div class="summary-item"><div class="s-num" style="color:var(--gold)">' + (wait ? "\u2026" : acc.trifectaHit) + '</div><div class="s-label">3\u9023\u5358\u7684\u4E2D</div></div><div class="summary-item"><div class="s-num" style="color:var(--text)">' + (wait ? "\u2026" : acc.trifectaRate + "%") + '</div><div class="s-label">\u7684\u4E2D\u7387</div></div><div class="summary-item"><div class="s-num" style="color:' + (acc.roi3 == null ? "var(--text)" : acc.roi3 >= 100 ? "var(--success)" : "var(--danger)") + '">' + (wait ? "\u2026" : acc.roi3 == null ? "-" : acc.roi3.toFixed(1) + "%") + '</div><div class="s-label">\u56DE\u53CE\u7387</div></div></div>' + (acc.backfilled > 0 ? '<div class="c-dim" style="font-size:12px;text-align:center;margin-top:2px">\u7D50\u679C\u306E\u5F8C\u306B\u4F5C\u3063\u305F\u4E88\u60F3 ' + acc.backfilled + " \u4EF6\u306F\u6570\u3048\u3066\u3044\u307E\u305B\u3093</div>" : "");
   }
   function renderStadiums() {

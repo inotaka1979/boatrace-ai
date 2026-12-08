@@ -149,7 +149,20 @@ function makeSw() {
     await p;
     return got;
   }
-  return { request, install, message, netLog, netReqs, state, stores, versionCache };
+  // 画面の読み込み（mode: navigate）。JS からは navigate の Request を作れないので、形だけ同じ物を渡す
+  async function navigate(url) {
+    const u = new URL(url, BASE).toString();
+    const req = { url: u, method: 'GET', mode: 'navigate', headers: new Headers(), credentials: 'include' };
+    let answered = null;
+    handlers.fetch({
+      request: req,
+      respondWith(p) {
+        answered = Promise.resolve(p);
+      },
+    });
+    return answered ? await answered : null;
+  }
+  return { request, navigate, install, message, netLog, netReqs, state, stores, versionCache };
 }
 
 const ok = (body, type) => new Response(body, { status: 200, headers: { 'content-type': type || 'text/html' } });
@@ -256,7 +269,14 @@ t('画面: opaqueredirect (status 0) は、控えがあってもそのまま返�
   const sw = makeSw();
   sw.state.net = () => ok('<html>app</html>');
   await sw.request('./index.html');
-  const opaque = { ok: false, status: 0, type: 'opaqueredirect', clone() { return this; } };
+  const opaque = {
+    ok: false,
+    status: 0,
+    type: 'opaqueredirect',
+    clone() {
+      return this;
+    },
+  };
   sw.state.net = () => opaque;
   const r = await sw.request('./index.html');
   eq(r, opaque);
@@ -368,17 +388,20 @@ t('静的: 入れ直す時のキーは ?v= を除いた URL（控えを増やさ
 });
 
 // ─── 2026-12-08: 版の違う ?v=（新しい版を公開した後の 1 回目の起動）
-t('静的: 別の版の ?v= は、控えを使わずに取りに行く（新しい版の index.html を、前の版の service worker が受けた時）', async () => {
-  const sw = makeSw();
-  sw.state.net = () => ok('old-js', 'application/javascript');
-  await sw.install(); // この版の控え
-  sw.netLog.length = 0;
-  sw.state.net = () => ok('new-js', 'application/javascript');
-  const r = await sw.request('./assets/app-critical.min.js?v=ffffffff');
-  eq(await r.text(), 'new-js');
-  eq(sw.netLog.length, 1);
-  eq(sw.netReqs[sw.netReqs.length - 1].cache, 'reload', 'HTTP キャッシュも通さない');
-});
+t(
+  '静的: 別の版の ?v= は、控えを使わずに取りに行く（新しい版の index.html を、前の版の service worker が受けた時）',
+  async () => {
+    const sw = makeSw();
+    sw.state.net = () => ok('old-js', 'application/javascript');
+    await sw.install(); // この版の控え
+    sw.netLog.length = 0;
+    sw.state.net = () => ok('new-js', 'application/javascript');
+    const r = await sw.request('./assets/app-critical.min.js?v=ffffffff');
+    eq(await r.text(), 'new-js');
+    eq(sw.netLog.length, 1);
+    eq(sw.netReqs[sw.netReqs.length - 1].cache, 'reload', 'HTTP キャッシュも通さない');
+  }
+);
 
 t('静的: 別の版の ?v= の応答は、この版の控えに入れない', async () => {
   const sw = makeSw();
@@ -400,10 +423,58 @@ t('静的: 別の版の ?v= で通信できない時は、この版の控えで�
 
 t('静的: 別の版の控え (br-oracle-<古い版>) からは返さない', async () => {
   const sw = makeSw();
-  sw.stores.set('br-oracle-00000000', new Map([[BASE + 'assets/app-critical.min.js', ok('old', 'application/javascript')]]));
+  sw.stores.set(
+    'br-oracle-00000000',
+    new Map([[BASE + 'assets/app-critical.min.js', ok('old', 'application/javascript')]])
+  );
   sw.state.net = () => ok('fresh', 'application/javascript');
   const r = await sw.request('./assets/app-critical.min.js?v=' + VER);
   eq(await r.text(), 'fresh');
+});
+
+t(
+  '静的: 別の版の ?v= で配信元がエラー (404 / 5xx) の時も、この版の控えで代える（配信元の障害でも開ける）',
+  async () => {
+    for (const status of [404, 500, 503]) {
+      const sw = makeSw();
+      sw.state.net = () => ok('mine', 'application/javascript');
+      await sw.install();
+      sw.state.net = () => err(status);
+      const r = await sw.request('./assets/app-critical.min.js?v=ffffffff');
+      eq(r.status, 200, String(status));
+      eq(await r.text(), 'mine', String(status));
+    }
+  }
+);
+
+t('静的: この版のファイルが控えに無く、配信元もエラーの時は、配信元の応答をそのまま返す', async () => {
+  const sw = makeSw();
+  sw.state.net = () => err(503);
+  const r = await sw.request('./assets/app-rest-racer.min.js?v=' + VER);
+  eq(r.status, 503);
+});
+
+t(
+  '画面: 読み込み (navigate) は、端末の HTTP キャッシュを確かめ直して取る (no-cache。前の版の HTML を 10 分使わない)',
+  async () => {
+    const sw = makeSw();
+    sw.state.net = () => ok('<html>new</html>');
+    const r = await sw.navigate('./?utm_source=pwa');
+    eq(await r.text(), '<html>new</html>');
+    const last = sw.netReqs[sw.netReqs.length - 1];
+    eq(last.cache, 'no-cache');
+    eq(last.redirect, 'manual', '転送は、ブラウザに任せる');
+    eq(last.url, BASE + '?utm_source=pwa');
+  }
+);
+
+t('画面: 読み込み (navigate) で配信元が 404 の時は、控えの画面を返す（no-cache にしても変わらない）', async () => {
+  const sw = makeSw();
+  sw.state.net = () => ok('<html>cached</html>');
+  await sw.navigate('./');
+  sw.state.net = () => err(404);
+  const r = await sw.navigate('./?utm_source=pwa');
+  eq(await r.text(), '<html>cached</html>');
 });
 
 t('install: HTTP キャッシュを通さずに取る（10 分以内に取った前の版の中身を控えに入れない）', async () => {
@@ -411,7 +482,10 @@ t('install: HTTP キャッシュを通さずに取る（10 分以内に取った
   sw.state.net = (url) => ok('x', /\.js$/.test(url) ? 'application/javascript' : 'text/html');
   await sw.install();
   eq(sw.netReqs.length > 0, true);
-  eq(sw.netReqs.every((r) => r && r.cache === 'reload'), true);
+  eq(
+    sw.netReqs.every((r) => r && r.cache === 'reload'),
+    true
+  );
 });
 
 t('install: 見張り役 (app-guard.min.js) も控えに入る', async () => {

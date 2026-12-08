@@ -22,16 +22,8 @@ const { makeCtx } = require('./_vm_harness');
 
 let pass = 0,
   fail = 0;
-function t(name, fn) {
-  try {
-    fn();
-    console.log('  PASS:', name);
-    pass++;
-  } catch (e) {
-    console.log('  FAIL:', name, '\n    ', e.message);
-    fail++;
-  }
-}
+const tests = [];
+const t = (name, fn) => tests.push([name, fn]);
 const QUIET = { log() {}, warn() {}, info() {}, error() {}, debug() {} };
 const MARKS = ['◎', '○', '▲', '△', '×', '×'];
 const SID = 3;
@@ -284,6 +276,28 @@ t('日付が変わった後、前の日の確定・払戻を、今日のまだ�
   assert.deepStrictEqual(plain(c._raceOutcome(m2[SID][1]).actual.slice(0, 3)), [4, 5, 6], '今日の結果');
 });
 
+t('日付が変わった後、レースごとに取り直した結果に、前の日の払戻を混ぜない (_loadResultLive)', async () => {
+  const c = env();
+  c.resultData = {
+    [SID]: {
+      1: result(c, 1, order(1, 2, 3, 4, 5, 6), { trifecta: [{ combination: '1-2-3', amount: 990 }] }, '2000-01-01'),
+    },
+  };
+  const obj = {
+    race_date: c._iso,
+    race_stadium_number: SID,
+    race_number: 1,
+    race_technique_number: 1,
+    boats: [4, 5, 6, 1, 2, 3].map((b, i) => ({ racer_boat_number: b, racer_place_number: i + 1 })),
+  };
+  c.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve(obj) });
+  c._loadResultLive(SID, 1);
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+  const r = c.resultData[SID][1];
+  assert.strictEqual(r.race_date, c._iso);
+  assert.ok(!((r.refund || {}).trifecta || []).length, '前の日の払戻を混ぜない');
+});
+
 // ─── 同じレースの行が 2 つ・壊れた行
 t('同じレースの行が 2 つある古いデータ: 一覧・詳細・成績・TOP・日別が同じ行で数える', () => {
   const c = env();
@@ -388,5 +402,17 @@ t('レース詳細: 確定したレースの🔥穴は記録した組（今の�
   assert.strictEqual(lp.backfilled, false);
 });
 
-console.log(`\n=== Result: ${pass} passed, ${fail} failed ===`);
-process.exit(fail);
+(async () => {
+  for (const [name, fn] of tests) {
+    try {
+      await fn();
+      console.log('  PASS:', name);
+      pass++;
+    } catch (e) {
+      console.log('  FAIL:', name, '\n    ', e.message);
+      fail++;
+    }
+  }
+  console.log(`\n=== Result: ${pass} passed, ${fail} failed ===`);
+  process.exit(fail);
+})();

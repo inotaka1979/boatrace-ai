@@ -19,7 +19,8 @@ function _renderTopSummary() {
   var sumDiv = document.getElementById('topSummary');
   if (!sumDiv) return;
   var acc = getAccuracy();
-  var wait = !acc.total && !globalThis._histReady;
+  // 2026-12-08: 結果の後に作った予想だけの日も、数えた結果（0 件）を出す（数えない件数は下に出す）
+  var wait = !acc.total && !acc.backfilled && !globalThis._histReady;
   // eslint-disable-next-line no-restricted-syntax -- B-05: 補間は集計数値のみ
   sumDiv.innerHTML =
     '<div class="summary-bar">' +

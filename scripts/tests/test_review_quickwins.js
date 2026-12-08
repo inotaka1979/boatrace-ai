@@ -23,12 +23,19 @@ const vm = require('vm');
 const { makeCtx, formByClass } = require('./_vm_harness');
 
 const ROOT = path.join(__dirname, '..', '..');
-let pass = 0, fail = 0;
+let pass = 0,
+  fail = 0;
 const pending = [];
 function t(name, fn) {
   const run = async () => {
-    try { await fn(); console.log('  PASS:', name); pass++; }
-    catch (e) { console.log('  FAIL:', name, '\n    ', e.message); fail++; }
+    try {
+      await fn();
+      console.log('  PASS:', name);
+      pass++;
+    } catch (e) {
+      console.log('  FAIL:', name, '\n    ', e.message);
+      fail++;
+    }
   };
   pending.push(run);
 }
@@ -42,8 +49,14 @@ function predictWith(ctx, settings) {
     programData: { [fx.sid]: { [fx.rno]: fx.program } },
     previewData: { [fx.sid]: { [fx.rno]: fx.preview } },
     // 2026-11-20: EV モードは 10 分以内のオッズでだけ効くので取得時刻を「今」にする
-    oddsData: { odds: [fx.odds], updated_at: new Date().toISOString() }, racerDB: {}, stadiumDB: {}, l2trainStep: 0,
-    settings: Object.assign({ betCount3: '10', betCount2: '5', betCountAna: '3', betMethod: 'auto', evMode: true, kpiMode: 'balanced' }, settings),
+    oddsData: { odds: [fx.odds], updated_at: new Date().toISOString() },
+    racerDB: {},
+    stadiumDB: {},
+    l2trainStep: 0,
+    settings: Object.assign(
+      { betCount3: '10', betCount2: '5', betCountAna: '3', betMethod: 'auto', evMode: true, kpiMode: 'balanced' },
+      settings
+    ),
   });
   return ctx.predictRace(fx.sid, fx.rno);
 }
@@ -58,8 +71,12 @@ t('_applyResultsRaw: 学習 → DB 更新の順', async () => {
   ctx._mergeResultIndex = (a, b) => b;
   ctx._noteUpdatedAt = () => {};
   ctx._noteTodayDataFromRaw = () => {};
-  ctx.learnFromResults = async () => { order.push('learn'); };
-  ctx.updateDBFromResults = () => { order.push('db'); };
+  ctx.learnFromResults = async () => {
+    order.push('learn');
+  };
+  ctx.updateDBFromResults = () => {
+    order.push('db');
+  };
   ctx.updateHistoryWithResults = () => {};
   await ctx._applyResultsRaw({ results: [] });
   assert.deepStrictEqual(order, ['learn', 'db']);
@@ -80,7 +97,10 @@ t('learnFromResults (main): DB 適用済みのレースは学習しない（学�
   const prog = { race_date: '2026-11-19', boats: fx.program.boats };
   ctx.programData = { 1: { 1: prog, 2: prog } };
   ctx.previewData = {};
-  const fin = { isFinished: true, results: fx.program.boats.map((b, i) => ({ place: i + 1, racer_boat_number: b.racer_boat_number })) };
+  const fin = {
+    isFinished: true,
+    results: fx.program.boats.map((b, i) => ({ place: i + 1, racer_boat_number: b.racer_boat_number })),
+  };
   ctx.resultData = { 1: { 1: fin, 2: fin } };
   ctx._getAppWorker = () => null;
   ctx._yieldToMain = async () => {};
@@ -113,7 +133,10 @@ t('EV 閾値はユーザー設定より緩めない（プリセットとの大�
   const ctx = makeCtx();
   let seen = null;
   const orig = ctx.generateBetsV2;
-  ctx.generateBetsV2 = (m, method, c3, c2, odds, opt) => { seen = opt; return orig(m, method, c3, c2, odds, opt); };
+  ctx.generateBetsV2 = (m, method, c3, c2, odds, opt) => {
+    seen = opt;
+    return orig(m, method, c3, c2, odds, opt);
+  };
   predictWith(ctx, { evMin: '1.50' });
   assert.strictEqual(seen.evMin, 1.5, 'ユーザー 1.50 > プリセット (混戦 1.15)');
   predictWith(ctx, { evMin: '1.05' });
@@ -127,7 +150,10 @@ t('Kelly 0（均等配分）は 0 のまま generateBetsV2 に渡る（従来は
   const ctx = makeCtx();
   let seen = null;
   const orig = ctx.generateBetsV2;
-  ctx.generateBetsV2 = (m, method, c3, c2, odds, opt) => { seen = opt; return orig(m, method, c3, c2, odds, opt); };
+  ctx.generateBetsV2 = (m, method, c3, c2, odds, opt) => {
+    seen = opt;
+    return orig(m, method, c3, c2, odds, opt);
+  };
   predictWith(ctx, { kellyFrac: '0' });
   assert.ok(seen, 'generateBetsV2 が呼ばれていない');
   assert.strictEqual(seen.kellyFrac, 0);
@@ -152,7 +178,10 @@ t('🔥穴の買い目は EV で選ばない: 推奨を除いた 15 倍以上の
   const tri = fx.odds.trifecta;
   const dist = ctx.buildTrifectaProbDist(b.marks);
   const reco = new Set(b.trifecta.map((x) => x.combo));
-  const want = Object.keys(tri).filter((c) => tri[c] >= 15 && !reco.has(c) && dist[c] > 0).sort((x, y) => dist[y] - dist[x]).slice(0, 3);
+  const want = Object.keys(tri)
+    .filter((c) => tri[c] >= 15 && !reco.has(c) && dist[c] > 0)
+    .sort((x, y) => dist[y] - dist[x])
+    .slice(0, 3);
   assert.ok(want.length > 0, 'この fixture に候補が無い');
   assert.deepStrictEqual(JSON.parse(JSON.stringify(b.ana)), want);
 });
@@ -173,33 +202,65 @@ t('払戻の頭は ¥（バックスラッシュではない）、組番は escT
 });
 t('escText は引用符も変換し、main と worker で同じ結果', () => {
   const ctx = makeCtx();
-  const wctx = { console, Math, Date, JSON, Object, Array, String, Number, Boolean, parseInt, parseFloat, isNaN, isFinite, Map, Set };
-  wctx.self = wctx; wctx.globalThis = wctx;
+  const wctx = {
+    console,
+    Math,
+    Date,
+    JSON,
+    Object,
+    Array,
+    String,
+    Number,
+    Boolean,
+    parseInt,
+    parseFloat,
+    isNaN,
+    isFinite,
+    Map,
+    Set,
+  };
+  wctx.self = wctx;
+  wctx.globalThis = wctx;
   vm.createContext(wctx);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'assets', 'worker_predictor.js'), 'utf8'), wctx);
   const cases = ['a&b', '<b>', '"q"', "it's", 'a b', null, undefined, 12, ''];
   cases.forEach((c) => assert.strictEqual(ctx.escText(c), wctx.escText(c), JSON.stringify(c)));
   assert.strictEqual(ctx.escText('" \' < & >'), '&quot; &#39; &lt; &amp; &gt;');
 });
-t('TOP: 回収率を表示し、100% 未満は赤、事後生成の件数を出す', () => {
+// 2026-12-08: 結果の後に作った予想 (backfilled) は、TOP の数字に入れず、件数だけを出す（成績タブと同じ）
+t('TOP: 回収率を表示し、100% 未満は赤。結果の後に作った予想は数えず、件数を出す', () => {
   const ctx = makeCtx();
   const today = ctx.todayStr();
+  const bets = ['1-2-3', '1-3-2', '2-1-3', '2-3-1', '3-1-2', '3-2-1', '1-2-4', '1-4-2', '2-1-4', '2-4-1'];
   ctx.localStorage.setItem('boatrace_history_migrated_v21', '1');
-  ctx.localStorage.setItem('boatrace_history', JSON.stringify([
-    { date: today, actual: [1, 2, 3], trifecta_hit: true, payout3: 800, trifecta_bets: ['1-2-3', '1-3-2', '2-1-3', '2-3-1', '3-1-2', '3-2-1', '1-2-4', '1-4-2', '2-1-4', '2-4-1'], backfilled: true },
-    { date: today, actual: [4, 5, 6], trifecta_hit: false, trifecta_bets: ['1-2-3', '1-3-2', '2-1-3', '2-3-1', '3-1-2', '3-2-1', '1-2-4', '1-4-2', '2-1-4', '2-4-1'] },
-  ]));
+  ctx.localStorage.setItem(
+    'boatrace_history',
+    JSON.stringify([
+      { date: today, stadium: 1, race: 1, actual: [1, 2, 3], trifecta_hit: true, payout3: 800, trifecta_bets: bets },
+      {
+        date: today,
+        stadium: 1,
+        race: 2,
+        actual: [1, 2, 3],
+        trifecta_hit: true,
+        payout3: 5000,
+        trifecta_bets: bets,
+        backfilled: true,
+      },
+    ])
+  );
   const acc = ctx.getAccuracy();
-  assert.strictEqual(acc.invest3, 2000);
-  assert.strictEqual(acc.roi3, 40);
+  assert.strictEqual(acc.total, 1);
+  assert.strictEqual(acc.invest3, 1000);
+  assert.strictEqual(acc.roi3, 80);
   assert.strictEqual(acc.backfilled, 1);
   const el = { innerHTML: '' };
   ctx.document.getElementById = (id) => (id === 'topSummary' ? el : { style: {} });
   ctx._renderTopSummary();
-  assert.ok(el.innerHTML.includes('40.0%'), el.innerHTML);
-  assert.ok(/color:var\(--danger\)">40\.0%/.test(el.innerHTML), '赤になっていない');
+  assert.ok(el.innerHTML.includes('80.0%'), el.innerHTML);
+  assert.ok(/color:var\(--danger\)">80\.0%/.test(el.innerHTML), '赤になっていない');
   assert.ok(el.innerHTML.includes('回収率'));
-  assert.ok(el.innerHTML.includes('うち 1 件はレース確定後'));
+  assert.ok(el.innerHTML.includes('結果の後に作った予想 1 件は数えていません'), el.innerHTML);
 });
 t('i18n: navigator.language=en でも日本語のまま（?lang= / 保存済みでは切替）', () => {
   const src = fs.readFileSync(path.join(ROOT, 'src', 'utils', 'i18n.js'), 'utf8');

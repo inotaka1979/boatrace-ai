@@ -61,19 +61,44 @@ function boat(n, id, name, cls, extra) {
   );
 }
 function race(hhmm, boats, title, grade) {
-  return { race_closed_at: '2026-11-25 ' + hhmm + ':00', race_title: title || 'テスト杯', race_grade_number: grade || 5, boats };
+  return {
+    race_closed_at: '2026-11-25 ' + hhmm + ':00',
+    race_title: title || 'テスト杯',
+    race_grade_number: grade || 5,
+    boats,
+  };
 }
 function program() {
   return {
     8: {
       6: race('12:45', [boat(3, 3897, '白井 英治'), boat(6, 4320, '峰 竜太')], 'チャレンジカップ', 1),
-      10: race('14:55', [boat(1, 4500, '山田 康二', 1, { racer_national_top_1_percent: 8.15 }), boat(4, 4320, '峰 竜太')], 'チャレンジカップ', 1),
+      10: race(
+        '14:55',
+        [boat(1, 4500, '山田 康二', 1, { racer_national_top_1_percent: 8.15 }), boat(4, 4320, '峰 竜太')],
+        'チャレンジカップ',
+        1
+      ),
     },
-    11: { 9: race('14:42', [boat(3, 2538, '高橋 二朗', 3, { racer_national_top_1_percent: 3.2 }), boat(4, 5999, '新人 太郎', 4, { racer_national_top_1_percent: 0 })]) },
+    11: {
+      9: race('14:42', [
+        boat(3, 2538, '高橋 二朗', 3, { racer_national_top_1_percent: 3.2 }),
+        boat(4, 5999, '新人 太郎', 4, { racer_national_top_1_percent: 0 }),
+      ]),
+    },
   };
 }
 function results() {
-  return { 8: { 6: { isFinished: true, results: [{ racer_boat_number: 3, place: 2 }, { racer_boat_number: 6, place: 4 }] } } };
+  return {
+    8: {
+      6: {
+        isFinished: true,
+        results: [
+          { racer_boat_number: 3, place: 2 },
+          { racer_boat_number: 6, place: 4 },
+        ],
+      },
+    },
+  };
 }
 function course(entries, places, top2, st, rank) {
   return { entries, places, wins: places[0], top2Rate: top2, avgST: st, avgSTRank: rank };
@@ -101,11 +126,76 @@ function profiles() {
       },
       recentResults: [6, 6, 5, 1, 6, 2, 2, 1, 3, 1, 2, 1, 2, 1, 2, 2, 1, 3, 2, 2, 1, 1, 4],
     },
-    4635: { name: '峰　重　　力　也', kana: 'ﾐﾈｼｹﾞ ﾘｷﾔ', branch: '岡山', classNum: 3, age: 40, weight: 53, winRate: 5.34, top2Rate: 30, avgST: 0.17, totalRaces: 90, courseStats: {}, recentResults: [] },
-    4237: { name: '大　峯　　　　豊', kana: 'ｵｵﾐﾈ ﾕﾀｶ', branch: '山口', classNum: 1, age: 41, weight: 52, winRate: 7.57, top2Rate: 50, avgST: 0.14, totalRaces: 100, courseStats: {}, recentResults: [] },
-    2538: { name: '高　橋　　二　朗', kana: 'ﾀｶﾊｼ ｼﾞﾛｳ', branch: '東京', classNum: 3, age: 77, weight: 54, winRate: 3.15, top2Rate: 5.6, avgST: 0.2, totalRaces: 106, courseStats: {}, recentResults: [4, 5, 6] },
-    4444: { name: '高　田　　一　郎', kana: 'ﾀｶﾀﾞ ｲﾁﾛｳ', branch: '福岡', classNum: 1, age: 38, weight: 52, winRate: 7.0, top2Rate: 50, avgST: 0.14, totalRaces: 100, courseStats: {}, recentResults: [] },
-    3941: { name: '池　田　　浩　二', kana: 'ｲｹﾀﾞ ｺｳｼﾞ', branch: '愛知', classNum: 1, age: 47, weight: 52, winRate: 8.2, top2Rate: 60, avgST: 0.13, totalRaces: 95, courseStats: {}, recentResults: [] },
+    4635: {
+      name: '峰　重　　力　也',
+      kana: 'ﾐﾈｼｹﾞ ﾘｷﾔ',
+      branch: '岡山',
+      classNum: 3,
+      age: 40,
+      weight: 53,
+      winRate: 5.34,
+      top2Rate: 30,
+      avgST: 0.17,
+      totalRaces: 90,
+      courseStats: {},
+      recentResults: [],
+    },
+    4237: {
+      name: '大　峯　　　　豊',
+      kana: 'ｵｵﾐﾈ ﾕﾀｶ',
+      branch: '山口',
+      classNum: 1,
+      age: 41,
+      weight: 52,
+      winRate: 7.57,
+      top2Rate: 50,
+      avgST: 0.14,
+      totalRaces: 100,
+      courseStats: {},
+      recentResults: [],
+    },
+    2538: {
+      name: '高　橋　　二　朗',
+      kana: 'ﾀｶﾊｼ ｼﾞﾛｳ',
+      branch: '東京',
+      classNum: 3,
+      age: 77,
+      weight: 54,
+      winRate: 3.15,
+      top2Rate: 5.6,
+      avgST: 0.2,
+      totalRaces: 106,
+      courseStats: {},
+      recentResults: [4, 5, 6],
+    },
+    4444: {
+      name: '高　田　　一　郎',
+      kana: 'ﾀｶﾀﾞ ｲﾁﾛｳ',
+      branch: '福岡',
+      classNum: 1,
+      age: 38,
+      weight: 52,
+      winRate: 7.0,
+      top2Rate: 50,
+      avgST: 0.14,
+      totalRaces: 100,
+      courseStats: {},
+      recentResults: [],
+    },
+    3941: {
+      name: '池　田　　浩　二',
+      kana: 'ｲｹﾀﾞ ｺｳｼﾞ',
+      branch: '愛知',
+      classNum: 1,
+      age: 47,
+      weight: 52,
+      winRate: 8.2,
+      top2Rate: 60,
+      avgST: 0.13,
+      totalRaces: 95,
+      courseStats: {},
+      recentResults: [],
+    },
   };
 }
 function fakeEl(id) {
@@ -116,7 +206,11 @@ function fakeEl(id) {
     innerHTML: '',
     textContent: '',
     value: '',
-    classList: { add: (c) => cls.add(c), toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)), contains: (c) => cls.has(c) },
+    classList: {
+      add: (c) => cls.add(c),
+      toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)),
+      contains: (c) => cls.has(c),
+    },
     addEventListener: (type, fn) => (listeners[type] = fn),
     fire: (type, ev) => listeners[type] && listeners[type](ev),
     focus: () => {},
@@ -191,7 +285,8 @@ t('並び: 前方一致 → 部分一致、その中で 本日出走 → 級 →
 t('上限 50 人。全件数は total に残す', () => {
   const { ctx } = pageCtx();
   const P = {};
-  for (let i = 0; i < 80; i++) P[3000 + i] = { name: '山　田　　太　郎', kana: 'ﾔﾏﾀﾞ ﾀﾛｳ', classNum: 3, winRate: i / 10 };
+  for (let i = 0; i < 80; i++)
+    P[3000 + i] = { name: '山　田　　太　郎', kana: 'ﾔﾏﾀﾞ ﾀﾛｳ', classNum: 3, winRate: i / 10 };
   ctx._racerProfiles = P;
   const r = ctx._racerSearch('やまだ');
   assert.strictEqual(r.total, 80);
@@ -210,7 +305,10 @@ t('今日の出走表 > 名簿 > お気に入りに保存した名前', () => {
   assert.strictEqual(a.today.length, 2);
   assert.strictEqual(a.birthplace, '佐賀');
   const b = ctx._racerInfo('4635'); // 出走なし → 名簿
-  assert.deepStrictEqual([b.name, b.kana, b.cls, b.branch, b.winRate, b.today.length], ['峰重 力也', 'ミネシゲ リキヤ', 3, '岡山', 5.34, 0]);
+  assert.deepStrictEqual(
+    [b.name, b.kana, b.cls, b.branch, b.winRate, b.today.length],
+    ['峰重 力也', 'ミネシゲ リキヤ', 3, '岡山', 5.34, 0]
+  );
   const c = ctx._racerInfo('9999'); // 名簿にも出走表にも無い
   assert.deepStrictEqual([c.name, c.kana, c.cls, !!c.p, !!c.prog], ['保存 名前', '', 0, false, false]);
   assert.strictEqual(ctx._racerInfo('8888').name, '登録 8888');
@@ -228,7 +326,12 @@ section('[一覧]');
 t('既定のタブ: お気に入りがあれば ★、無ければ本日の出走', () => {
   const a = pageCtx([{ id: '4320', name: '峰 竜太', ts: 1 }]);
   a.ctx._renderRacerPage(null, NOW);
-  assert.ok(/class="racer-tab active"[^>]*data-arg-tab="fav">★ お気に入り <span id="racerFavCount">\(1\)<\/span>/.test(a.html()), a.html().slice(0, 400));
+  assert.ok(
+    /class="racer-tab active"[^>]*data-arg-tab="fav">★ お気に入り <span id="racerFavCount">\(1\)<\/span>/.test(
+      a.html()
+    ),
+    a.html().slice(0, 400)
+  );
   const b = pageCtx();
   b.ctx._renderRacerPage(null, NOW);
   assert.ok(/class="racer-tab active"[^>]*data-arg-tab="today"/.test(b.html()));
@@ -274,7 +377,9 @@ t('検索タブ: 入力で結果だけ描き直す（入力欄は作り直さな
   let loads = 0;
   ctx._loadRacerProfiles = () => loads++;
   ctx.ACTION_HANDLERS.racerTab({ dataset: { argTab: 'search' } });
-  assert.ok(html().includes('id="racerSearchInput"') && html().includes('名前（漢字・ひらがな・カタカナ）か登録番号で探せます'));
+  assert.ok(
+    html().includes('id="racerSearchInput"') && html().includes('名前（漢字・ひらがな・カタカナ）か登録番号で探せます')
+  );
   const before = html();
   els.racerView.fire('input', { target: { id: 'racerSearchInput', value: '峰' } });
   assert.strictEqual(html(), before, '入れ物全体は描き直さない（入力中のフォーカスを保つ）');
@@ -317,19 +422,36 @@ t('プロフィール・本日の出走・成績・コース別・直近の着�
   // プロフィール
   assert.ok(h.includes('<div class="pf-name">峰 竜太</div><div class="pf-kana">ミネ リュウタ</div>'));
   assert.ok(h.includes('data-fav-style="full" aria-pressed="true"') && h.includes('>★ 登録済み</button>'));
-  assert.ok(h.includes('<span class="cls-chip cls-1">A1</span><span class="chip">登録 4320</span><span class="chip">佐賀支部</span>'));
+  assert.ok(
+    h.includes(
+      '<span class="cls-chip cls-1">A1</span><span class="chip">登録 4320</span><span class="chip">佐賀支部</span>'
+    )
+  );
   assert.ok(h.includes('41歳 / 52kg / 佐賀出身<br>F0 / L0（今期）'));
   // 本日の出走（レース詳細へ）
   assert.ok(h.includes('本日の出走 <span class="sec-src">常滑 SG チャレンジカップ'));
-  assert.ok(h.includes('data-action="openRace" data-arg-sid="8" data-arg-rn="6"') && /6号艇<\/span><span class="fav-st">4着</.test(h));
+  assert.ok(
+    h.includes('data-action="openRace" data-arg-sid="8" data-arg-rn="6"') &&
+      /6号艇<\/span><span class="fav-st">4着</.test(h)
+  );
   assert.ok(/4号艇 <span class="fav-note">AI ○ 21%<\/span><\/span><span class="fav-st">あと 10 分</.test(h));
   // 成績（出走表）とファン手帳
-  assert.ok(h.includes('<div><b>9.10</b><span>全国勝率</span></div>') && h.includes('<div><b>70.0%</b><span>2連対率</span></div>'));
-  assert.ok(h.includes('<div><b>7</b><span>モーター</span></div>') && h.includes('<div><b>37.8%</b><span>モーター2連</span></div>'));
+  assert.ok(
+    h.includes('<div><b>9.10</b><span>全国勝率</span></div>') &&
+      h.includes('<div><b>70.0%</b><span>2連対率</span></div>')
+  );
+  assert.ok(
+    h.includes('<div><b>7</b><span>モーター</span></div>') &&
+      h.includes('<div><b>37.8%</b><span>モーター2連</span></div>')
+  );
   assert.ok(h.includes('期別成績（ファン手帳）: 勝率 8.85 ／ 2連対率 63.3% ／ 平均ST 0.12 ／ 109 走'));
   // コース別: 1 着率 = 1 着 / 出走、3 連対 = 1〜3 着の合計 / 出走。出走 0 のコースは -
   assert.ok(h.includes('期別成績（ファン手帳）89 走'));
-  assert.ok(/<td>29<\/td><td><b>93%<\/b><div class="bar"><i style="width:93%"><\/i><\/div><\/td><td>96\.5%<\/td><td>97%<\/td><td>0\.12<\/td><td>2\.6<\/td>/.test(h));
+  assert.ok(
+    /<td>29<\/td><td><b>93%<\/b><div class="bar"><i style="width:93%"><\/i><\/div><\/td><td>96\.5%<\/td><td>97%<\/td><td>0\.12<\/td><td>2\.6<\/td>/.test(
+      h
+    )
+  );
   assert.ok(/<td>0<\/td><td>-<\/td><td>-<\/td><td>-<\/td><td>-<\/td><td>-<\/td>/.test(h));
   // 直近の着順: 新しい順に 20 走まで（保存は古い順）
   const chips = [...h.split('pl-wrap')[1].matchAll(/<span class="pl[^"]*">([^<]+)<\/span>/g)].map((m) => m[1]).join('');
@@ -337,8 +459,15 @@ t('プロフィール・本日の出走・成績・コース別・直近の着�
   assert.ok(h.includes('直近 20 走の着順'));
   assert.ok(h.includes('<span class="pl pl-1">1</span>') && h.includes('<span class="pl">4</span>'));
   // 公式リンクと出典
-  assert.ok(h.includes('href="https://www.boatrace.jp/owpc/pc/data/racersearch/profile?toban=4320" target="_blank" rel="noopener noreferrer"'));
-  assert.ok(h.includes('出典: 本日の出走表 / ファン手帳の期別成績（2026-11-25 取得）</div>'), '出した情報の出どころだけ（集計は出していない）');
+  assert.ok(
+    h.includes(
+      'href="https://www.boatrace.jp/owpc/pc/data/racersearch/profile?toban=4320" target="_blank" rel="noopener noreferrer"'
+    )
+  );
+  assert.ok(
+    h.includes('出典: 本日の出走表 / ファン手帳の期別成績（2026-11-25 取得）</div>'),
+    '出した情報の出どころだけ（集計は出していない）'
+  );
 });
 t('出走の無い選手: ファン手帳の成績を出す。フライングは赤', () => {
   const { ctx, html } = pageCtx();
@@ -346,7 +475,10 @@ t('出走の無い選手: ファン手帳の成績を出す。フライングは
   let h = html();
   assert.ok(h.includes('← 選手一覧に戻る'));
   assert.ok(h.includes('本日の出走はありません'));
-  assert.ok(h.includes('成績 <span class="sec-src">期別成績（ファン手帳）</span>') && h.includes('<div><b>5.34</b><span>勝率</span></div>'));
+  assert.ok(
+    h.includes('成績 <span class="sec-src">期別成績（ファン手帳）</span>') &&
+      h.includes('<div><b>5.34</b><span>勝率</span></div>')
+  );
   assert.ok(!h.includes('コース別成績'), 'コース別の出走が無ければ表を出さない');
   assert.ok(!h.includes('着順</div>') && !h.includes('pl-wrap'));
   assert.ok(h.includes('>☆ お気に入りに登録</button>'));
@@ -375,7 +507,10 @@ t('今節成績: 着順・進入・ST を日ごとに並べる（_seriesSlotsFor
   const h = html();
   assert.deepStrictEqual(calls, [['8', 6, 4320]], '場・艇番（その日の最初の出走）・選手番号（数値）で引く');
   assert.ok(h.includes('<th colspan="2">初日</th><th colspan="2">2日目</th></tr>'));
-  assert.strictEqual(h.split('<table class="racer-series">')[1].split('</table>')[0].split('<td class="series-mc').length - 1, 4);
+  assert.strictEqual(
+    h.split('<table class="racer-series">')[1].split('</table>')[0].split('<td class="series-mc').length - 1,
+    4
+  );
   ctx._seriesSlotsFor = () => [];
   ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
   assert.ok(!html().includes('今節成績'));
@@ -384,13 +519,26 @@ t('直近 12 か月の成績: 3 走以上で出す。勝ち決まり手と本番
   const { ctx, html } = pageCtx();
   ctx._racerStatsView = {
     window: { racer_months: 12 },
-    racers: { 4320: { c: { 1: [4, 3, 4, 4], 4: [2, 1, 1, 2] }, kw: { 1: { 1: 3 }, 4: { 3: 1 } }, st: [0.11, 6, 1, 0], sz: [-0.02, 0, 6] } },
+    racers: {
+      4320: {
+        c: { 1: [4, 3, 4, 4], 4: [2, 1, 1, 2] },
+        kw: { 1: { 1: 3 }, 4: { 3: 1 } },
+        st: [0.11, 6, 1, 0],
+        sz: [-0.02, 0, 6],
+      },
+    },
   };
   ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
   let h = html();
-  assert.ok(h.includes('直近 12 か月の成績 <span class="sec-src">確定結果・6 走</span>'), '期間の無い view（前の形）は期間を出さない');
+  assert.ok(
+    h.includes('直近 12 か月の成績 <span class="sec-src">確定結果・6 走</span>'),
+    '期間の無い view（前の形）は期間を出さない'
+  );
   assert.ok(!h.includes('当アプリの集計'), '2026-12-06: 名前を変えた');
-  assert.ok(/<td>4<\/td><td>3<\/td><td>4<\/td><td>4<\/td><td class="ta-l">逃げ 3<\/td>/.test(h), h.split('直近 12 か月の成績')[1].slice(0, 500));
+  assert.ok(
+    /<td>4<\/td><td>3<\/td><td>4<\/td><td>4<\/td><td class="ta-l">逃げ 3<\/td>/.test(h),
+    h.split('直近 12 か月の成績')[1].slice(0, 500)
+  );
   assert.ok(h.includes('本番の平均ST 0.11（6 走） ／ <span class="c-danger">F 1 回</span> ／ 展示との差 -0.02'));
   assert.ok(h.includes('/ 確定結果の集計（直近 12 か月）</div>'), '集計を出したときだけ出典に載せる');
   assert.ok(!h.includes('集計の途中'));
@@ -407,7 +555,10 @@ t('直近 12 か月の成績: 3 走以上で出す。勝ち決まり手と本番
 t('直近 12 か月の成績: 集計した期間を出し、上流の後追いの途中ならそう書く（2026-12-06）', () => {
   const { ctx, html } = pageCtx();
   const rs = { c: { 1: [4, 3, 4, 4] }, kw: { 1: { 1: 3 } } };
-  const view = (w) => ({ window: Object.assign({ racers: ['202601', '202612'], racer_months: 12 }, w), racers: { 4320: rs } });
+  const view = (w) => ({
+    window: Object.assign({ racers: ['202601', '202612'], racer_months: 12 }, w),
+    racers: { 4320: rs },
+  });
   const card = () => {
     const h = html();
     const i = h.indexOf('か月の成績 <span');
@@ -417,7 +568,10 @@ t('直近 12 か月の成績: 集計した期間を出し、上流の後追い�
   ctx._racerStatsView = view({ from: '20260708', to: '20261205', days: 151 });
   ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
   assert.ok(card().includes('<span class="sec-src">確定結果 7/8〜12/5・4 走</span>'), card());
-  assert.ok(card().includes('集計の途中です（7/8 より前の日を、1 日に数回の取得で古い日へ順に足しています）。'), card());
+  assert.ok(
+    card().includes('集計の途中です（7/8 より前の日を、1 日に数回の取得で古い日へ順に足しています）。'),
+    card()
+  );
   // 埋まった（窓の始めから 3 日未満の遅れは「途中」としない）
   ctx._racerStatsView = view({ from: '20260102', to: '20261205', days: 338 });
   ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
@@ -438,11 +592,17 @@ t('直近 12 か月の成績: 集計した期間を出し、上流の後追い�
   assert.ok(card().includes('<span class="sec-src">確定結果・4 走</span>') && !html().includes('<b>1</b>'), card());
   ctx._racerStatsView = view({ racer_months: '<i>x</i>', from: '20260708', to: '20261205', racers: ['<x>'] });
   ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
-  assert.ok(html().includes('直近 &lt;i&gt;x&lt;/i&gt; か月の成績') && !card().includes('集計の途中'), '窓の始めが読めなければ途中と書かない');
+  assert.ok(
+    html().includes('直近 &lt;i&gt;x&lt;/i&gt; か月の成績') && !card().includes('集計の途中'),
+    '窓の始めが読めなければ途中と書かない'
+  );
 });
 t('直近 12 か月の成績: コース別成績（ファン手帳）の次、出走ログ・直近の着順の前に出す（2026-12-06）', () => {
   const { ctx, html } = pageCtx();
-  ctx._racerStatsView = { window: { racer_months: 12, from: '20260708', to: '20261205', racers: ['202601', '202612'] }, racers: { 4320: { c: { 1: [4, 3, 4, 4] } } } };
+  ctx._racerStatsView = {
+    window: { racer_months: 12, from: '20260708', to: '20261205', racers: ['202601', '202612'] },
+    racers: { 4320: { c: { 1: [4, 3, 4, 4] } } },
+  };
   ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
   const h = html();
   const iCourse = h.indexOf('コース別成績 <span');
@@ -493,7 +653,11 @@ t('定期更新: 中身が同じなら DOM を書き換えない。時間が進�
   assert.ok(cur.includes('あと 6 分'));
   ctx._renderRacerPage(null, NOW); // 明示的な描画（タブ切替など）は常に書く
   assert.strictEqual(writes, 2);
-  assert.ok(/setInterval\(function \(\) \{\s*try \{\s*if \(!document\.hidden\) _racerRerender\(\);/.test(read('src/reporting/racer_page.js')));
+  assert.ok(
+    /setInterval\(function \(\) \{\s*try \{\s*if \(!document\.hidden\) _racerRerender\(\);/.test(
+      read('src/reporting/racer_page.js')
+    )
+  );
 });
 
 section('[プロフィールの取得]');
@@ -502,7 +666,10 @@ function loaderCtx() {
   const fetched = [];
   ctx.fetch = (url) => {
     fetched.push(url);
-    return Promise.resolve({ ok: true, json: () => Promise.resolve({ updated_at: '2026-11-25T00:00:00Z', racers: { 1: { name: 'A' } } }) });
+    return Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve({ updated_at: '2026-11-25T00:00:00Z', racers: { 1: { name: 'A' } } }),
+    });
   };
   ctx._racerProfiles = undefined;
   ctx._racerProfilesReady = undefined;
@@ -559,7 +726,9 @@ t('取得に失敗しても例外を出さず、次に開いたときにやり�
 });
 t('起動時の取得 (loadDeferredData) が元の形を残し、進行中かどうかを公開する', () => {
   const app = read('assets/app.js');
-  assert.ok(/globalThis\._racerProfiles=dbData\.racers;\s*globalThis\._racerProfilesAt=dbData\.updated_at\|\|'';/.test(app));
+  assert.ok(
+    /globalThis\._racerProfiles=dbData\.racers;\s*globalThis\._racerProfilesAt=dbData\.updated_at\|\|'';/.test(app)
+  );
   assert.ok(/globalThis\._racerProfilesReady=_racerDbTask;\s*tasks\.push\(_racerDbTask\);/.test(app));
 });
 
@@ -570,8 +739,32 @@ function extData() {
     source: 'fan2610',
     term: { year: 2027, half: 1, from: '2026-05-01', to: '2026-10-31' },
     racers: {
-      4320: { b: '1985-03-30', s: 1, h: 171, bl: 'B', bp: '佐賀', ki: 95, w: [47, 22], y: [10, 2], pc: [1, 1, 2], ab: [75.0, 77.0], fl: [1, 0, 0, 0] },
-      4635: { b: '1986-01-02', s: 1, h: 165, bl: 'O', bp: '岡山', ki: 96, w: [10, 12], y: [0, 0], pc: [2, 3, 3], ab: [50.0, 52.5], fl: [0, 0, 0, 0] },
+      4320: {
+        b: '1985-03-30',
+        s: 1,
+        h: 171,
+        bl: 'B',
+        bp: '佐賀',
+        ki: 95,
+        w: [47, 22],
+        y: [10, 2],
+        pc: [1, 1, 2],
+        ab: [75.0, 77.0],
+        fl: [1, 0, 0, 0],
+      },
+      4635: {
+        b: '1986-01-02',
+        s: 1,
+        h: 165,
+        bl: 'O',
+        bp: '岡山',
+        ki: 96,
+        w: [10, 12],
+        y: [0, 0],
+        pc: [2, 3, 3],
+        ab: [50.0, 52.5],
+        fl: [0, 0, 0, 0],
+      },
     },
   };
 }
@@ -582,13 +775,63 @@ function official(over) {
       found: true,
       name: '峰 竜太',
       schedule: [
-        { from: '2026-11-20', to: '2026-11-24', sid: 8, stadium: '常滑', grade: '一般', series: '', time: '', title: '終わった節', extra: '' },
-        { from: '2026-12-06', to: '2026-12-11', sid: 7, stadium: '蒲郡', grade: 'G1', series: '', time: 'nighter', title: 'オールジャパン竹島特別', extra: '' },
-        { from: '2026-12-29', to: '2027-01-03', sid: 23, stadium: '唐津', grade: '一般', series: 'オールレディース', time: 'morning', title: '<b>唐津</b>杯', extra: '追加' },
+        {
+          from: '2026-11-20',
+          to: '2026-11-24',
+          sid: 8,
+          stadium: '常滑',
+          grade: '一般',
+          series: '',
+          time: '',
+          title: '終わった節',
+          extra: '',
+        },
+        {
+          from: '2026-12-06',
+          to: '2026-12-11',
+          sid: 7,
+          stadium: '蒲郡',
+          grade: 'G1',
+          series: '',
+          time: 'nighter',
+          title: 'オールジャパン竹島特別',
+          extra: '',
+        },
+        {
+          from: '2026-12-29',
+          to: '2027-01-03',
+          sid: 23,
+          stadium: '唐津',
+          grade: '一般',
+          series: 'オールレディース',
+          time: 'morning',
+          title: '<b>唐津</b>杯',
+          extra: '追加',
+        },
       ],
       back3: [
-        { from: '2026-11-15', to: '2026-11-20', sid: 15, stadium: '丸亀', grade: 'G1', series: '', time: 'nighter', title: '京極賞', results: '2 21322 1 [1]' },
-        { from: '2026-10-27', to: '2026-11-01', sid: 13, stadium: '尼崎', grade: 'SG', series: '', time: '', title: 'ダービー', results: '1 62351 6 22' },
+        {
+          from: '2026-11-15',
+          to: '2026-11-20',
+          sid: 15,
+          stadium: '丸亀',
+          grade: 'G1',
+          series: '',
+          time: 'nighter',
+          title: '京極賞',
+          results: '2 21322 1 [1]',
+        },
+        {
+          from: '2026-10-27',
+          to: '2026-11-01',
+          sid: 13,
+          stadium: '尼崎',
+          grade: 'SG',
+          series: '',
+          time: '',
+          title: 'ダービー',
+          results: '1 62351 6 22',
+        },
       ],
       wins: [{ from: '2026-11-20', to: '2026-11-20', sid: 15, stadium: '丸亀', grade: 'G1', title: '京極賞' }],
       back3_ok: true,
@@ -616,8 +859,16 @@ t('適用開始の前は「前期級」が現在の級。級が変わる選手�
   const after = Date.parse('2027-01-01T00:00:00+09:00');
   // 4635: 名簿の級（来期）= B1(3)、前期級 = A2(2)
   assert.deepStrictEqual(J(ctx._racerClassOf('4635', P[4635], null, before)), { cls: 2, next: 3 });
-  assert.deepStrictEqual(J(ctx._racerClassOf('4635', P[4635], null, after)), { cls: 3, next: 0 }, '適用開始後は名簿の級');
-  assert.deepStrictEqual(J(ctx._racerClassOf('4635', P[4635], null, after - 1)), { cls: 2, next: 3 }, '12/31 23:59 (JST) まで');
+  assert.deepStrictEqual(
+    J(ctx._racerClassOf('4635', P[4635], null, after)),
+    { cls: 3, next: 0 },
+    '適用開始後は名簿の級'
+  );
+  assert.deepStrictEqual(
+    J(ctx._racerClassOf('4635', P[4635], null, after - 1)),
+    { cls: 2, next: 3 },
+    '12/31 23:59 (JST) まで'
+  );
   // 4320: 変わらない
   assert.deepStrictEqual(J(ctx._racerClassOf('4320', P[4320], null, before)), { cls: 1, next: 0 });
   // 今日の出走表があれば、それが現在の級
@@ -637,7 +888,11 @@ t('検索の並び（級）は現在の級。追加項目が届いたら索引�
   // 峰重（来期 B1・現在 A2）と同じ前方一致に、B1 で勝率の高い選手を足す
   ctx._racerProfiles[4700] = { name: '峰　山　　一　郎', kana: 'ﾐﾈﾔﾏ ｲﾁﾛｳ', classNum: 3, winRate: 6.5 };
   ctx._racerProfiles = Object.assign({}, ctx._racerProfiles);
-  assert.deepStrictEqual(J(ctx._racerSearch('みね', NOW).ids), ['4320', '4700', '4635', '4237'], '追加項目なし: どちらも B1 → 勝率順');
+  assert.deepStrictEqual(
+    J(ctx._racerSearch('みね', NOW).ids),
+    ['4320', '4700', '4635', '4237'],
+    '追加項目なし: どちらも B1 → 勝率順'
+  );
   ctx._racerExt = extData();
   assert.deepStrictEqual(J(ctx._racerSearch('みね', NOW).ids), ['4320', '4635', '4700', '4237'], '現在 A2 の峰重が先');
 });
@@ -654,7 +909,10 @@ t('プロフィール: 登録期・生年月日・身長・血液型・来期の
   assert.ok(!h.includes('chip-next'), '級が変わらない選手には出さない');
   ctx._renderRacerPage({ id: '4635', from: 'top' }, NOW);
   h = html();
-  assert.ok(h.includes('<span class="cls-chip cls-2">A2</span><span class="chip chip-next">来期 B1</span>'), h.slice(0, 900));
+  assert.ok(
+    h.includes('<span class="cls-chip cls-2">A2</span><span class="chip chip-next">来期 B1</span>'),
+    h.slice(0, 900)
+  );
   assert.ok(h.includes('40歳（1986/1/2 生） / 165cm / 53kg / O型 / 岡山出身'), '出走の無い選手の出身地は追加項目から');
 });
 t('成績: 算出期間・1 着 / 2 着・優出 / 優勝・能力指数・F・級の推移', () => {
@@ -670,7 +928,9 @@ t('成績: 算出期間・1 着 / 2 着・優出 / 優勝・能力指数・F・�
   // 出走の無い選手（タイルの下にも出す）。F / L が 0 なら行を出さない
   ctx._renderRacerPage({ id: '4635', from: 'top' }, NOW);
   h = html();
-  assert.ok(h.includes('<div><b>5.34</b><span>勝率</span></div>') && h.includes('1着 10 回・2着 12 回 ／ 優出 0 回・優勝 0 回'));
+  assert.ok(
+    h.includes('<div><b>5.34</b><span>勝率</span></div>') && h.includes('1着 10 回・2着 12 回 ／ 優出 0 回・優勝 0 回')
+  );
   assert.ok(h.includes('級の推移: B1 → B1 → A2 → B1（2027年前期）') && !h.includes('（この期間）'));
   // 追加項目が無ければ従来どおり 1 行
   ctx._racerExt = { racers: {}, term: null };
@@ -691,14 +951,26 @@ t('出場予定: 終わった節は出さない。グレード・時間帯・シ
   assert.strictEqual(sched.split('class="sr-row"').length - 1, 2, sched);
   assert.ok(!sched.includes('終わった節'));
   assert.ok(sched.includes('<span class="sr-date">12/6(日)〜<br>12/11(金)</span><b class="sr-place">蒲郡</b>'));
-  assert.ok(sched.includes('<span class="gr gr-g1">G1</span>オールジャパン竹島特別 <span class="fav-note">ナイター</span>'));
+  assert.ok(
+    sched.includes('<span class="gr gr-g1">G1</span>オールジャパン竹島特別 <span class="fav-note">ナイター</span>')
+  );
   assert.ok(sched.includes('12/29(火)〜<br>1/3(日)'), '年またぎ');
   assert.ok(sched.includes('&lt;b&gt;唐津&lt;/b&gt;杯') && !sched.includes('<b>唐津</b>杯'));
   assert.ok(sched.includes('オールレディース・モーニング') && sched.includes('<span class="fav-note">追加</span>'));
   assert.ok(!/gr-[a-z0-9]+">一般/.test(sched), '一般戦に印は付けない');
   assert.ok(card.length > 0);
   // シリーズ名が大会名に入っていれば、重ねて出さない（公式の G3 オールレディースは大会名に入っている）
-  const lady = { from: '2027-01-04', to: '2027-01-09', sid: 16, stadium: '児島', grade: 'G3', series: 'オールレディース', time: '', title: 'オールレディース 第38回瀬戸の女王決定戦', extra: '' };
+  const lady = {
+    from: '2027-01-04',
+    to: '2027-01-09',
+    sid: 16,
+    stadium: '児島',
+    grade: 'G3',
+    series: 'オールレディース',
+    time: '',
+    title: 'オールレディース 第38回瀬戸の女王決定戦',
+    extra: '',
+  };
   ctx._racerOfficialOf = () => ({ data: official({ schedule: [lady] }), loading: false, failed: false });
   ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
   const s2 = html().split('今後の出場予定 <span')[1].split('<div class="card">')[0];
@@ -711,14 +983,19 @@ t('過去 3 節: 節間成績・優勝の印・直近の優勝', () => {
   ctx._renderRacerPage({ id: '4320', from: 'top' }, NOW);
   const b = html().split('過去 3 節 <span')[1].split('<div class="racer-foot">')[0];
   assert.strictEqual(b.split('class="sr-row"').length - 1, 2);
-  assert.ok(b.includes('<span class="sr-res">2 21322 1 <b class="res-1">[1]</b> <span class="sr-won">優勝</span></span>'), b);
+  assert.ok(
+    b.includes('<span class="sr-res">2 21322 1 <b class="res-1">[1]</b> <span class="sr-won">優勝</span></span>'),
+    b
+  );
   assert.ok(b.includes('<span class="sr-res">1 62351 6 22</span>'), '優勝していない節に印を付けない');
   assert.ok(b.includes('<span class="gr gr-sg">SG</span>ダービー'));
   assert.ok(b.includes('直近の優勝: 2026/11/20 丸亀 <span class="gr gr-g1">G1</span>京極賞'));
   assert.ok(html().includes('公式サイト（出場予定・過去 3 節）'), '出典に載せる');
   // 出場予定 → 成績 … → 過去 3 節 の順
   const h = html();
-  assert.ok(h.indexOf('本日の出走') < h.indexOf('今後の出場予定') && h.indexOf('今後の出場予定') < h.indexOf('コース別成績'));
+  assert.ok(
+    h.indexOf('本日の出走') < h.indexOf('今後の出場予定') && h.indexOf('今後の出場予定') < h.indexOf('コース別成績')
+  );
   assert.ok(h.indexOf('直近 20 走の着順') < h.indexOf('過去 3 節 <span'));
 });
 t('取得中 / 失敗 / 公式に選手ページが無い / 予定なし / 過去 3 節だけ失敗', () => {
@@ -731,7 +1008,11 @@ t('取得中 / 失敗 / 公式に選手ページが無い / 予定なし / 過�
   let h = show({ data: null, loading: true, failed: false });
   assert.ok(h.includes('今後の出場予定') && h.includes('公式サイトから取得中…') && !h.includes('過去 3 節'));
   h = show({ data: null, loading: false, failed: true });
-  assert.ok(h.includes('取得できませんでした') && h.includes('下のリンクから公式サイトで確認できます') && !h.includes('過去 3 節'));
+  assert.ok(
+    h.includes('取得できませんでした') &&
+      h.includes('下のリンクから公式サイトで確認できます') &&
+      !h.includes('過去 3 節')
+  );
   assert.ok(!h.includes('公式サイト（出場予定・過去 3 節）'), '出していない情報を出典に載せない');
   h = show({ data: { toban: '4320', found: false, schedule: [], back3: [], wins: [] }, loading: false, failed: false });
   assert.ok(h.includes('公式サイトにこの登録番号の選手ページがありません') && !h.includes('過去 3 節'));
@@ -773,12 +1054,21 @@ t('お気に入り一覧: 「次節」の行。まだ取っていない選手を
   };
   ctx._renderRacerPage(null, NOW);
   assert.deepStrictEqual(batch.ids, ['4320', '4635']);
-  assert.ok(html().includes('<div class="racer-li-next" data-racer-next="4320">次節 12/6〜12/11 蒲郡 G1</div>'), html().slice(0, 1500));
+  assert.ok(
+    html().includes('<div class="racer-li-next" data-racer-next="4320">次節 12/6〜12/11 蒲郡 G1</div>'),
+    html().slice(0, 1500)
+  );
   assert.ok(html().includes('<div class="racer-li-next" data-racer-next="4635"></div>'));
   // 届いた行だけ書き換える
   const el = { innerHTML: '' };
   ctx.document.querySelectorAll = (sel) => (sel === '[data-racer-next="4635"]' ? [el] : []);
-  state[4635] = { data: official({ schedule: [{ from: '2026-12-10', to: '2026-12-15', stadium: '大村', grade: '一般', title: 'x' }] }), loading: false, failed: false };
+  state[4635] = {
+    data: official({
+      schedule: [{ from: '2026-12-10', to: '2026-12-15', stadium: '大村', grade: '一般', title: 'x' }],
+    }),
+    loading: false,
+    failed: false,
+  };
   batch.onEach('4635', NOW); // 実行時は時刻なし（＝いま）で呼ばれる
   assert.strictEqual(el.innerHTML, '次節 12/10〜12/15 大村');
   // 本日の出走タブ・検索では取りに行かない
@@ -797,7 +1087,11 @@ t('年齢: 出走表 > 生年月日から計算（誕生日の前後で変わる
   ctx._racerProfiles[4635].age = 40;
   assert.strictEqual(age('4635', at('2026-11-25T14:45:00+09:00')), '40');
   assert.strictEqual(age('4635', at('2027-01-01T23:59:00+09:00')), '40', '誕生日の前日');
-  assert.strictEqual(age('4635', at('2027-01-02T00:10:00+09:00')), '41', '誕生日（JST）に 1 歳増える。名簿の 40 のままにしない');
+  assert.strictEqual(
+    age('4635', at('2027-01-02T00:10:00+09:00')),
+    '41',
+    '誕生日（JST）に 1 歳増える。名簿の 40 のままにしない'
+  );
   // 生年月日が無ければ名簿の年齢
   delete ctx._racerExt.racers[4635].b;
   assert.strictEqual(age('4635', at('2027-01-02T00:10:00+09:00')), '40');
@@ -841,31 +1135,59 @@ t('壊れた応答・想定外の値でも落ちず、HTML をそのまま入れ
   const evil = '<img src=x onerror=alert(1)>';
   const st = {
     data: {
-      toban: '4320', found: true,
+      toban: '4320',
+      found: true,
       schedule: [
-        null, 'x', 7,
-        { from: '2026-12-06', to: '2026-12-11', stadium: evil, grade: 'constructor', series: evil, time: 'constructor', title: evil, extra: evil },
+        null,
+        'x',
+        7,
+        {
+          from: '2026-12-06',
+          to: '2026-12-11',
+          stadium: evil,
+          grade: 'constructor',
+          series: evil,
+          time: 'constructor',
+          title: evil,
+          extra: evil,
+        },
         { from: evil, to: '2099-01-01', stadium: '蒲郡', grade: evil, time: evil, title: 't' },
       ],
       back3: { not: 'an array' },
       wins: [null, { from: '2026-11-20', stadium: evil, grade: '__proto__', title: evil }],
     },
-    loading: false, failed: false,
+    loading: false,
+    failed: false,
   };
   ctx._racerOfficialOf = () => st;
   ctx._racerExt = extData();
   ctx._racerExt.term.year = evil;
   // 形は合っているが中身が文字列（HTML）: 数値は数値として出し、文字列は escape する
-  Object.assign(ctx._racerExt.racers[4320], { w: [evil, 1], y: [evil, evil], ab: [evil, evil], fl: [1, evil], pc: [evil, 'constructor', 2], ki: evil, b: evil, h: evil, bl: evil, bp: evil });
+  Object.assign(ctx._racerExt.racers[4320], {
+    w: [evil, 1],
+    y: [evil, evil],
+    ab: [evil, evil],
+    fl: [1, evil],
+    pc: [evil, 'constructor', 2],
+    ki: evil,
+    b: evil,
+    h: evil,
+    bl: evil,
+    bp: evil,
+  });
   let h = '';
-  assert.doesNotThrow(() => { h = ctx._racerDetailHtml('4320', 'list', NOW); });
+  assert.doesNotThrow(() => {
+    h = ctx._racerDetailHtml('4320', 'list', NOW);
+  });
   assert.ok(!h.includes('<img src=x'), 'HTML がそのまま入っている');
   assert.ok(!/function Object|native code/.test(h), 'Object の既定の項目を拾っている');
   assert.ok(h.includes('今後の出場予定') && h.includes('&lt;img src=x onerror=alert(1)&gt;'));
   assert.ok(h.includes('1着 - 回・2着 1 回 ／ 優出 - 回・優勝 - 回'), '数値でない回数は - にする');
   // 形そのものが違う（配列のはずが文字列・数値）
   Object.assign(ctx._racerExt.racers[4320], { w: 'x', y: 5, ab: 'x', fl: 'x', pc: 'x' });
-  assert.doesNotThrow(() => { h = ctx._racerDetailHtml('4320', 'list', NOW); });
+  assert.doesNotThrow(() => {
+    h = ctx._racerDetailHtml('4320', 'list', NOW);
+  });
   assert.ok(!h.includes('<img src=x') && !h.includes('undefined'));
   // 一覧の「次節」も同じ
   const line = ctx._racerNextLine('4320', NOW);
@@ -901,13 +1223,22 @@ function officialCtx() {
 t('公式: 取得中は重ねて取らない。成功は 30 分、失敗は 3 分は取り直さない', async () => {
   const { ctx, calls, settle, ok } = officialCtx();
   const done = [];
-  assert.strictEqual(ctx._loadRacerOfficial('4320', (id) => done.push(id)), true);
-  assert.strictEqual(ctx._loadRacerOfficial('4320', (id) => done.push(id)), false, '取得中');
+  assert.strictEqual(
+    ctx._loadRacerOfficial('4320', (id) => done.push(id)),
+    true
+  );
+  assert.strictEqual(
+    ctx._loadRacerOfficial('4320', (id) => done.push(id)),
+    false,
+    '取得中'
+  );
   // 取得中は、時間がたっても・端末の時計が戻っても重ねて取らない（応答が遅いだけで 2 本目を投げない）
   assert.strictEqual(ctx._loadRacerOfficial('4320', null, Date.now() + 31 * 60000), false, '取得中（31 分後）');
   assert.strictEqual(ctx._loadRacerOfficial('4320', null, Date.now() - 60000), false, '取得中（時計が戻った）');
   assert.strictEqual(calls.length, 1);
-  assert.ok(/\/racer-proxy\?toban=4320$/.test(calls[0].url) && calls[0].url.indexOf('https://boatrace-scrape-trigger') === 0);
+  assert.ok(
+    /\/racer-proxy\?toban=4320$/.test(calls[0].url) && calls[0].url.indexOf('https://boatrace-scrape-trigger') === 0
+  );
   assert.strictEqual(J(ctx._racerOfficialOf('4320')).loading, true);
   await settle(ok(official()));
   assert.deepStrictEqual(done, ['4320']);
@@ -970,7 +1301,8 @@ t('公式（一覧用）: 過去 3 節が欠けた結果は取り直さない（
 });
 t('公式: HTTP エラー・エラー応答・形の違う応答は失敗として扱う。番号が不正なら取りに行かない', async () => {
   const { ctx, calls, settle, ok } = officialCtx();
-  for (const bad of ['', 'abc', '123', '123456', null]) assert.strictEqual(ctx._loadRacerOfficial(bad), false, String(bad));
+  for (const bad of ['', 'abc', '123', '123456', null])
+    assert.strictEqual(ctx._loadRacerOfficial(bad), false, String(bad));
   assert.strictEqual(calls.length, 0);
   ctx._loadRacerOfficial('5001');
   await settle((x) => x.resolve({ ok: false, status: 502 }));
@@ -981,7 +1313,10 @@ t('公式: HTTP エラー・エラー応答・形の違う応答は失敗とし�
   // 存在しない選手（found: false）は「取れた」扱い（30 分は取り直さない）
   ctx._loadRacerOfficial('9999');
   await settle(ok({ toban: '9999', found: false, schedule: [], back3: [], wins: [] }));
-  assert.deepStrictEqual([ctx._racerOfficialOf('9999').failed, ctx._racerOfficialOf('9999').data.found], [false, false]);
+  assert.deepStrictEqual(
+    [ctx._racerOfficialOf('9999').failed, ctx._racerOfficialOf('9999').data.found],
+    [false, false]
+  );
   ctx._loadRacerOfficial('5003');
   await settle(ok({ hello: 1 }));
   assert.deepStrictEqual([ctx._racerOfficialOf('5003').failed, ctx._racerOfficialOf('5003').data], [true, null]);
@@ -1103,7 +1438,10 @@ t('追加項目のデータ: 名簿と同じ選手を持ち、起動時に読む
   for (const k of ['b', 's', 'h', 'bl', 'ki', 'w', 'y', 'pc', 'fl']) assert.ok(k in sample, k);
   const any = db.racers[Object.keys(db.racers)[0]];
   assert.ok(!('ki' in any) && !('b' in any), 'racerDB.json には混ぜない');
-  assert.ok(!/racer_ext\.json/.test(read('assets/app-critical.js')) && !/racer_ext\.json/.test(read('assets/app-rest.js')), '起動時には読まない');
+  assert.ok(
+    !/racer_ext\.json/.test(read('assets/app-critical.js')) && !/racer_ext\.json/.test(read('assets/app-rest.js')),
+    '起動時には読まない'
+  );
 });
 
 section('[配線]');
@@ -1121,10 +1459,12 @@ t('選手ページは専用 chunk（rest には入れない）。お気に入り
 });
 t('chunk の読込（detail と一緒）・オフライン用キャッシュ・版数の計算に入っている', () => {
   const router = read('src/reporting/page_router.js');
-  assert.ok(/Promise\.all\(\[_ensureRaceDetailChunk\(\), _loadChunk\('racer', 'app-rest-racer\.min\.js'\)\]\)/.test(router));
+  assert.ok(
+    /Promise\.all\(\[_ensureRaceDetailChunk\(\), _loadChunk\('racer', 'app-rest-racer\.min\.js'\)\]\)/.test(router)
+  );
   assert.ok(read('sw.js').includes("'./assets/app-rest-racer.min.js'"));
   const build = read('build/build.mjs');
-  assert.ok(/Buffer\.concat\(\[criticalBuf, restBuf, restStatsBuf, restDetailBuf, restRacerBuf\]\)/.test(build));
+  assert.ok(/Buffer\.concat\(\[criticalBuf, restBuf, restStatsBuf, restDetailBuf, restRacerBuf[,\]]/.test(build));
   assert.ok(fs.existsSync(path.join(ROOT, 'assets/app-rest-racer.min.js')));
 });
 t('写真の読込失敗と検索入力は入れ物で受ける（CSP: inline handler を使わない）', () => {

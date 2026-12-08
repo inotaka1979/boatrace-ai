@@ -10773,6 +10773,9 @@ function updateDBFromResults(resultsJson, programsJson){
     for(var rn in races){
       var race=races[rn];
       if(!race||!race.isFinished||!race.results||!race.results.length) continue;
+      // 2026-12-08: そろった結果だけを入れる（途中の結果 = 着順が 1〜2 艇で印を付けると、そろった結果が入らず、
+      //   そのレースの締切の予想の確定 (_lockDeadlinePredictions) も止まる）
+      if(typeof _resultReady === 'function' && !_resultReady(race)) continue;
       // 2026-12-08: 印はそのレースの日付で付ける（buildInitialDB が過去 14 日の結果を「今日」の印で覚えると、
       //   同じ場・R の今日の結果が「適用済み」に見えて入らなかった）
       var _appKey = (String(race.race_date || '').replace(/-/g,'') || _dayKey) + '_' + sid + '_' + rn;
@@ -12713,6 +12716,9 @@ function rebuildDB(){
     localStorage.removeItem('boatrace_racerDB');
     localStorage.removeItem('boatrace_stadiumDB');
     localStorage.removeItem('boatrace_pairwiseDB');
+    // 2026-12-08: 「入れ済み」の印も消す（残すと、作り直した DB に今日の結果・展示が入らない）
+    localStorage.removeItem('boatrace_db_applied');
+    localStorage.removeItem('boatrace_learn_applied');
     location.reload();
   }
 }
