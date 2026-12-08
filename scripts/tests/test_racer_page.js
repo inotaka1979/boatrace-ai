@@ -1124,7 +1124,7 @@ t('chunk の読込（detail と一緒）・オフライン用キャッシュ・�
   assert.ok(/Promise\.all\(\[_ensureRaceDetailChunk\(\), _loadChunk\('racer', 'app-rest-racer\.min\.js'\)\]\)/.test(router));
   assert.ok(read('sw.js').includes("'./assets/app-rest-racer.min.js'"));
   const build = read('build/build.mjs');
-  assert.ok(/Buffer\.concat\(\[criticalBuf, restBuf, restStatsBuf, restDetailBuf, restRacerBuf\]\)/.test(build));
+  assert.ok(/Buffer\.concat\(\[criticalBuf, restBuf, restStatsBuf, restDetailBuf, restRacerBuf[,\]]/.test(build));
   assert.ok(fs.existsSync(path.join(ROOT, 'assets/app-rest-racer.min.js')));
 });
 t('写真の読込失敗と検索入力は入れ物で受ける（CSP: inline handler を使わない）', () => {

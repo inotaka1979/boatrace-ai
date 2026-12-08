@@ -19,7 +19,8 @@ function _renderTopSummary() {
   var sumDiv = document.getElementById('topSummary');
   if (!sumDiv) return;
   var acc = getAccuracy();
-  var wait = !acc.total && !globalThis._histReady;
+  // 2026-12-08: 結果の後に作った予想だけの日も、数えた結果（0 件）を出す（数えない件数は下に出す）
+  var wait = !acc.total && !acc.backfilled && !globalThis._histReady;
   // eslint-disable-next-line no-restricted-syntax -- B-05: 補間は集計数値のみ
   sumDiv.innerHTML =
     '<div class="summary-bar">' +
@@ -41,9 +42,9 @@ function _renderTopSummary() {
     '</div><div class="s-label">回収率</div></div>' +
     '</div>' +
     (acc.backfilled > 0
-      ? '<div class="c-dim" style="font-size:12px;text-align:center;margin-top:2px">うち ' +
+      ? '<div class="c-dim" style="font-size:12px;text-align:center;margin-top:2px">結果の後に作った予想 ' +
         acc.backfilled +
-        ' 件はレース確定後に生成した予想（実際より良く出ます）</div>'
+        ' 件は数えていません</div>'
       : '');
 }
 
@@ -265,8 +266,8 @@ function openStadium(sid) {
   });
 
   // FIX: history を 1 回だけ read して loop 内で reuse (per-race lookup は配列走査)
-  var _historyForLoop = typeof safeParse === 'function' ? safeParse('boatrace_history', []) : [];
-  var _todayForLoop = typeof todayStr === 'function' ? todayStr() : '';
+  // 2026-12-08: 結果の行の判定に使う履歴（1 回読む。_listResultJudge が、この描画の中で保存した分を読み直す）
+  var _hctx = { h: typeof safeParse === 'function' ? safeParse('boatrace_history', []) : [], d: todayStr() };
   var _sidNum = parseInt(sid);
 
   var html = '<table class="race-table">';
@@ -392,54 +393,40 @@ function openStadium(sid) {
       //   isFinished=true でも result が部分的なケースで places[2] undefined →
       //   openStadium silent halt → 場が開けなくなる事故 (蒲郡 / 若松等で実機発生)
       var _rawResults = res && Array.isArray(res.results) ? res.results : [];
+      // 2026-12-08: 着順は 1〜6 だけ（7 以上は失格・欠場などの印）。完走が 2 艇のレースも、結果がそろっていれば出す
       var places = _rawResults
         .filter(function (x) {
-          return x && Number.isFinite(x.place) && x.racer_boat_number;
+          return x && Number.isFinite(x.place) && x.place >= 1 && x.place <= 6 && x.racer_boat_number;
         })
         .sort(function (a, b) {
           return a.place - b.place;
         })
         .slice(0, 3);
-      if (places.length < 3) return; // 結果不完全: result 行 skip (pred 行は既に出力済)
-      var actualCombo =
-        places[0].racer_boat_number + '-' + places[1].racer_boat_number + '-' + places[2].racer_boat_number;
-      // FIX: 保存済 history entry の trifecta_bets を優先 lookup。
-      //   live pred.trifecta は 設定変更 / DB 更新で picks が変動するため、
-      //   成績タブのサマリ (entry.trifecta_hit ベース) と数値が乖離する。
-      //   保存済 entry が無い or actual 未確定なら live にフォールバック。
-      // 2026-12-08: 履歴の stadium / race は数（savePrediction が parseInt する）で、ここの sid
-      //   (data-arg-sid) と rn (Object.keys) は文字列。=== のままだと一度も見つからず、締切の後に
-      //   計算し直した今の予想で判定していた（成績の 3 連単の的中数とずれる）。savePrediction と同じく
-      //   数にそろえて、最初に見つかった行を使う（結果もその行に付く）。
-      var hit;
-      var _saved = null;
-      for (var _hi = 0; _hi < _historyForLoop.length; _hi++) {
-        var _e = _historyForLoop[_hi];
-        if (_e && _e.date === _todayForLoop && parseInt(_e.stadium) === _sidNum && parseInt(_e.race) === parseInt(rn)) {
-          _saved = _e;
-          break;
-        }
-      }
-      if (_saved && Array.isArray(_saved.trifecta_bets)) {
-        hit = _saved.trifecta_bets.indexOf(actualCombo) >= 0;
-      } else {
-        hit = pred.trifecta.some(function (t) {
-          return t.combo === actualCombo;
-        });
-      }
+      if (places.length < 3 && !(typeof _resultReady === 'function' && _resultReady(res))) return; // 結果不完全: result 行 skip
+      // 2026-12-08: 的中は、記録した予想（締切の時点の買い目）を、成績と同じ判定で決める（rest: _listResultJudge。
+      //   同着・失格・結果の訂正も同じ扱い）。記録の無いレース（集計の読み込み前で、まだ保存していない）・rest がまだ無い時は、
+      //   成績に数えていないので 的中 / × を出さない（hit = null）。結果の後に作った予想 (backfilled) は「参考」。
+      var _j = typeof _listResultJudge === 'function' ? _listResultJudge(_hctx, _sidNum, rn, res) : null;
+      var hit = _j ? _j.hit : null;
+      var _ref = !!(_j && _j.ref);
       html +=
         '<tr data-action="openRace" data-arg-sid="' +
         sid +
         '" data-arg-rn="' +
         rn +
-        '" style="background:' +
-        (hit ? '#E8F5E9' : '#FFEBEE') +
-        '">';
-      html += '<td class="race-result-cell ' + (hit ? 'hit' : 'miss') + '">' + (hit ? '的中' : '×') + '</td>';
+        '"' +
+        (hit == null ? '' : ' style="background:' + (hit ? '#E8F5E9' : '#FFEBEE') + '"') +
+        '>';
+      html +=
+        '<td class="race-result-cell' +
+        (hit == null ? '' : hit ? ' hit' : ' miss') +
+        '">' +
+        (hit == null ? (_ref ? '参考' : '確定') : hit ? '的中' : '×') +
+        '</td>';
       for (var bn2 = 1; bn2 <= 6; bn2++) {
         var placeNum = null;
-        places.forEach(function (p, pi) {
-          if (p && p.racer_boat_number === bn2) placeNum = pi + 1;
+        places.forEach(function (p) {
+          if (p && p.racer_boat_number === bn2) placeNum = p.place; // 同着は同じ着順
         });
         html += '<td class="race-result-cell">' + (placeNum ? placeNum + '着' : '') + '</td>';
       }

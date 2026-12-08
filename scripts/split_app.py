@@ -143,6 +143,10 @@ REST_ANCHORS = {
     #   rest 固定。呼出側は typeof guard 付きで、未 load 時は従来の全置換に degrade する
     #   （初回ロードは previewData が null なので失うものが無く無害）。
     '_mergePreviewIndex', '_previewRichness',
+    # 2026-12-08: 同じレースの行を 1 つにする（getAccuracy は typeof で呼ぶ）・版の入れ替え（_setupServiceWorker は
+    #   typeof で呼ぶ）・更新の知らせ。どれも起動の描画には要らない（critical 予算）。
+    '_dedupHistory', '_pageVer', '_swAskVer', '_swWireUpdates', '_swWireController', 'showUpdateToast',
+    '_listResultJudge',
 }
 
 
@@ -168,7 +172,6 @@ CRITICAL_SEEDS = [
     '_runIdleTask', '_yieldToMain', '_setupServiceWorker',
     '_setupStadiumDelegation',
     '_renderFreshness', '_noteUpdatedAt', 'setManagedInterval',
-    'showUpdateToast',
     'jstYmd', 'getJSTDate', 'todayStr', 'formatDate',
     'escText', 'sleep', 'cacheKey', 'pf',
     'fetchWithFallback',

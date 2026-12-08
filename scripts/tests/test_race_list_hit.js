@@ -149,9 +149,12 @@ function setup(opt) {
   return c;
 }
 
+// 結果の行（的中 / × の行は背景色あり。記録の無い・参考の行は背景色なし）
 const listRow = (c, rno) => {
   const m = new RegExp(
-    '<tr data-action="openRace" data-arg-sid="\\d+" data-arg-rn="' + rno + '" style="background:[^"]*">(.*?)</tr>'
+    '<tr data-action="openRace" data-arg-sid="\\d+" data-arg-rn="' +
+      rno +
+      '"(?: style="background:[^"]*")?>(<td class="race-result-cell[^"]*">.*?)</tr>'
   ).exec(c._els.racesList.innerHTML);
   return m ? m[1] : null;
 };
@@ -162,7 +165,11 @@ const hitOf = (c, rno) => {
     ? '的中'
     : /class="race-result-cell miss">×</.test(row)
       ? '×'
-      : '?';
+      : /class="race-result-cell">参考</.test(row)
+        ? '参考'
+        : /class="race-result-cell">確定</.test(row)
+          ? '確定'
+          : '?';
 };
 
 t('前提: 履歴の stadium / race は数で、成績の 3 連単の的中は 2R だけ', () => {
@@ -254,14 +261,32 @@ t('別の日・別の場の履歴は使わない（今日のその場のその R
   assert.strictEqual(hitOf(c, 1), '×');
 });
 
-t('保存した予想が無いレース（まだ履歴に無い）は、今の予想で判定する（一覧を開いた時に保存する予想と同じ）', () => {
+t(
+  '記録の無いレース（結果の後に初めて開いた）は、結果の後に作った予想として保存し、一覧は「参考」・成績には数えない',
+  () => {
+    const c = setup({ noLocked: true, history: false });
+    c.openStadium('3');
+    assert.deepStrictEqual([hitOf(c, 1), hitOf(c, 2), hitOf(c, 3)], ['参考', '参考', '参考']);
+    // 一覧を開いた時に、確定後の予想（backfilled）として保存される。成績の数字には入れず、入れなかった件数を出す
+    const s = c.calcTodayStats();
+    assert.strictEqual(s.total, 0);
+    assert.strictEqual(s.tri.hits, 0);
+    assert.strictEqual(s.stadiumStats[3], undefined);
+    assert.strictEqual(s.backfilled, 3);
+    const a = c.getAccuracy();
+    assert.strictEqual(a.total, 0);
+    assert.strictEqual(a.backfilled, 3);
+  }
+);
+
+t('集計の読み込みが終わる前（予想を保存しない間）は、一覧に 的中 / × を出さない（成績に数えていない）', () => {
   const c = setup({ noLocked: true, history: false });
+  c._formTried = false;
+  c.predictRace = (sid, rno) =>
+    Object.assign(predOf([1, 2, 3, 4, 5, 6], LIVE[Number(rno)] || ['1-2-3']), { formOk: false });
   c.openStadium('3');
-  assert.deepStrictEqual([hitOf(c, 1), hitOf(c, 2), hitOf(c, 3)], ['的中', '×', '×']);
-  // 一覧を開いた時に、確定後の予想（backfilled）として保存され、成績もその買い目で数える
-  const s = c.calcTodayStats();
-  assert.strictEqual(s.stadiumStats[3].hit3, 1);
-  assert.strictEqual(s.backfilled, 3);
+  assert.deepStrictEqual([hitOf(c, 1), hitOf(c, 2), hitOf(c, 3)], ['確定', '確定', '確定']);
+  assert.strictEqual(JSON.parse(c.localStorage.getItem('boatrace_history') || '[]').length, 0);
 });
 
 console.log(`\n=== Result: ${pass} passed, ${fail} failed ===`);

@@ -49,6 +49,26 @@ function t(name, fn){
 }
 
 console.log('[predictEntryCourses]');
+// 2026-12-08: 当日の結果を学ぶのは、そろった結果（確定・1〜3 着の艇が分かる）を 1 レース 1 回だけ（_learnOnce）。
+//   ここの作り物の結果を、その形にそろえる: 確定の印・艇番を付け、着順が 3 艇に満たなければ、集計の外の艇
+//   （racer_number 0 = 学ばない）で埋める。テストごとに「学び済み」の印も消す（同じ場・R を使い回すため）。
+function _complete(rs) {
+  const out = rs.map((r, i) => Object.assign({ racer_boat_number: i + 1 }, r));
+  const placed = new Set(out.filter((r) => Number.isFinite(r.place) && r.place >= 1 && r.place <= 6).map((r) => r.place));
+  let boat = out.length + 1;
+  for (let p = 1; p <= 6 && placed.size < 3; p++) {
+    if (placed.has(p)) continue;
+    out.push({ racer_number: 0, racer_boat_number: boat++, place: p });
+    placed.add(p);
+  }
+  return { isFinished: true, results: out };
+}
+function _prepLearn(ctx, results) {
+  ctx._learnApplied = {};
+  for (const sid of Object.keys(results))
+    for (const rn of Object.keys(results[sid])) results[sid][rn] = _complete(results[sid][rn].results);
+  return results;
+}
 t('枠通り進入が最頻 (デフォルト)', () => {
   const boats = [
     {racer_boat_number:1, racer_number:0},
@@ -115,7 +135,7 @@ t('結果から個人パターン蓄積', () => {
       }
     }
   };
-  ctx.learnEntryPatternFromResults(results);
+  ctx.learnEntryPatternFromResults(_prepLearn(ctx, results));
   const ep = ctx.racerDB[6001].entryPattern;
   assert.ok(ep);
   assert.ok(ep.byBoat['4']);

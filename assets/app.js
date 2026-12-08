@@ -1849,6 +1849,10 @@ function _mergeResultIndex(oldIdx, newIdx){
       var o=st[rn];
       if(!o) continue;
       var n=newIdx[sid]&&newIdx[sid][rn];
+      // 2026-12-08: 日付の違う行（日付が変わった後に残っている前の日の確定・中止）は引き継がない。引き継ぐと、まだ走って
+      //   いない今日のレースが「確定」に見え（一覧の 的中 / ×）、締切前の保存も止まり、前の日の払戻が今日の行に混ざる。
+      var od=String(o.race_date||'').replace(/-/g,''), nd=n?String(n.race_date||'').replace(/-/g,''):'';
+      if(n && (od && nd ? od!==nd : (od && today && od!==today))) continue;
       if(n){
         if(o.isCancelled && !n.isFinished && !n.isCancelled){
           newIdx[sid][rn]=o;   // 中止を未確定で上書きしない
@@ -1874,6 +1878,8 @@ async function _applyResultsRaw(rawR){
   resultData=_mergeResultIndex(resultData,indexResults(rawR));
   _noteUpdatedAt(rawR.updated_at);
   _noteTodayDataFromRaw(rawR,'results');
+  // 2026-12-08: 結果を端末の集計に入れる前に、締切を過ぎたレースの予想を締切の時点の情報で確定させる
+  await _lockDeadlinePredictions();
   // 2026-11-20: 学習を DB 更新より先に行う。逆順だと学習時の特徴量（コース別成績・直近フォーム等）に
   //   当該レース自身の着順が入る（リーク）。learnFromResults は DB 適用済みのレースを学習しない。
   await learnFromResults();
@@ -1912,6 +1918,9 @@ function _loadResultLive(sid,rno){
         if(!resultData) resultData={};
         if(!resultData[sid]) resultData[sid]={};
         var prev=resultData[sid][rno];
+        // 2026-12-08: 前の日の行（日付が変わった後に残っている分）とは混ぜない（払戻が混ざる）
+        var _pdt=prev?String(prev.race_date||'').replace(/-/g,''):'', _rdt=String(rr.race_date||'').replace(/-/g,'');
+        if(_pdt && _rdt && _pdt!==_rdt) prev=null;
         var beforeFin=!!(prev&&prev.isFinished);
         var beforePay=!!(prev&&prev.refund&&Array.isArray(prev.refund.trifecta)&&prev.refund.trifecta.length>0);
         resultData[sid][rno]=_mergeResultEntry(prev, rr);
@@ -1919,14 +1928,18 @@ function _loadResultLive(sid,rno){
         var afterPay=!!(cur.refund&&Array.isArray(cur.refund.trifecta)&&cur.refund.trifecta.length>0);
         // 着順は出たが払戻(3連単/2連単)が未掲載 → ガード解除して後の sweep で取り直す
         if(_isResultIncomplete(cur)) _retry();
-        try{ if(programData && typeof updateDBFromResults==='function') updateDBFromResults(resultData, programData); }catch(e){}
-        try{ if(typeof updateHistoryWithResults==='function') updateHistoryWithResults(); }catch(e){}
-        // 実際に改善した時(新規確定 or 払戻新着)だけ閲覧中レースを再描画
         var improved=(cur.isFinished&&!beforeFin)||(afterPay&&!beforePay);
-        if(improved) _dRev++;   // 一覧/トップは 90 秒 poll 側で再描画される
-        if(improved && String(currentStadium)===String(sid)&&String(currentRace)===String(rno)&&typeof openRace==='function'){
-          openRace(sid,rno);
-        }
+        // 2026-12-08: 結果を端末の集計に入れる前に、締切を過ぎたレースの予想を確定させる（_lockDeadlinePredictions）
+        var _lk = (typeof _lockDeadlinePredictions==='function') ? _lockDeadlinePredictions() : null;
+        return Promise.resolve(_lk).then(function(){
+          try{ if(programData && typeof updateDBFromResults==='function') updateDBFromResults(resultData, programData); }catch(e){}
+          try{ if(typeof updateHistoryWithResults==='function') updateHistoryWithResults(); }catch(e){}
+          // 実際に改善した時(新規確定 or 払戻新着)だけ閲覧中レースを再描画
+          if(improved) _dRev++;   // 一覧/トップは 90 秒 poll 側で再描画される
+          if(improved && String(currentStadium)===String(sid)&&String(currentRace)===String(rno)&&typeof openRace==='function'){
+            openRace(sid,rno);
+          }
+        });
       }).catch(function(){ _retry(); });
   }catch(e){}
 }
@@ -2577,6 +2590,8 @@ async function forceRefresh(){
       if(k && k.indexOf('bc_')===0) bcKeys.push(k);
     }
     bcKeys.forEach(function(k){ try{ localStorage.removeItem(k); }catch(_){} });
+    // 2026-12-08: 新しい版のアプリが出ていないかも確かめる（出ていれば入れ替えて読み直す。controllerchange）
+    try{ navigator.serviceWorker.getRegistration().then(function(r){ if(r) return r.update(); }).catch(function(){}); }catch(_){}
 
     // 3) Open API + 自前 data/* を再取得
     var t = Date.now();
@@ -4437,7 +4452,7 @@ function pf(v){return parseFloat(v)||0}
       cutoff = d;
     }
     history.forEach(function(h) {
-      if (!h.actual) return;
+      if (!h || !Array.isArray(h.actual) || !h.actual.length || h.backfilled) return;
       if (cutoff) {
         const hd = _btParseDate(h.date);
         if (!hd || hd < cutoff) return;
@@ -4697,6 +4712,8 @@ function runBacktest(){
     bankroll: parseInt(document.getElementById('btBankroll').value, 10),
     stakePerBet: 100,
   };
+  // 2026-12-08: 成績と同じく、同じレースの行は 1 つにしてから数える
+  if(typeof _dedupHistory==='function') _dedupHistory();
   var history = safeParse('boatrace_history', []);
 
   setTimeout(function(){
@@ -5480,6 +5497,29 @@ function pairwiseScore(rid, sid, opponentRids){
 }
 
 // 節間調整 / 対戦相性データを results から学習
+// 2026-12-08: 端末の学習を 1 レースにつき 1 回だけにする印。対戦成績・進入・ST の学習は、起動のたびに、その日の
+//   結果・展示を全部足し直していた（同じレースを何度も数える。CLAUDE.md §7 の「画面を更新するたびに数え直す」）。
+//   種類 (kind) ごとに「日付_場_R」を覚える。古い印から捨てる（L2_KEY_LIMIT）。
+function _learnOnce(kind, date, sid, rn){
+  var all = globalThis._learnApplied;
+  if(!all) all = globalThis._learnApplied = _bootParseLS('boatrace_learn_applied', {});
+  if(!all[kind] || typeof all[kind] !== 'object') all[kind] = {};
+  var k = date + '_' + parseInt(sid) + '_' + parseInt(rn);
+  if(all[kind][k]) return false;
+  all[kind][k] = 1;
+  globalThis._learnAppliedDirty = true;
+  return true;
+}
+function _saveLearnOnce(){
+  if(!globalThis._learnAppliedDirty) return;
+  var all = globalThis._learnApplied || {};
+  for(var kind in all){
+    var ks = Object.keys(all[kind] || {});
+    if(ks.length > L2_KEY_LIMIT) ks.slice(0, ks.length - L2_KEY_LIMIT).forEach(function(k){ delete all[kind][k]; });
+  }
+  safeSet('boatrace_learn_applied', all);
+  globalThis._learnAppliedDirty = false;
+}
 function learnSeriesAndPairwiseFromResults(resultsJson){
   if(!resultsJson) return;
   var today = todayStr();
@@ -5488,6 +5528,9 @@ function learnSeriesAndPairwiseFromResults(resultsJson){
     for(var rn in races){
       var race = races[rn];
       if(!race || !race.results) continue;
+      // 2026-12-08: そろった結果を 1 レース 1 回だけ（_learnOnce）
+      if(!_resultReady(race)) continue;
+      if(!_learnOnce('pair', String(race.race_date || '').replace(/-/g,'') || today, sid, rn)) continue;
       var sortedRes = race.results.slice().sort(function(a,b){return a.place-b.place});
 
       // 節間追跡（個人別 — racerDB 在籍者のみ）
@@ -5538,6 +5581,7 @@ function learnSeriesAndPairwiseFromResults(resultsJson){
   }
   // 保存
   safeSet('boatrace_pairwiseDB', pairwiseDB);
+  _saveLearnOnce();
   saveDB();
 }
 
@@ -5846,11 +5890,15 @@ function getEntryDist(rid, boat, sid){
 // 進入パターンを results から学習
 function learnEntryPatternFromResults(resultsJson){
   if(!resultsJson) return;
+  var today = todayStr();
   for(var sid in resultsJson){
     var races = resultsJson[sid];
     for(var rn in races){
       var race = races[rn];
       if(!race || !race.results) continue;
+      // 2026-12-08: そろった結果を 1 レース 1 回だけ（_learnOnce）
+      if(!_resultReady(race)) continue;
+      if(!_learnOnce('entry', String(race.race_date || '').replace(/-/g,'') || today, sid, rn)) continue;
       race.results.forEach(function(r){
         var rid = r.racer_number || 0;
         var boat = r.racer_boat_number || 0;
@@ -5877,6 +5925,7 @@ function learnEntryPatternFromResults(resultsJson){
       if(sum > 0) for(var c2 in d) d[c2] = d[c2] / sum;
     }
   }
+  _saveLearnOnce();
 }
 
 // ===============================================
@@ -5964,6 +6013,12 @@ function learnRacerStFromPreviews(previewsJson, programsJson){
     });
     if(!prog) return;
     var boats = pv.boats || {};
+    // 2026-12-08: 展示が 4 艇以上届いたレースを、1 レース 1 回だけ学ぶ（_learnOnce。起動のたびに足し直していた）。
+    //   展示の前の行（展示タイムが全艇 0・ST が全艇 null）は学ばず、印も付けない（後で届いた展示を学べるように）。
+    var nEx = 0;
+    for(var bx in boats){ if(boats[bx] && pf(boats[bx].racer_exhibition_time) > 0) nEx++; }
+    if(nEx < 4) return;
+    if(!_learnOnce('st', String(pv.race_date || '').replace(/-/g,'') || todayStr(), sid, rno)) return;
     for(var bn in boats){
       var st = pf(boats[bn].racer_start_timing);
       var course = boats[bn].racer_course_number || parseInt(bn);
@@ -5971,7 +6026,7 @@ function learnRacerStFromPreviews(previewsJson, programsJson){
       var pBoat = (prog.boats || []).find(function(pb){return pb.racer_boat_number===parseInt(bn)});
       var rid = pBoat ? pBoat.racer_number : null;
       if(!rid || !course || st <= -0.5 || st >= 0.5) continue;
-      if(!racerDB[rid]) return;   // 既存選手のみ
+      if(!racerDB[rid]) continue;   // 既存選手のみ（2026-12-08: return だと、そのレースの残りの艇を飛ばしていた）
       if(!racerDB[rid].stStats) racerDB[rid].stStats = {};
       var key = String(course);
       if(!racerDB[rid].stStats[key]){
@@ -5984,6 +6039,7 @@ function learnRacerStFromPreviews(previewsJson, programsJson){
       s.mean = s.sum / s.count;
     }
   });
+  _saveLearnOnce();
 }
 
 // X2: モーター z-score スコア（場別正規化）
@@ -6039,7 +6095,12 @@ function updateDBFromResults(resultsJson, programsJson){
     for(var rn in races){
       var race=races[rn];
       if(!race||!race.isFinished||!race.results||!race.results.length) continue;
-      var _appKey = _dayKey + '_' + sid + '_' + rn;
+      // 2026-12-08: そろった結果だけを入れる（途中の結果 = 着順が 1〜2 艇で印を付けると、そろった結果が入らず、
+      //   そのレースの締切の予想の確定 (_lockDeadlinePredictions) も止まる）
+      if(typeof _resultReady === 'function' && !_resultReady(race)) continue;
+      // 2026-12-08: 印はそのレースの日付で付ける（buildInitialDB が過去 14 日の結果を「今日」の印で覚えると、
+      //   同じ場・R の今日の結果が「適用済み」に見えて入らなかった）
+      var _appKey = (String(race.race_date || '').replace(/-/g,'') || _dayKey) + '_' + sid + '_' + rn;
       if(_applied[_appKey]) continue;   // このレースは適用済み
       _applied[_appKey] = 1;
       _appliedDirty = true;
@@ -7173,7 +7234,15 @@ function _getAppWorker(){
   if(_appWorker) return _appWorker;
   if(!capabilities.has('worker')) return null;
   try {
-    _appWorker = new Worker('assets/worker.js');
+    // 2026-12-08: 版の印 (?v=) を付ける。付けないと、service worker の控えや HTTP キャッシュに残った前の版の
+    //   予想の計算 (worker_predictor.js) が使われ、画面 (main) と保存する予想 (worker) の版が食い違うことがある。
+    var _wv = '';
+    try {
+      var _rs = document.querySelector('script[src*="app-rest.min.js"]');
+      var _wm = _rs && _rs.src && _rs.src.match(/\?v=([\w]+)/);
+      if(_wm) _wv = '?v=' + _wm[1];
+    } catch(_) {}
+    _appWorker = new Worker('assets/worker.js' + _wv);
     _appWorker.addEventListener('message', function(e){
       var msg = e.data || {};
       // FIX (2026-05-22): worker.js が self.onerror で詳細を post してくる場合、
@@ -12613,6 +12682,7 @@ function _migrateDropStaleTodayHistory(){
   var hist = safeParse('boatrace_history', []);
   var before = hist.length;
   hist = hist.filter(function(h){
+    if(!h) return false;
     if(h.date !== today) return true;
     if(!h.actual || h.actual.length === 0) return true;
     return false;   // entry.date=今日 かつ actual あり = 削除
@@ -12666,6 +12736,7 @@ function _cleanStaleHistoryToday(){
   var hist = safeParse('boatrace_history', []);
   var before = hist.length;
   hist = hist.filter(function(h){
+    if(!h) return false;                         // 2026-12-08: 壊れた行（null）は捨てる（残すと下で例外 → TOP が描けない）
     if(h.date !== today) return true;            // 今日扱い以外はそのまま
     if(!h.actual || h.actual.length === 0) return true; // 予想のみで結果未出は touch しない
     var res = resultData[h.stadium] && resultData[h.stadium][h.race];
@@ -12742,6 +12813,111 @@ async function _autoSavePreClosePredictions(){
   }finally{
     _autoSaveBusy = false;
   }
+}
+
+// 2026-12-08: 締切を過ぎたレースの予想を、締切の時点で手に入る情報（番組表・展示・気象・前の日までの集計と、
+//   その時点で端末の集計に入っていた結果）だけで確定させる。
+//   利用者の指摘「開けない時間も展示が出たら予想が更新され保持されないとおかしい」。予想を履歴に保存するのはアプリを
+//   開いている間だけなので、閉じていた間のレースは、朝の予想（展示の前）のまま締切で固定されるか、結果が出た後に作る
+//   予想（そのレースの結果が端末の集計に入っている = backfilled）になっていた。
+//   ここでは「締切を過ぎ、そのレースの結果をまだ端末の集計 (updateDBFromResults) に入れていない」レースだけを、
+//   展示が 4 艇以上届いていて、記録の予想がそれより少ない展示で作られていれば（朝の予想・記録なし・展示の途中）、
+//   予想し直して記録する（late: true。backfilled ではない）。予想は結果を入力にしない。
+//   呼ぶ側の決まり: 当日の結果を端末の集計に入れる処理（learnFromResults・updateDBFromResults・
+//   learnSeriesAndPairwiseFromResults・learnEntryPatternFromResults）と、展示を学ぶ処理（learnRacerStFromPreviews）の前に、
+//   必ずこれを await する。そうすれば、作り直す予想に、締切の後に分かった結果が混ざらない。
+var _lockPromise = null;
+function _lockDeadlinePredictions(){
+  if(_lockPromise) return _lockPromise;
+  _lockPromise = _lockDeadlinePredictionsImpl().catch(function(e){
+    console.warn('[lock] error:', e);
+    return 0;
+  }).then(function(n){ _lockPromise = null; return n; });
+  return _lockPromise;
+}
+function _lockCandidates(today, now, history){
+  var applied = globalThis._dbAppliedKeys || _bootParseLS('boatrace_db_applied', {});
+  var out = [];
+  for(var sid in programData){
+    for(var rn in programData[sid]){
+      var p = programData[sid][rn];
+      var rd = String(p && p.race_date || '').replace(/-/g,'');
+      if(rd && rd !== today) continue;
+      var ms = _closedAtMs(p && p.race_closed_at);
+      if(ms == null || now < ms) continue;                       // 締切の前は、開いている間の保存に任せる
+      if(typeof _raceCancelled === 'function' && _raceCancelled(sid, rn)) continue;
+      var res = resultData && resultData[sid] && resultData[sid][rn];
+      if(res && res.isCancelled) continue;
+      if(applied[today + '_' + sid + '_' + rn]) continue;       // 結果がもう端末の集計に入っている（作り直すと混ざる）
+      var pvN = _pvExhibitionCount(sid, rn);
+      var e = _pickHistoryEntry(history, today, sid, rn);
+      // 展示が届いていない（4 艇未満）レースは、記録が無い時だけ記録する（締切の時点の予想は、番組表と前の日までの集計で
+      //   作った分。結果が集計に入った後に作る予想 = backfilled より正しい）。記録があれば、作り直しても良くならない
+      if(pvN < 4 && e && !e.backfilled) continue;
+      if(e && !e.backfilled && (e.pv || 0) >= pvN) continue;     // 同じだけの展示で作った予想が記録にある
+      out.push({ sid: sid, rn: rn, pvN: pvN });
+    }
+  }
+  return out;
+}
+async function _lockDeadlinePredictionsImpl(){
+  if(!programData || typeof predictRace !== 'function') return 0;
+  // 集計 (form) の読み込みが終わってから（終わる前の予想は L1 だけの仮のもの）。起動の直後に「更新」が押された時なども、
+  //   ここで待つ（待たずに戻ると、呼ぶ側が結果を端末の集計に入れてしまい、そのレースは二度と確定できない）
+  if(typeof _formTried !== 'undefined' && !_formTried){
+    if(typeof _waitFormTried !== 'function' || !(await _waitFormTried(30000))) return 0;
+  }
+  var today = todayStr(), now = Date.now();
+  var cands = _lockCandidates(today, now, safeParse('boatrace_history', []));
+  if(!cands.length) return 0;
+  var preds = [];
+  // 予想は Web Worker で作る（夜に初めて開くと 100 レースを超える。画面を止めない）。Worker が無ければ main で作る
+  var useWorker = typeof _getAppWorker === 'function' && !!_getAppWorker() && typeof predictRaceAsync === 'function';
+  if(useWorker) _syncWorkerState();
+  for(var i = 0; i < cands.length; i++){
+    try{
+      var pred = useWorker ? await predictRaceAsync(cands[i].sid, parseInt(cands[i].rn))
+                           : predictRace(cands[i].sid, parseInt(cands[i].rn));
+      if(pred && pred.formOk !== false && Array.isArray(pred.trifecta)) preds.push({ c: cands[i], pred: pred });
+    }catch(e){}
+    if(i % 2 === 1) await _yieldToMain();
+  }
+  if(!preds.length) return 0;
+  // 履歴の読み書きは最後に 1 回だけ（読んでから書くまで await を挟まない。他の保存と競合しない）
+  var history = safeParse('boatrace_history', []);
+  var still = {};
+  _lockCandidates(today, Date.now(), history).forEach(function(c){ still[parseInt(c.sid) + '-' + parseInt(c.rn)] = c; });
+  var n = 0;
+  preds.forEach(function(x){
+    var sid = parseInt(x.c.sid), rn = parseInt(x.c.rn), k = sid + '-' + rn;
+    if(!still[k]) return;                                        // 待つ間に記録された・結果が集計に入った
+    var e = _pickHistoryEntry(history, today, sid, rn);
+    var nf = _predFields(x.pred);
+    if(!e){
+      e = { date: today, stadium: sid, race: rn, actual: null, trifecta_hit: false, exacta_hit: false, quinella_hit: false, ana_hit: false };
+      history.push(e);
+    }
+    for(var f in nf) e[f] = nf[f];
+    e.pv = x.c.pvN; e.late = true; e.backfilled = false;
+    // 判定は作り直した買い目でやり直す（前の判定の印を消す。結果がまだ無ければ、届いた時に updateHistoryWithResults が付ける）
+    delete e.res_sig;
+    var res = resultData && resultData[sid] && resultData[sid][rn];
+    var rdate = res ? String(res.race_date || '').replace(/-/g,'') : '';
+    if(_resultReady(res) && (!rdate || rdate === today)){
+      _attachActual(e, res);
+    } else if(e.actual && e.actual.length >= 3){
+      checkHit(e);
+      delete e.payout3; delete e.payout2; delete e.ana_payout;
+    }
+    n++;
+  });
+  if(n){
+    if(history.length > 2000) history.splice(0, history.length - 2000);
+    safeSet('boatrace_history', history);
+    console.log('[lock] ' + n + ' races: recorded the prediction made from information available at the deadline');
+    if(typeof _refreshTopSummary === 'function') _refreshTopSummary();
+  }
+  return n;
 }
 
 // 全場の確定レースを予想 → 履歴へ。保存できた件数を返す。
@@ -12906,32 +13082,21 @@ function savePrediction(date,sid,rn,pred,result,batch){
     var key='boatrace_history';
     var history=batch ? batch.history : safeParse(key, []);   // PA-5: 検証付き parse
     var _commit=function(){ if(batch) batch.dirty=true; else safeSet(key, history); };
-    var existIdx = -1;
-    for(var i=0;i<history.length;i++){
-      if(history[i].date===date && parseInt(history[i].stadium)===sid && parseInt(history[i].race)===rn){ existIdx = i; break; }
+    // 2026-12-08: 番組表の日付が違うレース（日付が変わった直後に残っている前の日の番組表）は、この日の記録にしない
+    var _pg = programData && programData[sid] && programData[sid][rn];
+    var _pd = _pg ? String(_pg.race_date||'').replace(/-/g,'') : '';
+    if(_pd && _pd !== date) return;
+    var existing = _pickHistoryEntry(history, date, sid, rn);
+    // 2026-12-08: 結果がそろった時だけ付ける（_resultReady）。途中の結果（着順が 1〜2 艇だけ）で actual を固めると、
+    //   後でそろっても付け直されず、的中が数えられなかった。
+    //   2026-05-07 fix: Open API が前日の確定結果を返すケースの汚染防止（日付の違う結果は、結果が無いのと同じに扱う。
+    //   前は backfilled の印だけが付いていた）
+    var _rdate = result ? String(result.race_date||'').replace(/-/g,'') : '';
+    if(result && _rdate && _rdate !== date){
+      console.warn('[savePrediction] race_date mismatch: entry='+date+' result='+_rdate+' ('+sid+'-'+rn+'R) → actual を保存しない');
     }
-    var hasRes = !!(result && result.isFinished && result.results);
-    // 結果 (actual / 的中 / 払戻) を entry に付与する共通処理。予想フィールドには触らない。
-    var _attachResult = function(e){
-      if(!hasRes) return;
-      // 2026-05-07 fix: Open API が前日の確定結果を返すケースの汚染防止
-      var rdate = (result.race_date||'').replace(/-/g,'');
-      if(rdate && rdate !== date){
-        console.warn('[savePrediction] race_date mismatch: entry='+date+' result='+rdate+' ('+sid+'-'+rn+'R) → actual を保存しない');
-        return;
-      }
-      var sorted=result.results.slice().sort(function(a,b){return a.place-b.place});
-      e.actual=sorted.map(function(r){return r.racer_boat_number});
-      checkHit(e);
-      if(result.refund){
-        if(e.trifecta_hit&&result.refund.trifecta&&result.refund.trifecta[0])
-          e.payout3 = result.refund.trifecta[0].payout || result.refund.trifecta[0].amount || 0;
-        if(e.exacta_hit&&result.refund.exacta&&result.refund.exacta[0])
-          e.payout2 = result.refund.exacta[0].payout || result.refund.exacta[0].amount || 0;
-        if(e.ana_hit&&result.refund.trifecta&&result.refund.trifecta[0])
-          e.ana_payout = result.refund.trifecta[0].payout || result.refund.trifecta[0].amount || 0;
-      }
-    };
+    var out = (!_rdate || _rdate === date) ? _raceOutcome(result) : null;
+    var hasRes = !!out;
     // 既存エントリの更新ポリシー (FA-1 2026-08-11 → 2026-09-06 改訂):
     //   - 確定済 (actual あり): 不変 (lock-in)
     //   - 結果が来た: 予想は不変、結果だけ追記。snapshot が無い旧エントリは保存済み
@@ -12942,32 +13107,165 @@ function savePrediction(date,sid,rn,pred,result,batch){
     //     FA-1 は「最初の保存」で固定していたため 08:30 の番組予想が締切前予想として
     //     残っていた。leakage 対策として必要なのは「締切後に更新しない」こと）
     //   - 結果なし & 締切後: 不変
-    if(existIdx >= 0){
-      var existing = history[existIdx];
-      if(existing.actual && existing.actual.length > 0) return;
+    //   2026-12-08: 結果が来たら、予想（買い目）は変えずに、判定だけを今の結果でやり直す（結果の訂正・同着・払戻が後から
+    //   届いた時も、一覧・詳細と同じ判定になるように。判定に使った中身が同じなら何もしない = res_sig）
+    if(existing){
       if(hasRes){
+        if(existing.res_sig === out.sig) return;
         if(!existing.pred_snapshot) existing.pred_snapshot = _snapshotFromEntry(existing);
-        _attachResult(existing);
+        _judgeEntry(existing, out);
         _commit();
         return;
       }
-      if(_isRaceClosedNow(sid, rn)) return;
+      if(existing.actual && existing.actual.length > 0) return;
+      if(!pred || _isRaceClosedNow(sid, rn)) return;
       var nf = _predFields(pred);
-      if(existing.pred_snapshot && JSON.stringify(existing.pred_snapshot)===JSON.stringify(nf.pred_snapshot)) return; // 無変化
+      // 2026-12-08: 予想に使った展示の艇数（締切の後に展示込みで作り直すかの判断に使う。_lockDeadlinePredictions）
+      var pvN = _pvExhibitionCount(sid, rn);
+      // 無変化（🔥穴の組も比べる。穴だけが変わった時に保存しないと、締切の時に出ていた穴の組と記録がずれる）
+      if(existing.pred_snapshot && JSON.stringify(existing.pred_snapshot)===JSON.stringify(nf.pred_snapshot) &&
+         JSON.stringify(existing.ana_bets||[])===JSON.stringify(nf.ana_bets)){
+        if(existing.pv !== pvN){ existing.pv = pvN; _commit(); }
+        return;
+      }
       for(var k in nf) existing[k] = nf[k];
+      existing.pv = pvN;
       _commit();
       return;
     }
+    if(!pred) return;
     var entry = _predFields(pred);
     entry.date=date; entry.stadium=sid; entry.race=rn;
+    entry.pv = _pvExhibitionCount(sid, rn);
     // FIX (2026-08-11): 結果が既に出ている時点で初めて生成された予想は「事後予想」。
     entry.backfilled = hasRes;
     entry.actual=null; entry.trifecta_hit=false; entry.exacta_hit=false; entry.quinella_hit=false; entry.ana_hit=false;
-    _attachResult(entry);
+    if(out) _judgeEntry(entry, out);
     history.push(entry);
     if(history.length>2000) history.splice(0, history.length-2000);   // P3 L-15
     _commit();   // P3 L-05
   }catch(e){console.warn('savePrediction error:',e)}
+}
+
+// 2026-12-08: 結果がそろったか。1〜3 着の 3 艇が分かれば、そろった。完走が 2 艇以下のレース（3 連単は返還）は、
+//   払戻が出たら、そろったとする。途中の結果（着順が 1〜2 艇だけ・払戻なし）では、そろっていない。
+function _resultReady(result){
+  if(!result || !result.isFinished || !Array.isArray(result.results)) return false;
+  var n = 0;
+  result.results.forEach(function(r){
+    if(r && r.racer_boat_number && Number.isFinite(r.place) && r.place >= 1 && r.place <= 6) n++;
+  });
+  if(n >= 3) return true;
+  var rf = result.refund;
+  return n >= 1 && !!(rf && ((Array.isArray(rf.trifecta) && rf.trifecta.length) || (Array.isArray(rf.exacta) && rf.exacta.length)));
+}
+// 2026-12-08: 的中の判定を 1 か所にまとめる（レース一覧・レース詳細・成績・TOP・日別が同じ答えを出すように）。
+//   結果から「当たりの組」と、組ごとの払戻を作る。
+//   - 着順は 1〜6 着だけを使う（上流の 7 以上は失格・欠場などの印で、着順ではない。完走が 2 艇なら 3 連単の当たりは無い）
+//   - 同着は、同着の艇を入れ替えた組もすべて当たり（同着の組は、どちらも払い戻される）
+//   - 払戻は、組ごとに refund の combination から引く（[0] ではない。同着で 2 つ目の組が当たった時も、その組の払戻）
+//   - sig = 判定に使った中身の印。結果が訂正された・払戻が後から届いた時に、判定し直すかを、これで決める
+function _raceOutcome(result){
+  if(!_resultReady(result)) return null;
+  var fin = result.results.filter(function(r){
+    return r && r.racer_boat_number && Number.isFinite(r.place) && r.place >= 1 && r.place <= 6;
+  }).sort(function(a,b){ return a.place - b.place; });
+  var groups = [];
+  fin.forEach(function(r){
+    var g = groups.length ? groups[groups.length - 1] : null;
+    if(g && g.place === r.place) g.boats.push(r.racer_boat_number);
+    else groups.push({ place: r.place, boats: [r.racer_boat_number] });
+  });
+  var seqs = function(n){
+    var out = [];
+    var rec = function(gi, cur){
+      if(cur.length === n){ out.push(cur.join('-')); return; }
+      if(gi >= groups.length) return;
+      var left = groups[gi].boats.filter(function(b){ return cur.indexOf(b) < 0; });
+      if(!left.length){ rec(gi + 1, cur); return; }
+      left.forEach(function(b){ rec(gi, cur.concat([b])); });
+    };
+    rec(0, []);
+    return out;
+  };
+  var rf = result.refund || {};
+  var payOf = function(list){
+    var m = {};
+    (Array.isArray(list) ? list : []).forEach(function(x){
+      var c = x && x.combination != null ? String(x.combination).replace(/\s/g, '') : '';
+      if(c) m[c] = Number(x.payout || x.amount || 0) || 0;
+    });
+    return m;
+  };
+  var p3 = payOf(rf.trifecta), p2 = payOf(rf.exacta), tri = {}, exa = {};
+  seqs(3).forEach(function(c){ tri[c] = p3[c] || 0; });
+  seqs(2).forEach(function(c){ exa[c] = p2[c] || 0; });
+  var actual = fin.map(function(r){ return r.racer_boat_number; });
+  return { actual: actual, tri: tri, exa: exa, sig: actual.join(',') + '|' + JSON.stringify(tri) + '|' + JSON.stringify(exa) };
+}
+// 買い目 (組の配列) が当たりか。同着で 2 つの組を買っていれば、払戻は両方の和
+function _betsHit(bets, map){
+  var r = { hit: false, pay: 0 };
+  (Array.isArray(bets) ? bets : []).forEach(function(c){
+    if(map && Object.prototype.hasOwnProperty.call(map, c)){ r.hit = true; r.pay += map[c] || 0; }
+  });
+  return r;
+}
+// 履歴の 1 件を、結果 (_raceOutcome) で判定する。予想（買い目）には触らない。払戻は前の値を消してから付ける
+//   （締切の後に予想を作り直した時・結果が訂正された時に、前の判定の払戻を残さない）
+function _judgeEntry(e, out){
+  e.actual = out.actual.slice();
+  var t = _betsHit(e.trifecta_bets, out.tri), x = _betsHit(e.exacta_bets, out.exa), a = _betsHit(e.ana_bets, out.tri);
+  e.trifecta_hit = t.hit; e.exacta_hit = x.hit; e.ana_hit = a.hit;
+  delete e.payout3; delete e.payout2; delete e.ana_payout;
+  if(t.hit && t.pay) e.payout3 = t.pay;
+  if(x.hit && x.pay) e.payout2 = x.pay;
+  if(a.hit && a.pay) e.ana_payout = a.pay;
+  e.res_sig = out.sig;
+}
+function _attachActual(e, result){
+  var out = _raceOutcome(result);
+  if(out) _judgeEntry(e, out);
+}
+// 2026-12-08: レース一覧の結果の行の判定（critical の openStadium が typeof で呼ぶ）。hc = {h: 履歴, d: 今日}。
+//   その行が履歴に無い時は読み直す（この描画の中で savePrediction が保存した分）。
+//   返り値 {hit: true / false / null（記録が無い・結果がそろっていない）, ref: 結果の後に作った予想か（成績に数えない）}
+function _listResultJudge(hc, sid, rn, res){
+  var e = _pickHistoryEntry(hc.h, hc.d, sid, rn);
+  if(!e){ hc.h = safeParse('boatrace_history', []); e = _pickHistoryEntry(hc.h, hc.d, sid, rn); }
+  if(!e) return { hit: null, ref: false };
+  if(e.backfilled) return { hit: null, ref: true };
+  var out = _raceOutcome(res);
+  if(!out || !Array.isArray(e.trifecta_bets)) return { hit: null, ref: false };
+  return { hit: _betsHit(e.trifecta_bets, out.tri).hit, ref: false };
+}
+// 履歴から、そのレースの 1 件を選ぶ（同じレースの行が 2 つある古いデータでも、全画面で同じ行を使う。
+//   選び方は _dedupHistory が残す行と同じ: 結果の付いた行 > 先の行、結果の付いた行どうしは払戻の多い方）
+function _pickHistoryEntry(history, date, sid, rn){
+  sid = parseInt(sid); rn = parseInt(rn);
+  var best = null;
+  for(var i = 0; i < (history ? history.length : 0); i++){
+    var h = history[i];
+    if(!h || h.date !== date || parseInt(h.stadium) !== sid || parseInt(h.race) !== rn) continue;
+    if(!best){ best = h; continue; }
+    var bA = !!(best.actual && best.actual.length > 0), hA = !!(h.actual && h.actual.length > 0);
+    if(hA && !bA) best = h;
+    else if(hA && bA && ((h.payout3||0) + (h.payout2||0)) > ((best.payout3||0) + (best.payout2||0))) best = h;
+  }
+  return best;
+}
+// 2026-12-08: 展示タイムが届いている艇の数（previews の行は展示の前からあり、その間は全艇 0）
+function _pvExhibitionCount(sid, rn){
+  try{
+    var pv = previewData && previewData[sid] && previewData[sid][rn];
+    if(!pv || !pv.boats) return 0;
+    var n = 0;
+    for(var k in pv.boats){
+      var b = pv.boats[k];
+      if(b && pf(b.racer_exhibition_time) > 0) n++;
+    }
+    return n;
+  }catch(_){ return 0; }
 }
 
 function checkHit(entry){
@@ -12984,39 +13282,21 @@ function updateHistoryWithResults(){
   try{
     var history=safeParse('boatrace_history', []);   // PA-5
     var updated=false;
+    // 2026-12-08: resultData は今日の結果だけを持つ。今日の行だけを見る（結果に日付が無い時に、前の日の行を今日の結果で
+    //   判定し直さないように）。判定は _raceOutcome / _judgeEntry（一覧・詳細と同じ）。判定に使った中身 (res_sig) が
+    //   変わった時だけやり直す: 途中の結果で付いた actual・結果の訂正・同着・後から届いた払戻を、ここで直す。
+    var today=todayStr();
     history.forEach(function(h){
-      if(!resultData||!resultData[String(h.stadium)]||!resultData[String(h.stadium)][String(h.race)]) return;
-      var res=resultData[String(h.stadium)][String(h.race)];
-      if(!res.isFinished||!res.results||res.results.length===0) return;
-
+      if(!h || h.date !== today || !resultData) return;
+      var res=resultData[String(parseInt(h.stadium))] && resultData[String(parseInt(h.stadium))][String(parseInt(h.race))];
+      if(!res) return;
       // 2026-05-07 fix: race_date 不一致なら触らない（前日結果の汚染防止）
-      var rdate = (res.race_date||'').replace(/-/g,'');
+      var rdate = String(res.race_date||'').replace(/-/g,'');
       if(rdate && rdate !== h.date) return;
-
-      // F6: 既に actual がある場合でも payout が欠けていれば遡及補完
-      if(!h.actual){
-        h.actual=res.results.slice().sort(function(a,b){return a.place-b.place}).map(function(r){return r.racer_boat_number});
-        checkHit(h);
-        updated=true;
-      }
-      if(res.refund){
-        if(h.trifecta_hit && (!h.payout3 || h.payout3===0) &&
-           res.refund.trifecta && res.refund.trifecta[0]){
-          h.payout3 = res.refund.trifecta[0].payout || res.refund.trifecta[0].amount || 0;
-          if(h.payout3) updated=true;
-        }
-        if(h.exacta_hit && (!h.payout2 || h.payout2===0) &&
-           res.refund.exacta && res.refund.exacta[0]){
-          h.payout2 = res.refund.exacta[0].payout || res.refund.exacta[0].amount || 0;
-          if(h.payout2) updated=true;
-        }
-        // B14: 穴予想の payout 遡及補完
-        if(h.ana_hit && (!h.ana_payout || h.ana_payout===0) &&
-           res.refund.trifecta && res.refund.trifecta[0]){
-          h.ana_payout = res.refund.trifecta[0].payout || res.refund.trifecta[0].amount || 0;
-          if(h.ana_payout) updated=true;
-        }
-      }
+      var out=_raceOutcome(res);
+      if(!out || h.res_sig === out.sig) return;
+      _judgeEntry(h, out);
+      updated=true;
     });
     if(updated){
       safeSet('boatrace_history', history);   // P3 L-05
@@ -13027,19 +13307,23 @@ function updateHistoryWithResults(){
 
 function getAccuracy(){
   if(typeof _migrateDropStaleTodayHistory==='function') _migrateDropStaleTodayHistory();
+  // 2026-12-08: 成績と同じく、同じレースの行は 1 つにしてから数える（_dedupHistory）
+  if(typeof _dedupHistory==='function') _dedupHistory();
   if(typeof _cleanStaleHistoryToday==='function') _cleanStaleHistoryToday();
   var today=todayStr();
   var history=safeParse('boatrace_history', []);   // PA-5
-  var verified=history.filter(function(h){return h.date===today&&h.actual&&h.actual.length>0});
-  if(!verified.length) return{trifectaRate:'0.0',exactaRate:'0.0',total:0,trifectaHit:0,exactaHit:0,totalPayout3:0,totalPayout2:0,invest3:0,roi3:null,backfilled:0};
-  var th=0,eh=0,tp3=0,tp2=0,inv3=0,bf=0;
+  var all=history.filter(function(h){return h&&h.date===today&&h.actual&&h.actual.length>0});
+  // 2026-12-08: 結果の後に作った予想 (backfilled) は数えない（成績タブと同じ。calcTodayStats）
+  var verified=all.filter(function(h){return !h.backfilled});
+  var bf=all.length-verified.length;
+  if(!verified.length) return{trifectaRate:'0.0',exactaRate:'0.0',total:0,trifectaHit:0,exactaHit:0,totalPayout3:0,totalPayout2:0,invest3:0,roi3:null,backfilled:bf};
+  var th=0,eh=0,tp3=0,tp2=0,inv3=0;
   // 2026-11-20: TOP に回収率も出す。投資額は calcTodayStats (FA-8) と同じ「実際に推奨した点数 × 100 円」。
   var betCount3=_parseBetCount(settings.betCount3,10);
   verified.forEach(function(h){
     if(h.trifecta_hit){th++;tp3+=(h.payout3||0)}
     if(h.exacta_hit){eh++;tp2+=(h.payout2||0)}
     inv3+=(Array.isArray(h.trifecta_bets)?h.trifecta_bets.length:betCount3)*100;
-    if(h.backfilled) bf++;
   });
   return{
     trifectaRate:(th/verified.length*100).toFixed(1),
@@ -13489,6 +13773,16 @@ async function loadAllData(){
 var _formLoadAt=0;
 var _formTried=false;
 var _formFails=0;
+// 2026-12-08: 最初の読み込みが終わるのを待つ（_lockDeadlinePredictions。ms を過ぎたら false）
+var _formTriedWaiters=[];
+function _waitFormTried(ms){
+  if(_formTried) return Promise.resolve(true);
+  return new Promise(function(res){
+    var done=false;
+    var t=setTimeout(function(){ if(!done){ done=true; res(false); } }, ms);
+    _formTriedWaiters.push(function(){ if(!done){ done=true; clearTimeout(t); res(true); } });
+  });
+}
 async function _loadFormDB(){
   _formLoadAt=Date.now();
   try{
@@ -13506,6 +13800,8 @@ async function _loadFormDB(){
   finally{
     _formTried=true;
     _formFails=formDB ? 0 : _formFails+1;
+    var _w=_formTriedWaiters; _formTriedWaiters=[];
+    _w.forEach(function(f){ try{ f(); }catch(e){} });
   }
 }
 // 集計が届く前に描いたレース一覧・レース詳細は、L1 だけの予想になっている → 届いたら描き直す（TOP は呼ぶ側が描き直す）
@@ -13746,6 +14042,8 @@ async function loadDeferredData(rawPrograms, rawPreviews){
   // PE-8 + PE-9: 軽量な学習を deferred で実行
   //   PF-3: _backfillTodayPredictions は起動 critical path に入れず、この後 lazy に実行する
   try {
+    // 2026-12-08: 当日の結果・展示を端末の集計に入れる前に、締切を過ぎたレースの予想を確定させる（_lockDeadlinePredictions）
+    await _lockDeadlinePredictions();
     if(rawPrograms) learnMotorStatsFromPrograms(rawPrograms);
     if(rawPreviews) learnExhibitionStatsFromPreviews(rawPreviews);
     if(rawPreviews && rawPrograms) learnRacerStFromPreviews(rawPreviews, rawPrograms);
@@ -14068,8 +14366,8 @@ function racerBadges(boat,form,divergence){
     var sumDiv = document.getElementById("topSummary");
     if (!sumDiv) return;
     var acc = getAccuracy();
-    var wait = !acc.total && !globalThis._histReady;
-    sumDiv.innerHTML = '<div class="summary-bar"><div class="summary-item"><div class="s-num" style="color:var(--accent)">' + (wait ? "\u2026" : acc.total) + '</div><div class="s-label">\u5224\u5B9A\u6E08</div></div><div class="summary-item"><div class="s-num" style="color:var(--gold)">' + (wait ? "\u2026" : acc.trifectaHit) + '</div><div class="s-label">3\u9023\u5358\u7684\u4E2D</div></div><div class="summary-item"><div class="s-num" style="color:var(--text)">' + (wait ? "\u2026" : acc.trifectaRate + "%") + '</div><div class="s-label">\u7684\u4E2D\u7387</div></div><div class="summary-item"><div class="s-num" style="color:' + (acc.roi3 == null ? "var(--text)" : acc.roi3 >= 100 ? "var(--success)" : "var(--danger)") + '">' + (wait ? "\u2026" : acc.roi3 == null ? "-" : acc.roi3.toFixed(1) + "%") + '</div><div class="s-label">\u56DE\u53CE\u7387</div></div></div>' + (acc.backfilled > 0 ? '<div class="c-dim" style="font-size:12px;text-align:center;margin-top:2px">\u3046\u3061 ' + acc.backfilled + " \u4EF6\u306F\u30EC\u30FC\u30B9\u78BA\u5B9A\u5F8C\u306B\u751F\u6210\u3057\u305F\u4E88\u60F3\uFF08\u5B9F\u969B\u3088\u308A\u826F\u304F\u51FA\u307E\u3059\uFF09</div>" : "");
+    var wait = !acc.total && !acc.backfilled && !globalThis._histReady;
+    sumDiv.innerHTML = '<div class="summary-bar"><div class="summary-item"><div class="s-num" style="color:var(--accent)">' + (wait ? "\u2026" : acc.total) + '</div><div class="s-label">\u5224\u5B9A\u6E08</div></div><div class="summary-item"><div class="s-num" style="color:var(--gold)">' + (wait ? "\u2026" : acc.trifectaHit) + '</div><div class="s-label">3\u9023\u5358\u7684\u4E2D</div></div><div class="summary-item"><div class="s-num" style="color:var(--text)">' + (wait ? "\u2026" : acc.trifectaRate + "%") + '</div><div class="s-label">\u7684\u4E2D\u7387</div></div><div class="summary-item"><div class="s-num" style="color:' + (acc.roi3 == null ? "var(--text)" : acc.roi3 >= 100 ? "var(--success)" : "var(--danger)") + '">' + (wait ? "\u2026" : acc.roi3 == null ? "-" : acc.roi3.toFixed(1) + "%") + '</div><div class="s-label">\u56DE\u53CE\u7387</div></div></div>' + (acc.backfilled > 0 ? '<div class="c-dim" style="font-size:12px;text-align:center;margin-top:2px">\u7D50\u679C\u306E\u5F8C\u306B\u4F5C\u3063\u305F\u4E88\u60F3 ' + acc.backfilled + " \u4EF6\u306F\u6570\u3048\u3066\u3044\u307E\u305B\u3093</div>" : "");
   }
   function renderStadiums() {
     document.getElementById("topLoading").style.display = "none";
@@ -14209,8 +14507,7 @@ function racerBadges(boat,form,divergence){
     var raceNums = Object.keys(stadium).sort(function(a, b2) {
       return parseInt(a) - parseInt(b2);
     });
-    var _historyForLoop = typeof safeParse === "function" ? safeParse("boatrace_history", []) : [];
-    var _todayForLoop = typeof todayStr === "function" ? todayStr() : "";
+    var _hctx = { h: typeof safeParse === "function" ? safeParse("boatrace_history", []) : [], d: todayStr() };
     var _sidNum = parseInt(sid);
     var html = '<table class="race-table">';
     html += "<thead><tr>";
@@ -14291,34 +14588,20 @@ function racerBadges(boat,form,divergence){
         var res = resultData[sid][rn];
         var _rawResults = res && Array.isArray(res.results) ? res.results : [];
         var places = _rawResults.filter(function(x2) {
-          return x2 && Number.isFinite(x2.place) && x2.racer_boat_number;
+          return x2 && Number.isFinite(x2.place) && x2.place >= 1 && x2.place <= 6 && x2.racer_boat_number;
         }).sort(function(a, b2) {
           return a.place - b2.place;
         }).slice(0, 3);
-        if (places.length < 3) return;
-        var actualCombo = places[0].racer_boat_number + "-" + places[1].racer_boat_number + "-" + places[2].racer_boat_number;
-        var hit;
-        var _saved = null;
-        for (var _hi = 0; _hi < _historyForLoop.length; _hi++) {
-          var _e = _historyForLoop[_hi];
-          if (_e && _e.date === _todayForLoop && parseInt(_e.stadium) === _sidNum && parseInt(_e.race) === parseInt(rn)) {
-            _saved = _e;
-            break;
-          }
-        }
-        if (_saved && Array.isArray(_saved.trifecta_bets)) {
-          hit = _saved.trifecta_bets.indexOf(actualCombo) >= 0;
-        } else {
-          hit = pred.trifecta.some(function(t2) {
-            return t2.combo === actualCombo;
-          });
-        }
-        html += '<tr data-action="openRace" data-arg-sid="' + sid + '" data-arg-rn="' + rn + '" style="background:' + (hit ? "#E8F5E9" : "#FFEBEE") + '">';
-        html += '<td class="race-result-cell ' + (hit ? "hit" : "miss") + '">' + (hit ? "\u7684\u4E2D" : "\xD7") + "</td>";
+        if (places.length < 3 && !(typeof _resultReady === "function" && _resultReady(res))) return;
+        var _j = typeof _listResultJudge === "function" ? _listResultJudge(_hctx, _sidNum, rn, res) : null;
+        var hit = _j ? _j.hit : null;
+        var _ref = !!(_j && _j.ref);
+        html += '<tr data-action="openRace" data-arg-sid="' + sid + '" data-arg-rn="' + rn + '"' + (hit == null ? "" : ' style="background:' + (hit ? "#E8F5E9" : "#FFEBEE") + '"') + ">";
+        html += '<td class="race-result-cell' + (hit == null ? "" : hit ? " hit" : " miss") + '">' + (hit == null ? _ref ? "\u53C2\u8003" : "\u78BA\u5B9A" : hit ? "\u7684\u4E2D" : "\xD7") + "</td>";
         for (var bn2 = 1; bn2 <= 6; bn2++) {
           var placeNum = null;
-          places.forEach(function(p, pi) {
-            if (p && p.racer_boat_number === bn2) placeNum = pi + 1;
+          places.forEach(function(p) {
+            if (p && p.racer_boat_number === bn2) placeNum = p.place;
           });
           html += '<td class="race-result-cell">' + (placeNum ? placeNum + "\u7740" : "") + "</td>";
         }
@@ -16466,6 +16749,7 @@ async function _loadNextOpen(){
     var pred = predictRace(sid, parseInt(rn));
     var _lockedPred = false;
     if (result && result.isFinished) {
+      if (pred && typeof savePrediction === "function") savePrediction(todayStr(), sid, rn, pred, result);
       var _lk = _findLockedPred(sid, rn, pred);
       if (_lk) {
         pred = _lk;
@@ -16511,7 +16795,7 @@ async function _loadNextOpen(){
     if (result && result.isFinished && result.results && result.results.length > 0) {
       var _rawPlaces = Array.isArray(result.results) ? result.results : [];
       var places = _rawPlaces.filter(function(p) {
-        return p && Number.isFinite(p.place) && p.racer_boat_number;
+        return p && Number.isFinite(p.place) && p.place >= 1 && p.place <= 6 && p.racer_boat_number;
       }).sort(function(a, b) {
         return a.place - b.place;
       });
@@ -16534,15 +16818,20 @@ async function _loadNextOpen(){
           }
         });
       }
-      if (pred && places.length >= 3) {
-        var actualCombo = places[0].racer_boat_number + "-" + places[1].racer_boat_number + "-" + places[2].racer_boat_number;
-        var hit = pred.trifecta.some(function(t) {
-          return t.combo === actualCombo;
+      var _out = typeof _raceOutcome === "function" ? _raceOutcome(result) : null;
+      if (pred && _lockedPred && _out) {
+        var _tb = (pred.trifecta || []).map(function(t) {
+          return t.combo;
         });
-        var anaHit = Array.isArray(pred.ana) && pred.ana.indexOf(actualCombo) >= 0;
+        var hit = _betsHit(_tb, _out.tri).hit;
+        var anaHit = _betsHit(pred.ana, _out.tri).hit;
         var banner = hit && anaHit ? "3\u9023\u5358 \u7684\u4E2D! \uFF0B \u{1F525}\u7A74\u4E88\u60F3 \u7684\u4E2D!" : hit ? "3\u9023\u5358 \u7684\u4E2D!" : anaHit ? "\u{1F525}\u7A74\u4E88\u60F3 \u7684\u4E2D!" : "\u4E0D\u7684\u4E2D";
-        resHtml += '<div style="margin-top:8px;font-size:14px;font-weight:700;text-align:center" class="' + (hit || anaHit ? "hit" : "miss") + '">' + banner + "</div>";
-      } else if (pred && places.length < 3) {
+        if (pred.backfilled) {
+          resHtml += '<div class="c-dim" style="margin-top:8px;font-size:12px;text-align:center">\u53C2\u8003: ' + banner + "<br>\u3053\u306E\u4E88\u60F3\u306F\u7D50\u679C\u304C\u51FA\u305F\u5F8C\u306B\u4F5C\u3063\u305F\u305F\u3081\u3001\u6210\u7E3E\u306B\u5165\u308C\u3066\u3044\u307E\u305B\u3093</div>";
+        } else {
+          resHtml += '<div style="margin-top:8px;font-size:14px;font-weight:700;text-align:center" class="' + (hit || anaHit ? "hit" : "miss") + '">' + banner + "</div>";
+        }
+      } else if (pred && !_out) {
         resHtml += '<div style="margin-top:8px;font-size:11px;color:var(--text-dim);text-align:center">\u7D50\u679C\u30C7\u30FC\u30BF\u53D6\u5F97\u4E2D (\u7740\u9806 ' + places.length + "/3 \u4EF6)</div>";
       }
       resHtml += "</div>";
@@ -16693,37 +16982,50 @@ async function _loadNextOpen(){
       var s = parseInt(sid), r = parseInt(rn);
       var today = todayStr();
       var h = safeParse("boatrace_history", []);
-      for (var i = h.length - 1; i >= 0; i--) {
-        var e = h[i];
-        if (e.date !== today || parseInt(e.stadium) !== s || parseInt(e.race) !== r) continue;
-        var snap = e.pred_snapshot;
-        if (!snap && e.actual && e.actual.length && typeof _snapshotFromEntry === "function") {
-          snap = _snapshotFromEntry(e);
+      var e = null;
+      if (typeof _pickHistoryEntry === "function") e = _pickHistoryEntry(h, today, s, r);
+      else
+        for (var i = h.length - 1; i >= 0; i--) {
+          if (h[i] && h[i].date === today && parseInt(h[i].stadium) === s && parseInt(h[i].race) === r) {
+            e = h[i];
+            break;
+          }
         }
-        if (!snap || !Array.isArray(snap.marks) || !snap.marks.length) return null;
-        var lp = livePred || {};
-        var liveMarkByBoat = {};
-        (lp.marks || []).forEach(function(m) {
-          if (m && m.boat) liveMarkByBoat[m.boat] = m.mark;
-        });
-        var marks = snap.marks.map(function(m) {
-          return Object.assign({}, m, { mark: m.mark || liveMarkByBoat[m.boat] || "" });
-        });
-        return {
-          marks,
-          trifecta: snap.trifecta || lp.trifecta || [],
-          exacta: snap.exacta || lp.exacta || [],
-          ana: lp.ana || [],
-          raceType: snap.raceType || lp.raceType,
-          typeCls: snap.typeCls || lp.typeCls,
-          typeLabel: snap.typeLabel || lp.typeLabel,
-          confidence: snap.confidence != null ? snap.confidence : lp.confidence,
-          confStars: snap.confStars != null ? snap.confStars : lp.confStars,
-          scenarios: snap.scenarios || lp.scenarios,
-          locked: true,
-          restored: !!snap.restored
-        };
+      if (!e) return null;
+      var snap = e.pred_snapshot;
+      if (!snap && e.actual && e.actual.length && typeof _snapshotFromEntry === "function") {
+        snap = _snapshotFromEntry(e);
       }
+      if (!snap || !Array.isArray(snap.marks) || !snap.marks.length) return null;
+      var lp = livePred || {};
+      var liveMarkByBoat = {};
+      (lp.marks || []).forEach(function(m) {
+        if (m && m.boat) liveMarkByBoat[m.boat] = m.mark;
+      });
+      var marks = snap.marks.map(function(m) {
+        return Object.assign({}, m, { mark: m.mark || liveMarkByBoat[m.boat] || "" });
+      });
+      var combos = function(list) {
+        return (Array.isArray(list) ? list : []).map(function(c) {
+          return { combo: c };
+        });
+      };
+      return {
+        marks,
+        trifecta: snap.trifecta || combos(e.trifecta_bets),
+        exacta: snap.exacta || combos(e.exacta_bets),
+        ana: Array.isArray(e.ana_bets) ? e.ana_bets.slice() : [],
+        raceType: snap.raceType || lp.raceType,
+        typeCls: snap.typeCls || lp.typeCls,
+        typeLabel: snap.typeLabel || lp.typeLabel,
+        confidence: snap.confidence != null ? snap.confidence : lp.confidence,
+        confStars: snap.confStars != null ? snap.confStars : lp.confStars,
+        scenarios: snap.scenarios || lp.scenarios,
+        locked: true,
+        restored: !!snap.restored,
+        backfilled: !!e.backfilled
+        // 結果の後に作った予想（成績に入れていない）
+      };
     } catch (_) {
     }
     return null;
@@ -17772,6 +18074,7 @@ async function _loadNextOpen(){
       pred,
       progPred,
       hasRealPreview,
+      lockedPred,
       raceOdds
     });
     if ((hasRealPreview || lockedPred) && pred) {
@@ -17801,8 +18104,9 @@ async function _loadNextOpen(){
     var pred = ctx.pred, progPred = ctx.progPred;
     var hasRealPreview = ctx.hasRealPreview, raceOdds = ctx.raceOdds;
     var predHtml = "";
-    var activePred = hasRealPreview && pred ? pred : null;
-    var activePredLabel = hasRealPreview ? "\u76F4\u524D\u4E88\u60F3" : "\u756A\u7D44\u4E88\u60F3";
+    var lockedPred = !!ctx.lockedPred;
+    var activePred = (hasRealPreview || lockedPred) && pred ? pred : null;
+    var activePredLabel = lockedPred ? "\u7DE0\u5207\u306E\u6642\u70B9\u306E\u4E88\u60F3" : hasRealPreview ? "\u76F4\u524D\u4E88\u60F3" : "\u756A\u7D44\u4E88\u60F3";
     function _emptyBetsNote(list, settingVal, def) {
       if (list && list.length) return "";
       var msg = _parseBetCount(settingVal, def) === 0 ? "0\u70B9\uFF08\u8CB7\u308F\u306A\u3044\u8A2D\u5B9A\uFF09" : "\u8A72\u5F53\u306A\u3057";
@@ -17827,14 +18131,15 @@ async function _loadNextOpen(){
         activePred.trifecta.forEach(function(t) {
           var liveOdds = raceOdds && raceOdds.trifecta ? raceOdds.trifecta[t.combo] : null;
           var odds3 = liveOdds != null ? liveOdds : t.odds != null ? t.odds : null;
-          var ev3 = odds3 != null ? calcEV(t.prob, odds3) : t.ev != null ? t.ev : null;
+          var _hasP = Number.isFinite(t.prob);
+          var ev3 = odds3 != null && _hasP ? calcEV(t.prob, odds3) : t.ev != null ? t.ev : null;
           var evHtml = evBadge(ev3);
           if (activePred.evApplied && ev3 != null && ev3 < 1) {
             evHtml += '<span style="font-size:11px;color:var(--danger);font-weight:700;margin-left:4px">\u5999\u5473\u6D88\u5931</span>';
           }
           var oddsStr = odds3 != null ? '<span class="odds-val"> ' + Number(odds3).toFixed(1) + "\u500D</span>" : "";
           var stakeStr = t.stakeYen && !t.stakeSuppressed ? '<span style="font-size:11px;color:var(--accent);font-weight:700;margin-left:4px">\xA5' + t.stakeYen.toLocaleString() + "</span>" : "";
-          predHtml += '<span class="bet-chip">' + t.combo + ' <span class="fs-9 c-dim">' + (t.prob * 100).toFixed(1) + "%</span>" + oddsStr + evHtml + stakeStr + "</span>";
+          predHtml += '<span class="bet-chip">' + t.combo + (_hasP ? ' <span class="fs-9 c-dim">' + (t.prob * 100).toFixed(1) + "%</span>" : "") + oddsStr + evHtml + stakeStr + "</span>";
         });
         predHtml += _emptyBetsNote(activePred.trifecta, settings.betCount3, 10);
         predHtml += "</div>";
@@ -17876,7 +18181,14 @@ async function _loadNextOpen(){
       }
       var anaSrc = activePred || progPred;
       var anaTopN = Math.min(6, _parseBetCount(settings.betCountAna, 3));
-      if (anaSrc && anaSrc.marks && anaTopN === 0) {
+      if (lockedPred && activePred) {
+        var _lockedAna = Array.isArray(activePred.ana) ? activePred.ana : [];
+        if (_lockedAna.length) {
+          predHtml += '<div style="margin-top:12px;padding:8px;background:rgba(255,87,34,0.08);border-left:3px solid #FF5722;border-radius:6px"><div class="bet-label" style="color:#FF5722">\u{1F525} \u7A74\u4E88\u60F3 <span style="font-size:11px;color:var(--text-dim);font-weight:400">\u7DE0\u5207\u306E\u6642\u70B9\u306E\u7D44</span></div><div class="bet-combos">' + _lockedAna.map(function(c) {
+            return '<span class="bet-chip">' + escText(String(c)) + "</span>";
+          }).join("") + "</div></div>";
+        }
+      } else if (anaSrc && anaSrc.marks && anaTopN === 0) {
         predHtml += '<div style="margin-top:12px;padding:8px;background:rgba(255,87,34,0.08);border-left:3px solid #FF5722;border-radius:6px"><div class="bet-label" style="color:#FF5722">\u{1F525} \u7A74\u4E88\u60F3</div><div class="bet-combos"><span class="fs-9 c-dim">0\u70B9\uFF08\u8CB7\u308F\u306A\u3044\u8A2D\u5B9A\uFF09</span></div></div>';
       } else if (anaSrc && anaSrc.marks) {
         var _recommendedCombos = [];
@@ -19148,7 +19460,12 @@ function calcTodayStats(){
   if(typeof _sweepMissingResults==='function') _sweepMissingResults(8);
   var today=todayStr();
   var history=safeParse('boatrace_history', []);   // PA-5
-  var verified=history.filter(function(h){return h.date===today && h.actual && h.actual.length>0});
+  var verifiedAll=history.filter(function(h){return h && h.date===today && h.actual && h.actual.length>0});
+  // 2026-12-08: 結果の後に作った予想 (backfilled) は数えない。そのレースの結果を知った後の予想で、入れると成績が実際より
+  //   良く出る（利用者の指摘「運よく成績が良くなるなら、その計算式も直すべき」）。締切の後に作っても、締切までの情報だけで
+  //   作った予想 (late。_lockDeadlinePredictions) は数える。2026-08-11 に「除外すると大半が消える」として開示だけにしたが、
+  //   閉じていた間のレースも締切の時点の予想を記録するようになり、backfilled はまれになった。
+  var verified=verifiedAll.filter(function(h){return !h.backfilled});
 
   var betCount3=_parseBetCount(settings.betCount3,10);   // 0 点（購入しない）を既定値に化けさせない
   var betCount2=_parseBetCount(settings.betCount2,5);
@@ -19219,11 +19536,8 @@ function calcTodayStats(){
     if(h.exacta_hit){  ss.hit2++; ss.payout2+=(h.payout2||0); }
   });
 
-  // FIX (2026-08-11): 事後生成（レース確定後に初めて予想したもの）は、その結果を
-  //   学習済みの racerDB/L2 と確定オッズで計算しているため実運用性能ではない。
-  //   件数を返し、成績タブで正直に開示する（除外すると大半が消えて指標が使えなく
-  //   なるため、除外ではなく開示を選択）。
-  var backfilledN = verified.filter(function(h){ return h.backfilled; }).length;
+  // 数えなかった件数（成績タブに出す）
+  var backfilledN = verifiedAll.length - verified.length;
   return {
     today:today, total:verified.length, tri:tri, exa:exa, ana:ana,
     typeStats:typeStats, stadiumStats:stadiumStats,
@@ -19261,8 +19575,8 @@ function _rateColor(rate){
     document.getElementById("statSummary").innerHTML = '<div class="stat-card"><div class="stat-num" style="color:var(--accent)">' + s.total + '</div><div class="stat-label">\u672C\u65E5 \u5224\u5B9A\u6E08</div></div><div class="stat-card"><div class="stat-num" style="color:var(--gold)">' + s.tri.hits + '</div><div class="stat-label">3\u9023\u5358\u7684\u4E2D</div></div><div class="stat-card"><div class="stat-num" style="color:' + (triRate3 >= 100 ? "var(--success)" : "var(--danger)") + '">' + triRate3 + '%</div><div class="stat-label">3\u9023\u5358\u56DE\u53CE\u7387</div></div>';
     var _bf = document.getElementById("statLeakageNote");
     if (_bf) {
-      if (s.backfilled > 0 && s.total > 0) {
-        _bf.textContent = "\u26A0 " + s.total + " \u4EF6\u4E2D " + s.backfilled + " \u4EF6\u306F\u30EC\u30FC\u30B9\u78BA\u5B9A\u5F8C\u306B\u751F\u6210\u3055\u308C\u305F\u4E88\u60F3\u3067\u3059\u3002\u305D\u306E\u7D50\u679C\u3092\u5B66\u7FD2\u6E08\u307F\u306E\u30C7\u30FC\u30BF\u3068\u78BA\u5B9A\u30AA\u30C3\u30BA\u3067\u8A08\u7B97\u3057\u3066\u3044\u308B\u305F\u3081\u3001\u4E0B\u306E\u7684\u4E2D\u7387\u30FB\u56DE\u53CE\u7387\u306F\u5B9F\u969B\u306E\u904B\u7528\u6210\u7E3E\u3088\u308A\u826F\u304F\u51FA\u307E\u3059\u3002";
+      if (s.backfilled > 0) {
+        _bf.textContent = "\u7D50\u679C\u304C\u51FA\u305F\u5F8C\u306B\u4F5C\u3063\u305F\u4E88\u60F3 " + s.backfilled + " \u4EF6\u306F\u3001\u6210\u7E3E\u306B\u5165\u308C\u3066\u3044\u307E\u305B\u3093\uFF08\u305D\u306E\u30EC\u30FC\u30B9\u306E\u7D50\u679C\u3092\u77E5\u3063\u305F\u5F8C\u306E\u4E88\u60F3\u306A\u306E\u3067\u3001\u5165\u308C\u308B\u3068\u6210\u7E3E\u304C\u5B9F\u969B\u3088\u308A\u826F\u304F\u51FA\u308B\u305F\u3081\uFF09\u3002";
         _bf.style.display = "block";
       } else {
         _bf.style.display = "none";
@@ -19433,7 +19747,7 @@ function _rateColor(rate){
     var unitBet = 100;
     var byDate = {};
     (history || []).forEach(function(h) {
-      if (!h || !h.date || !h.actual || !h.actual.length) return;
+      if (!h || !h.date || !h.actual || !h.actual.length || h.backfilled) return;
       var d = byDate[h.date];
       if (!d) {
         d = byDate[h.date] = {
@@ -19482,6 +19796,7 @@ function _rateColor(rate){
     return s.length === 8 ? s.slice(4, 6) + "/" + s.slice(6) : s;
   }
   function renderDailyStats() {
+    if (typeof _g._dedupHistory === "function") _g._dedupHistory();
     var history = _g.safeParse("boatrace_history", []);
     var st = _g.settings || {};
     var b3 = _g._parseBetCount(st.betCount3, 10);
@@ -19693,7 +20008,7 @@ function loadSettings(){
   try{for(var k in localStorage) lsUsed+=((localStorage.getItem(k)||'').length*2)}catch(e){}
 
   // PE-3: データ収集サマリ + 予測モデル学習状況
-  var dates = {}; history.forEach(function(h){ if(h.date) dates[h.date]=1; });
+  var dates = {}; history.forEach(function(h){ if(h && h.date) dates[h.date]=1; });
   var dayCount = Object.keys(dates).length;
   var plattAge = _plattCoeffs.fittedAt ? Math.floor((Date.now()-_plattCoeffs.fittedAt)/86400000)+'日前' : '未校正';
   var plattStatus = (_plattCoeffs.a===1 && _plattCoeffs.b===0) ? 'identity (校正前)' : 'a='+_plattCoeffs.a.toFixed(2)+' b='+_plattCoeffs.b.toFixed(2);
@@ -19720,7 +20035,10 @@ function loadSettings(){
         ? '<span class="c-success">✓ 自動再校正条件を満たしています</span>'
         : '<span style="color:var(--text-dim)">再校正まで残り '+(TUNING.PREDICTION.PLATT_MIN_SAMPLES - withProbs.length)+' 件</span>')
     + '<br><br><b>📡 データソース</b> <span style="font-size:11px;color:var(--text-dim)">(各経路の鮮度を診断)</span>'
-    + '<div id="dataSourcesPanel" style="font-size:11px;margin-top:6px">読込中...</div>';
+    + '<div id="dataSourcesPanel" style="font-size:11px;margin-top:6px">読込中...</div>'
+    // 2026-12-08: いま動いているアプリの版（この行は新しい版の JS だけが書く。行が無ければ前の版が動いている）
+    + '<div id="appVersionLine" style="font-size:11px;margin-top:8px;color:var(--text-dim)"></div>';
+  if(typeof _renderAppVersionLine === 'function') _renderAppVersionLine();
 
   // D2a (2026-05-17): 各データソースの updated_at を並列 fetch し鮮度可視化
   if(typeof _renderDataSourcesPanel === 'function'){
@@ -19736,6 +20054,22 @@ function loadSettings(){
       }
     });
   }
+}
+
+// 2026-12-08: 設定の「アプリの版」。index.html が読んだ版 (?v=) と、service worker の版を並べて出す。
+//   2 つが違う間は、まだ入れ替えの途中（次に開いた時か、右上の「更新」で入れ替わる）。
+function _renderAppVersionLine(){
+  var el = document.getElementById('appVersionLine');
+  if(!el) return;
+  var pageVer = _pageVer();
+  var show = function(swVer){
+    var same = !swVer || swVer === pageVer;
+    el.textContent = '🧩 アプリの版: ' + (pageVer || '不明')
+      + (swVer ? '（控え: ' + swVer + '）' : '')
+      + (same ? '' : ' ← 入れ替え中。もう一度開き直すか、右上の「更新」を押してください');
+  };
+  show('');
+  _swAskVer(navigator.serviceWorker && navigator.serviceWorker.controller, 3000, function(v){ if(v) show(v); });
 }
 
 // D2a (2026-05-17): データソースの鮮度を並列 fetch して可視化
@@ -19809,7 +20143,7 @@ function exportHistoryCSV(){
   if(!history.length){ alert('履歴がありません'); return; }
   var rows = ['date,stadium,race,raceType,winner_actual,p1,p2,p3,p4,p5,p6,trifecta_hit,exacta_hit,payout3,payout2'];
   history.forEach(function(h){
-    if(!Array.isArray(h.mark_probs)) return;
+    if(!h || !Array.isArray(h.mark_probs)) return;
     var probs = {};
     h.mark_probs.forEach(function(mp){ probs[mp.boat] = mp.prob; });
     var winner = (h.actual && h.actual[0]) || '';
@@ -19885,6 +20219,9 @@ function rebuildDB(){
     localStorage.removeItem('boatrace_racerDB');
     localStorage.removeItem('boatrace_stadiumDB');
     localStorage.removeItem('boatrace_pairwiseDB');
+    // 2026-12-08: 「入れ済み」の印も消す（残すと、作り直した DB に今日の結果・展示が入らない）
+    localStorage.removeItem('boatrace_db_applied');
+    localStorage.removeItem('boatrace_learn_applied');
     location.reload();
   }
 }
@@ -20042,6 +20379,8 @@ async function refreshThisRace(){
       try{ if(typeof _kickOffLiveOddsRefresh==='function') _kickOffLiveOddsRefresh(currentStadium,currentRace); }catch(e){}
     }catch(e){}
 
+    // 2026-12-08: 結果を端末の集計に入れる前に、締切を過ぎたレースの予想を確定させる（_lockDeadlinePredictions）
+    if(typeof _lockDeadlinePredictions==='function') await _lockDeadlinePredictions();
     if(resultData) updateDBFromResults(resultData,programData);
     updateHistoryWithResults();
 
@@ -20401,6 +20740,79 @@ function showUpdateToast(onUpdate){
   document.getElementById('br-update-dismiss').addEventListener('click', function(){ toast.remove(); });
 }
 
+// 2026-12-08: ページの版（index.html の ?v=）と、service worker の版を尋ねる（GET_VERSION。答えが無ければ ''）
+function _pageVer(){
+  try{ var s=document.querySelector('script[src*="app-critical"]'), m=s&&/[?&]v=([0-9a-f]+)/.exec(s.src); return m?m[1]:''; }catch(_){ return ''; }
+}
+function _swAskVer(w, ms, cb){
+  var done=false, fin=function(v){ if(!done){ done=true; cb(v); } };
+  try{
+    if(!w || typeof MessageChannel==='undefined') return fin('');
+    var ch=new MessageChannel();
+    ch.port1.onmessage=function(e){ fin(e.data&&e.data.version?String(e.data.version).replace(/^br-oracle-/,''):''); };
+    w.postMessage({type:'GET_VERSION'},[ch.port2]);
+  }catch(_){ return fin(''); }
+  setTimeout(function(){ fin(''); }, ms);
+}
+// 2026-12-08: 新しい版の知らせと、画面に戻った時の更新確認（_setupServiceWorker が登録の後に呼ぶ）
+function _swWireUpdates(reg, safeUpdate){
+  // 画面に戻った時も、新しい版が出ていないか確かめる（5 分に 1 回まで）。iPhone はホーム画面から開いても、多くは
+  //   前の画面に戻るだけで読み込み直さないので、起動時と 30 分ごとの確認だけでは替わらなかった
+  var updAt = Date.now();
+  document.addEventListener('visibilitychange', function(){
+    if(document.visibilityState !== 'visible' || Date.now() - updAt < 300000) return;
+    updAt = Date.now();
+    safeUpdate(reg);
+  });
+  reg.addEventListener('updatefound', function(){
+    var nw = reg.installing;
+    if(!nw) return;
+    nw.addEventListener('statechange', function(){
+      if(nw.state !== 'installed' || !navigator.serviceWorker.controller) return;
+      // 動いている JS と同じ版なら知らせない（公開後の 1 回目の起動は、もう新しい版で動いている）。
+      //   「更新」は読み直す（新しい service worker は install ですぐ有効になるので、SKIP_WAITING だけでは何も起きなかった）
+      _swAskVer(nw, 3000, function(v){
+        if(v && v === _pageVer()) return;
+        console.log('[SW] new version available');
+        showUpdateToast(function(){
+          if(typeof window._markSwUpdateRequested === 'function') window._markSwUpdateRequested();
+          try{ nw.postMessage({type:'SKIP_WAITING'}); }catch(_){}
+          location.reload();
+        });
+      });
+    });
+  });
+}
+// 2026-12-08: 新しい版の service worker に替わった時（controllerchange）の読み直し（_setupServiceWorker が呼ぶ）
+function _swWireController(){
+  var userTriggered = false, reloadDone = false;
+  // このページを開いた時に、もう service worker が付いていたか（= 次に来るのは版の入れ替え）
+  var hadController = !!navigator.serviceWorker.controller;
+  window._markSwUpdateRequested = function(){ userTriggered = true; };
+  navigator.serviceWorker.addEventListener('controllerchange', function(){
+    // PI-fix: iOS standalone で SW skipWaiting した場合も自動 reload して新 JS に切替（1 セッション 1 回だけ）。
+    // 初めて開いた時（service worker がまだ付いていなかった時）は、install + clients.claim() でも発火するので読み直さない
+    //   （初回訪問者の余計な reload と、Lighthouse / VRT テストの誤動作を防ぐ）。
+    // 2026-12-08: 版の入れ替えでは、更新の知らせを押さなくても読み直す。ただし、動いている JS（index.html の ?v=）と
+    //   同じ版の service worker に替わっただけなら読み直さない（公開後の 1 回目の起動は、もう新しい版の JS で動いている。
+    //   sw.js の cacheFirstStatic）。版が分からない時は読み直す。
+    if(reloadDone) return;
+    if(!userTriggered && !hadController) return;
+    _swAskVer(navigator.serviceWorker.controller, 3000, function(v){
+      if(reloadDone) return;
+      if(!userTriggered && v && v === _pageVer()) return;
+      // 1 分以内に読み直したばかりなら、もう読み直さない（繰り返しを防ぐ）。印を残せない時は、押した時だけ読み直す。
+      var last = 0;
+      try { last = +sessionStorage.getItem('br_sw_reload_at') || 0; } catch(_) {}
+      if(Date.now() - last < 60000) return;
+      try { sessionStorage.setItem('br_sw_reload_at', String(Date.now())); } catch(_) { if(!userTriggered) return; }
+      reloadDone = true;
+      console.log('[SW] new controller, reloading');
+      location.reload();
+    });
+  });
+}
+
 // PH-3 + PH-4: SW 登録 / 一部 setup を first paint 後に遅延 (TBT 削減)
 //   scheduler.postTask があれば 'background' priority で投入
 //   フォールバックは setTimeout
@@ -20415,6 +20827,8 @@ function _runIdleTask(fn, delay){
 
 // PH-3: SW 登録は load 後 + 余裕をもった setTimeout でさらに遅延
 //   これにより HTML parse + first paint 期に SW 登録が混入しない
+// 2026-12-08: この JS は「版の入れ替えを自分で扱える版」の印。前の版の JS で動いた時の見張り役 (assets/app-guard.min.js) が見る
+self.__BR_UPDATE_AWARE = 1;
 function _setupServiceWorker(){
   if(!capabilities.has('service_worker')) return;
   // updateViaCache:'none' で sw.js 自体を HTTP cache から外し、
@@ -20449,37 +20863,13 @@ function _setupServiceWorker(){
           return;
         }
       } catch(_){}
-      reg.addEventListener('updatefound', function(){
-        var nw = reg.installing;
-        if(!nw) return;
-        nw.addEventListener('statechange', function(){
-          if(nw.state === 'installed' && navigator.serviceWorker.controller){
-            console.log('[SW] new version available');
-            showUpdateToast(function(){
-              if(typeof window._markSwUpdateRequested === 'function') window._markSwUpdateRequested();
-              nw.postMessage({type:'SKIP_WAITING'});
-            });
-          }
-        });
-      });
+      // 2026-12-08: 新しい版の知らせ・画面に戻った時の更新確認は rest（_swWireUpdates）
+      if(typeof _swWireUpdates === 'function') _swWireUpdates(reg, _safeSwUpdate);
     })
     .catch(function(err){ console.warn('[SW] register failed', err); });
 
-  var _userTriggeredSwUpdate = false;
-  var _swReloadDone = false;
-  window._markSwUpdateRequested = function(){ _userTriggeredSwUpdate = true; };
-  navigator.serviceWorker.addEventListener('controllerchange', function(){
-    // PI-fix: iOS standalone で SW skipWaiting した場合も自動 reload して
-    //   新 JS に切替（古い JS を引きずるのを防ぐ）。1 セッション 1 回だけ。
-    // FIX: 初回 SW install + clients.claim() でも controllerchange が発火するため、
-    //   user 操作（更新トースト tap → SKIP_WAITING）起点の場合のみ reload する。
-    //   これで初回訪問者の余計な reload と、Lighthouse / VRT テストの誤動作を防ぐ。
-    if(_swReloadDone) return;
-    if(!_userTriggeredSwUpdate) return;
-    _swReloadDone = true;
-    console.log('[SW] new controller (user-triggered), reloading');
-    location.reload();
-  });
+  // 2026-12-08: 新しい版の service worker に替わった時の読み直しは rest（_swWireController）
+  if(typeof _swWireController === 'function') _swWireController();
   navigator.serviceWorker.addEventListener('message', function(e){
     if(e.data && e.data.type === 'NEW_VERSION'){
       console.log('[SW] activated new version:', e.data.version);

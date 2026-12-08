@@ -2857,6 +2857,11 @@ window.addEventListener('unhandledrejection', function(e){
 /* MOVED: function pairwiseScore */
 
 // 節間調整 / 対戦相性データを results から学習
+// 2026-12-08: 端末の学習を 1 レースにつき 1 回だけにする印。対戦成績・進入・ST の学習は、起動のたびに、その日の
+//   結果・展示を全部足し直していた（同じレースを何度も数える。CLAUDE.md §7 の「画面を更新するたびに数え直す」）。
+//   種類 (kind) ごとに「日付_場_R」を覚える。古い印から捨てる（L2_KEY_LIMIT）。
+/* MOVED: function _learnOnce */
+/* MOVED: function _saveLearnOnce */
 /* MOVED: function learnSeriesAndPairwiseFromResults */
 
 // ===============================================
@@ -3164,6 +3169,22 @@ var _autoSaveBusy = false;
 /* MOVED: function _closedAtMs */
 /* MOVED: function _autoSavePreClosePredictions */
 
+// 2026-12-08: 締切を過ぎたレースの予想を、締切の時点で手に入る情報（番組表・展示・気象・前の日までの集計と、
+//   その時点で端末の集計に入っていた結果）だけで確定させる。
+//   利用者の指摘「開けない時間も展示が出たら予想が更新され保持されないとおかしい」。予想を履歴に保存するのはアプリを
+//   開いている間だけなので、閉じていた間のレースは、朝の予想（展示の前）のまま締切で固定されるか、結果が出た後に作る
+//   予想（そのレースの結果が端末の集計に入っている = backfilled）になっていた。
+//   ここでは「締切を過ぎ、そのレースの結果をまだ端末の集計 (updateDBFromResults) に入れていない」レースだけを、
+//   展示が 4 艇以上届いていて、記録の予想がそれより少ない展示で作られていれば（朝の予想・記録なし・展示の途中）、
+//   予想し直して記録する（late: true。backfilled ではない）。予想は結果を入力にしない。
+//   呼ぶ側の決まり: 当日の結果を端末の集計に入れる処理（learnFromResults・updateDBFromResults・
+//   learnSeriesAndPairwiseFromResults・learnEntryPatternFromResults）と、展示を学ぶ処理（learnRacerStFromPreviews）の前に、
+//   必ずこれを await する。そうすれば、作り直す予想に、締切の後に分かった結果が混ざらない。
+var _lockPromise = null;
+/* MOVED: function _lockDeadlinePredictions */
+/* MOVED: function _lockCandidates */
+/* MOVED: function _lockDeadlinePredictionsImpl */
+
 // 全場の確定レースを予想 → 履歴へ。保存できた件数を返す。
 //   2026-11-14: 終わったら (成否・早期 return を問わず) その日の集計が 1 回済んだ印
 //   (_histReady) を立て、TOP のサマリーを描き直す。従来は履歴を埋めても TOP を誰も
@@ -3185,6 +3206,32 @@ var _autoSaveBusy = false;
 // batch (任意): {history: 配列, dirty: bool}。渡すと localStorage を読み書きせず、その配列を
 //   直接更新して dirty を立てる (呼出側がまとめて 1 回保存する。_backfillTodayPredictions 用)。
 /* MOVED: function savePrediction */
+
+// 2026-12-08: 結果がそろったか。1〜3 着の 3 艇が分かれば、そろった。完走が 2 艇以下のレース（3 連単は返還）は、
+//   払戻が出たら、そろったとする。途中の結果（着順が 1〜2 艇だけ・払戻なし）では、そろっていない。
+/* MOVED: function _resultReady */
+// 2026-12-08: 的中の判定を 1 か所にまとめる（レース一覧・レース詳細・成績・TOP・日別が同じ答えを出すように）。
+//   結果から「当たりの組」と、組ごとの払戻を作る。
+//   - 着順は 1〜6 着だけを使う（上流の 7 以上は失格・欠場などの印で、着順ではない。完走が 2 艇なら 3 連単の当たりは無い）
+//   - 同着は、同着の艇を入れ替えた組もすべて当たり（同着の組は、どちらも払い戻される）
+//   - 払戻は、組ごとに refund の combination から引く（[0] ではない。同着で 2 つ目の組が当たった時も、その組の払戻）
+//   - sig = 判定に使った中身の印。結果が訂正された・払戻が後から届いた時に、判定し直すかを、これで決める
+/* MOVED: function _raceOutcome */
+// 買い目 (組の配列) が当たりか。同着で 2 つの組を買っていれば、払戻は両方の和
+/* MOVED: function _betsHit */
+// 履歴の 1 件を、結果 (_raceOutcome) で判定する。予想（買い目）には触らない。払戻は前の値を消してから付ける
+//   （締切の後に予想を作り直した時・結果が訂正された時に、前の判定の払戻を残さない）
+/* MOVED: function _judgeEntry */
+/* MOVED: function _attachActual */
+// 2026-12-08: レース一覧の結果の行の判定（critical の openStadium が typeof で呼ぶ）。hc = {h: 履歴, d: 今日}。
+//   その行が履歴に無い時は読み直す（この描画の中で savePrediction が保存した分）。
+//   返り値 {hit: true / false / null（記録が無い・結果がそろっていない）, ref: 結果の後に作った予想か（成績に数えない）}
+/* MOVED: function _listResultJudge */
+// 履歴から、そのレースの 1 件を選ぶ（同じレースの行が 2 つある古いデータでも、全画面で同じ行を使う。
+//   選び方は _dedupHistory が残す行と同じ: 結果の付いた行 > 先の行、結果の付いた行どうしは払戻の多い方）
+/* MOVED: function _pickHistoryEntry */
+// 2026-12-08: 展示タイムが届いている艇の数（previews の行は展示の前からあり、その間は全艇 0）
+/* MOVED: function _pvExhibitionCount */
 
 /* MOVED: function checkHit */
 
@@ -3241,6 +3288,9 @@ var _autoSaveBusy = false;
 var _formLoadAt=0;
 var _formTried=false;
 var _formFails=0;
+// 2026-12-08: 最初の読み込みが終わるのを待つ（_lockDeadlinePredictions。ms を過ぎたら false）
+var _formTriedWaiters=[];
+/* MOVED: function _waitFormTried */
 /* MOVED: function _loadFormDB */
 // 集計が届く前に描いたレース一覧・レース詳細は、L1 だけの予想になっている → 届いたら描き直す（TOP は呼ぶ側が描き直す）
 /* MOVED: function _rerenderAfterForm */
@@ -3451,8 +3501,8 @@ var _backfillTimer = null;
     var sumDiv = document.getElementById("topSummary");
     if (!sumDiv) return;
     var acc = getAccuracy();
-    var wait = !acc.total && !globalThis._histReady;
-    sumDiv.innerHTML = '<div class="summary-bar"><div class="summary-item"><div class="s-num" style="color:var(--accent)">' + (wait ? "\u2026" : acc.total) + '</div><div class="s-label">\u5224\u5B9A\u6E08</div></div><div class="summary-item"><div class="s-num" style="color:var(--gold)">' + (wait ? "\u2026" : acc.trifectaHit) + '</div><div class="s-label">3\u9023\u5358\u7684\u4E2D</div></div><div class="summary-item"><div class="s-num" style="color:var(--text)">' + (wait ? "\u2026" : acc.trifectaRate + "%") + '</div><div class="s-label">\u7684\u4E2D\u7387</div></div><div class="summary-item"><div class="s-num" style="color:' + (acc.roi3 == null ? "var(--text)" : acc.roi3 >= 100 ? "var(--success)" : "var(--danger)") + '">' + (wait ? "\u2026" : acc.roi3 == null ? "-" : acc.roi3.toFixed(1) + "%") + '</div><div class="s-label">\u56DE\u53CE\u7387</div></div></div>' + (acc.backfilled > 0 ? '<div class="c-dim" style="font-size:12px;text-align:center;margin-top:2px">\u3046\u3061 ' + acc.backfilled + " \u4EF6\u306F\u30EC\u30FC\u30B9\u78BA\u5B9A\u5F8C\u306B\u751F\u6210\u3057\u305F\u4E88\u60F3\uFF08\u5B9F\u969B\u3088\u308A\u826F\u304F\u51FA\u307E\u3059\uFF09</div>" : "");
+    var wait = !acc.total && !acc.backfilled && !globalThis._histReady;
+    sumDiv.innerHTML = '<div class="summary-bar"><div class="summary-item"><div class="s-num" style="color:var(--accent)">' + (wait ? "\u2026" : acc.total) + '</div><div class="s-label">\u5224\u5B9A\u6E08</div></div><div class="summary-item"><div class="s-num" style="color:var(--gold)">' + (wait ? "\u2026" : acc.trifectaHit) + '</div><div class="s-label">3\u9023\u5358\u7684\u4E2D</div></div><div class="summary-item"><div class="s-num" style="color:var(--text)">' + (wait ? "\u2026" : acc.trifectaRate + "%") + '</div><div class="s-label">\u7684\u4E2D\u7387</div></div><div class="summary-item"><div class="s-num" style="color:' + (acc.roi3 == null ? "var(--text)" : acc.roi3 >= 100 ? "var(--success)" : "var(--danger)") + '">' + (wait ? "\u2026" : acc.roi3 == null ? "-" : acc.roi3.toFixed(1) + "%") + '</div><div class="s-label">\u56DE\u53CE\u7387</div></div></div>' + (acc.backfilled > 0 ? '<div class="c-dim" style="font-size:12px;text-align:center;margin-top:2px">\u7D50\u679C\u306E\u5F8C\u306B\u4F5C\u3063\u305F\u4E88\u60F3 ' + acc.backfilled + " \u4EF6\u306F\u6570\u3048\u3066\u3044\u307E\u305B\u3093</div>" : "");
   }
   function renderStadiums() {
     document.getElementById("topLoading").style.display = "none";
@@ -3592,8 +3642,7 @@ var _backfillTimer = null;
     var raceNums = Object.keys(stadium).sort(function(a, b2) {
       return parseInt(a) - parseInt(b2);
     });
-    var _historyForLoop = typeof safeParse === "function" ? safeParse("boatrace_history", []) : [];
-    var _todayForLoop = typeof todayStr === "function" ? todayStr() : "";
+    var _hctx = { h: typeof safeParse === "function" ? safeParse("boatrace_history", []) : [], d: todayStr() };
     var _sidNum = parseInt(sid);
     var html = '<table class="race-table">';
     html += "<thead><tr>";
@@ -3674,34 +3723,20 @@ var _backfillTimer = null;
         var res = resultData[sid][rn];
         var _rawResults = res && Array.isArray(res.results) ? res.results : [];
         var places = _rawResults.filter(function(x2) {
-          return x2 && Number.isFinite(x2.place) && x2.racer_boat_number;
+          return x2 && Number.isFinite(x2.place) && x2.place >= 1 && x2.place <= 6 && x2.racer_boat_number;
         }).sort(function(a, b2) {
           return a.place - b2.place;
         }).slice(0, 3);
-        if (places.length < 3) return;
-        var actualCombo = places[0].racer_boat_number + "-" + places[1].racer_boat_number + "-" + places[2].racer_boat_number;
-        var hit;
-        var _saved = null;
-        for (var _hi = 0; _hi < _historyForLoop.length; _hi++) {
-          var _e = _historyForLoop[_hi];
-          if (_e && _e.date === _todayForLoop && parseInt(_e.stadium) === _sidNum && parseInt(_e.race) === parseInt(rn)) {
-            _saved = _e;
-            break;
-          }
-        }
-        if (_saved && Array.isArray(_saved.trifecta_bets)) {
-          hit = _saved.trifecta_bets.indexOf(actualCombo) >= 0;
-        } else {
-          hit = pred.trifecta.some(function(t2) {
-            return t2.combo === actualCombo;
-          });
-        }
-        html += '<tr data-action="openRace" data-arg-sid="' + sid + '" data-arg-rn="' + rn + '" style="background:' + (hit ? "#E8F5E9" : "#FFEBEE") + '">';
-        html += '<td class="race-result-cell ' + (hit ? "hit" : "miss") + '">' + (hit ? "\u7684\u4E2D" : "\xD7") + "</td>";
+        if (places.length < 3 && !(typeof _resultReady === "function" && _resultReady(res))) return;
+        var _j = typeof _listResultJudge === "function" ? _listResultJudge(_hctx, _sidNum, rn, res) : null;
+        var hit = _j ? _j.hit : null;
+        var _ref = !!(_j && _j.ref);
+        html += '<tr data-action="openRace" data-arg-sid="' + sid + '" data-arg-rn="' + rn + '"' + (hit == null ? "" : ' style="background:' + (hit ? "#E8F5E9" : "#FFEBEE") + '"') + ">";
+        html += '<td class="race-result-cell' + (hit == null ? "" : hit ? " hit" : " miss") + '">' + (hit == null ? _ref ? "\u53C2\u8003" : "\u78BA\u5B9A" : hit ? "\u7684\u4E2D" : "\xD7") + "</td>";
         for (var bn2 = 1; bn2 <= 6; bn2++) {
           var placeNum = null;
-          places.forEach(function(p, pi) {
-            if (p && p.racer_boat_number === bn2) placeNum = pi + 1;
+          places.forEach(function(p) {
+            if (p && p.racer_boat_number === bn2) placeNum = p.place;
           });
           html += '<td class="race-result-cell">' + (placeNum ? placeNum + "\u7740" : "") + "</td>";
         }
@@ -3863,6 +3898,10 @@ var _chartLoadingPromise = null;
 // ===============================================
 /* MOVED: function loadSettings */
 
+// 2026-12-08: 設定の「アプリの版」。index.html が読んだ版 (?v=) と、service worker の版を並べて出す。
+//   2 つが違う間は、まだ入れ替えの途中（次に開いた時か、右上の「更新」で入れ替わる）。
+/* MOVED: function _renderAppVersionLine */
+
 // D2a (2026-05-17): データソースの鮮度を並列 fetch して可視化
 //   設定画面 → dataSourcesPanel に書込
 /* MOVED: function _renderDataSourcesPanel */
@@ -3950,6 +3989,14 @@ try{ localStorage.removeItem('boatrace_github_pat'); }catch(_){}
 // PD-3: 新版検出時のトースト + 即時更新フロー
 /* MOVED: function showUpdateToast */
 
+// 2026-12-08: ページの版（index.html の ?v=）と、service worker の版を尋ねる（GET_VERSION。答えが無ければ ''）
+/* MOVED: function _pageVer */
+/* MOVED: function _swAskVer */
+// 2026-12-08: 新しい版の知らせと、画面に戻った時の更新確認（_setupServiceWorker が登録の後に呼ぶ）
+/* MOVED: function _swWireUpdates */
+// 2026-12-08: 新しい版の service worker に替わった時（controllerchange）の読み直し（_setupServiceWorker が呼ぶ）
+/* MOVED: function _swWireController */
+
 // PH-3 + PH-4: SW 登録 / 一部 setup を first paint 後に遅延 (TBT 削減)
 //   scheduler.postTask があれば 'background' priority で投入
 //   フォールバックは setTimeout
@@ -3957,6 +4004,8 @@ try{ localStorage.removeItem('boatrace_github_pat'); }catch(_){}
 
 // PH-3: SW 登録は load 後 + 余裕をもった setTimeout でさらに遅延
 //   これにより HTML parse + first paint 期に SW 登録が混入しない
+// 2026-12-08: この JS は「版の入れ替えを自分で扱える版」の印。前の版の JS で動いた時の見張り役 (assets/app-guard.min.js) が見る
+self.__BR_UPDATE_AWARE = 1;
 /* MOVED: function _setupServiceWorker */
 
 // PG-6: stadium-card event delegation
@@ -4267,6 +4316,8 @@ async function forceRefresh(){
       if(k && k.indexOf('bc_')===0) bcKeys.push(k);
     }
     bcKeys.forEach(function(k){ try{ localStorage.removeItem(k); }catch(_){} });
+    // 2026-12-08: 新しい版のアプリが出ていないかも確かめる（出ていれば入れ替えて読み直す。controllerchange）
+    try{ navigator.serviceWorker.getRegistration().then(function(r){ if(r) return r.update(); }).catch(function(){}); }catch(_){}
 
     // 3) Open API + 自前 data/* を再取得
     var t = Date.now();
@@ -4428,6 +4479,7 @@ function _migrateDropStaleTodayHistory(){
   var hist = safeParse('boatrace_history', []);
   var before = hist.length;
   hist = hist.filter(function(h){
+    if(!h) return false;
     if(h.date !== today) return true;
     if(!h.actual || h.actual.length === 0) return true;
     return false;   // entry.date=今日 かつ actual あり = 削除
@@ -4445,6 +4497,7 @@ function _cleanStaleHistoryToday(){
   var hist = safeParse('boatrace_history', []);
   var before = hist.length;
   hist = hist.filter(function(h){
+    if(!h) return false;                         // 2026-12-08: 壊れた行（null）は捨てる（残すと下で例外 → TOP が描けない）
     if(h.date !== today) return true;            // 今日扱い以外はそのまま
     if(!h.actual || h.actual.length === 0) return true; // 予想のみで結果未出は touch しない
     var res = resultData[h.stadium] && resultData[h.stadium][h.race];
@@ -4466,19 +4519,23 @@ function _cleanStaleHistoryToday(){
 
 function getAccuracy(){
   if(typeof _migrateDropStaleTodayHistory==='function') _migrateDropStaleTodayHistory();
+  // 2026-12-08: 成績と同じく、同じレースの行は 1 つにしてから数える（_dedupHistory）
+  if(typeof _dedupHistory==='function') _dedupHistory();
   if(typeof _cleanStaleHistoryToday==='function') _cleanStaleHistoryToday();
   var today=todayStr();
   var history=safeParse('boatrace_history', []);   // PA-5
-  var verified=history.filter(function(h){return h.date===today&&h.actual&&h.actual.length>0});
-  if(!verified.length) return{trifectaRate:'0.0',exactaRate:'0.0',total:0,trifectaHit:0,exactaHit:0,totalPayout3:0,totalPayout2:0,invest3:0,roi3:null,backfilled:0};
-  var th=0,eh=0,tp3=0,tp2=0,inv3=0,bf=0;
+  var all=history.filter(function(h){return h&&h.date===today&&h.actual&&h.actual.length>0});
+  // 2026-12-08: 結果の後に作った予想 (backfilled) は数えない（成績タブと同じ。calcTodayStats）
+  var verified=all.filter(function(h){return !h.backfilled});
+  var bf=all.length-verified.length;
+  if(!verified.length) return{trifectaRate:'0.0',exactaRate:'0.0',total:0,trifectaHit:0,exactaHit:0,totalPayout3:0,totalPayout2:0,invest3:0,roi3:null,backfilled:bf};
+  var th=0,eh=0,tp3=0,tp2=0,inv3=0;
   // 2026-11-20: TOP に回収率も出す。投資額は calcTodayStats (FA-8) と同じ「実際に推奨した点数 × 100 円」。
   var betCount3=_parseBetCount(settings.betCount3,10);
   verified.forEach(function(h){
     if(h.trifecta_hit){th++;tp3+=(h.payout3||0)}
     if(h.exacta_hit){eh++;tp2+=(h.payout2||0)}
     inv3+=(Array.isArray(h.trifecta_bets)?h.trifecta_bets.length:betCount3)*100;
-    if(h.backfilled) bf++;
   });
   return{
     trifectaRate:(th/verified.length*100).toFixed(1),
@@ -4705,31 +4762,6 @@ async function _loadNextOpen(){
   } catch(_){}
 }
 
-function showUpdateToast(onUpdate){
-  // 既存トーストがあれば削除
-  var old = document.getElementById('br-update-toast');
-  if(old) old.remove();
-  var toast = document.createElement('div');
-  toast.id = 'br-update-toast';
-  toast.setAttribute('role', 'alert');
-  toast.setAttribute('aria-live', 'polite');
-  toast.style.cssText = 'position:fixed;left:50%;bottom:80px;transform:translateX(-50%);'+
-    'background:#1A3A5C;color:#fff;padding:12px 16px;border-radius:8px;'+
-    'box-shadow:0 4px 12px rgba(0,0,0,0.25);z-index:9999;font-size:13px;'+
-    'display:flex;align-items:center;gap:12px;max-width:90%';
-  toast.innerHTML = '<span>新しいバージョンがあります</span>'+
-    '<button id="br-update-btn" style="background:#00B4D8;color:#fff;border:none;'+
-    'border-radius:4px;padding:6px 12px;font-size:12px;min-height:40px;cursor:pointer">更新</button>'+
-    '<button id="br-update-dismiss" aria-label="閉じる" style="background:transparent;'+
-    'color:#fff;border:none;font-size:18px;cursor:pointer;padding:0 4px;min-height:40px">×</button>';
-  document.body.appendChild(toast);
-  document.getElementById('br-update-btn').addEventListener('click', function(){
-    toast.remove();
-    if(typeof onUpdate === 'function') onUpdate();
-  });
-  document.getElementById('br-update-dismiss').addEventListener('click', function(){ toast.remove(); });
-}
-
 function _runIdleTask(fn, delay){
   // 直接 setTimeout fallback も capabilities.runIdle が同等カバー、ただし requestIdleCallback を
   // 含めると 3 ms 単位の遅延が増えるためここは scheduler.postTask または setTimeout の 2 段。
@@ -4773,37 +4805,13 @@ function _setupServiceWorker(){
           return;
         }
       } catch(_){}
-      reg.addEventListener('updatefound', function(){
-        var nw = reg.installing;
-        if(!nw) return;
-        nw.addEventListener('statechange', function(){
-          if(nw.state === 'installed' && navigator.serviceWorker.controller){
-            console.log('[SW] new version available');
-            showUpdateToast(function(){
-              if(typeof window._markSwUpdateRequested === 'function') window._markSwUpdateRequested();
-              nw.postMessage({type:'SKIP_WAITING'});
-            });
-          }
-        });
-      });
+      // 2026-12-08: 新しい版の知らせ・画面に戻った時の更新確認は rest（_swWireUpdates）
+      if(typeof _swWireUpdates === 'function') _swWireUpdates(reg, _safeSwUpdate);
     })
     .catch(function(err){ console.warn('[SW] register failed', err); });
 
-  var _userTriggeredSwUpdate = false;
-  var _swReloadDone = false;
-  window._markSwUpdateRequested = function(){ _userTriggeredSwUpdate = true; };
-  navigator.serviceWorker.addEventListener('controllerchange', function(){
-    // PI-fix: iOS standalone で SW skipWaiting した場合も自動 reload して
-    //   新 JS に切替（古い JS を引きずるのを防ぐ）。1 セッション 1 回だけ。
-    // FIX: 初回 SW install + clients.claim() でも controllerchange が発火するため、
-    //   user 操作（更新トースト tap → SKIP_WAITING）起点の場合のみ reload する。
-    //   これで初回訪問者の余計な reload と、Lighthouse / VRT テストの誤動作を防ぐ。
-    if(_swReloadDone) return;
-    if(!_userTriggeredSwUpdate) return;
-    _swReloadDone = true;
-    console.log('[SW] new controller (user-triggered), reloading');
-    location.reload();
-  });
+  // 2026-12-08: 新しい版の service worker に替わった時の読み直しは rest（_swWireController）
+  if(typeof _swWireController === 'function') _swWireController();
   navigator.serviceWorker.addEventListener('message', function(e){
     if(e.data && e.data.type === 'NEW_VERSION'){
       console.log('[SW] activated new version:', e.data.version);

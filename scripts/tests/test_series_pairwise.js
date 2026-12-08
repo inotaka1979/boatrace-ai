@@ -49,6 +49,26 @@ function t(name, fn){
 }
 
 console.log('[linearSlope]');
+// 2026-12-08: 当日の結果を学ぶのは、そろった結果（確定・1〜3 着の艇が分かる）を 1 レース 1 回だけ（_learnOnce）。
+//   ここの作り物の結果を、その形にそろえる: 確定の印・艇番を付け、着順が 3 艇に満たなければ、集計の外の艇
+//   （racer_number 0 = 学ばない）で埋める。テストごとに「学び済み」の印も消す（同じ場・R を使い回すため）。
+function _complete(rs) {
+  const out = rs.map((r, i) => Object.assign({ racer_boat_number: i + 1 }, r));
+  const placed = new Set(out.filter((r) => Number.isFinite(r.place) && r.place >= 1 && r.place <= 6).map((r) => r.place));
+  let boat = out.length + 1;
+  for (let p = 1; p <= 6 && placed.size < 3; p++) {
+    if (placed.has(p)) continue;
+    out.push({ racer_number: 0, racer_boat_number: boat++, place: p });
+    placed.add(p);
+  }
+  return { isFinished: true, results: out };
+}
+function _prepLearn(ctx, results) {
+  ctx._learnApplied = {};
+  for (const sid of Object.keys(results))
+    for (const rn of Object.keys(results[sid])) results[sid][rn] = _complete(results[sid][rn].results);
+  return results;
+}
 t('上昇トレンド +5/step', () => {
   const slope = ctx.linearSlope([10, 15, 20, 25, 30]);
   assert.ok(Math.abs(slope - 5) < 0.001);
@@ -145,7 +165,7 @@ t('1 レース 1 ペア 1 カウント (重複加算なし)', () => {
       }
     }
   };
-  ctx.learnSeriesAndPairwiseFromResults(results);
+  ctx.learnSeriesAndPairwiseFromResults(_prepLearn(ctx, results));
   assert.strictEqual(ctx.pairwiseDB['100-200'].races, 1, '100-200 は 1 戦');
   assert.strictEqual(ctx.pairwiseDB['100-300'].races, 1, '100-300 は 1 戦');
   assert.strictEqual(ctx.pairwiseDB['200-300'].races, 1, '200-300 は 1 戦');
@@ -171,7 +191,7 @@ t('racerDB 未登録選手のペアも対称にカウントされる', () => {
       }
     }
   };
-  ctx.learnSeriesAndPairwiseFromResults(results);
+  ctx.learnSeriesAndPairwiseFromResults(_prepLearn(ctx, results));
   // 全ペアが 1 戦であるべき (旧バグでは 100 の絡む 2 ペアが 1, 200-300 が 0 になっていた)
   assert.strictEqual(ctx.pairwiseDB['100-200'].races, 1);
   assert.strictEqual(ctx.pairwiseDB['100-300'].races, 1);
@@ -192,7 +212,7 @@ t('失格艇 (place が範囲外) は除外', () => {
       }
     }
   };
-  ctx.learnSeriesAndPairwiseFromResults(results);
+  ctx.learnSeriesAndPairwiseFromResults(_prepLearn(ctx, results));
   // 失格艇は除外されるのでペア記録は作られない
   assert.strictEqual(ctx.pairwiseDB['100-200'], undefined);
 });
@@ -208,7 +228,7 @@ t('複数レースで累積', () => {
       '3': { results: [{racer_number:100, place:1}, {racer_number:200, place:2}] },
     }
   };
-  ctx.learnSeriesAndPairwiseFromResults(results);
+  ctx.learnSeriesAndPairwiseFromResults(_prepLearn(ctx, results));
   assert.strictEqual(ctx.pairwiseDB['100-200'].races, 3, '3 戦');
   assert.strictEqual(ctx.pairwiseDB['100-200'].head2head['100'], 2, '100 が 2 勝');
   assert.strictEqual(ctx.pairwiseDB['100-200'].head2head['200'], 1, '200 が 1 勝');

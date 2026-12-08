@@ -15,8 +15,11 @@ function _renderRaceDetailBets(ctx) {
   var predHtml = '';
 
   // ========= 買い目（直前予想ベースを優先） =========
-  var activePred = hasRealPreview && pred ? pred : null;
-  var activePredLabel = hasRealPreview ? '直前予想' : '番組予想';
+  // 2026-12-08: 確定したレース（記録した締切の時点の予想 = ctx.lockedPred）は、展示の有無に関わらず、記録した買い目を出す
+  //   （展示の届かなかったレースで、今の番組表だけの予想の買い目を出していた。成績が判定に使う組と違っていた）
+  var lockedPred = !!ctx.lockedPred;
+  var activePred = (hasRealPreview || lockedPred) && pred ? pred : null;
+  var activePredLabel = lockedPred ? '締切の時点の予想' : hasRealPreview ? '直前予想' : '番組予想';
   // 2026-11-20: 買い目が 0 件のとき見出しだけが残り表示が壊れて見えるため、理由を出す。
   //   設定が 0 点なら「買わない設定」、それ以外（EV フィルタで 0 件など）は「該当なし」。
   function _emptyBetsNote(list, settingVal, def) {
@@ -76,7 +79,8 @@ function _renderRaceDetailBets(ctx) {
         //   t.odds は predict 時の snapshot で stale になりうるため fallback のみに
         var liveOdds = raceOdds && raceOdds.trifecta ? raceOdds.trifecta[t.combo] : null;
         var odds3 = liveOdds != null ? liveOdds : t.odds != null ? t.odds : null;
-        var ev3 = odds3 != null ? calcEV(t.prob, odds3) : t.ev != null ? t.ev : null;
+        var _hasP = Number.isFinite(t.prob); // 記録から作った旧い行の買い目には確率が無い
+        var ev3 = odds3 != null && _hasP ? calcEV(t.prob, odds3) : t.ev != null ? t.ev : null;
         var evHtml = evBadge(ev3);
         // 2026-11-20: EV で選んだ買い目が最新オッズで EV<1 になったら、妙味が消えたことを明示する。
         if (activePred.evApplied && ev3 != null && ev3 < 1) {
@@ -96,9 +100,7 @@ function _renderRaceDetailBets(ctx) {
         predHtml +=
           '<span class="bet-chip">' +
           t.combo +
-          ' <span class="fs-9 c-dim">' +
-          (t.prob * 100).toFixed(1) +
-          '%</span>' +
+          (_hasP ? ' <span class="fs-9 c-dim">' + (t.prob * 100).toFixed(1) + '%</span>' : '') +
           oddsStr +
           evHtml +
           stakeStr +
@@ -165,7 +167,23 @@ function _renderRaceDetailBets(ctx) {
     var anaSrc = activePred || progPred;
     // 2026-11-20: 穴狙いも 0 点（買わない）を選べる。0 なら候補を計算せず、その旨だけ出す。
     var anaTopN = Math.min(6, _parseBetCount(settings.betCountAna, 3));
-    if (anaSrc && anaSrc.marks && anaTopN === 0) {
+    if (lockedPred && activePred) {
+      // 2026-12-08: 確定したレースは、記録した🔥穴の組（締切の時点の組。成績の判定と同じ組）を出す。今のオッズ・設定で
+      //   選び直さない（選び直すと、締切の後のオッズで別の組になり、詳細と成績で穴の的中が食い違っていた）
+      var _lockedAna = Array.isArray(activePred.ana) ? activePred.ana : [];
+      if (_lockedAna.length) {
+        predHtml +=
+          '<div style="margin-top:12px;padding:8px;background:rgba(255,87,34,0.08);border-left:3px solid #FF5722;border-radius:6px">' +
+          '<div class="bet-label" style="color:#FF5722">🔥 穴予想 <span style="font-size:11px;color:var(--text-dim);font-weight:400">締切の時点の組</span></div>' +
+          '<div class="bet-combos">' +
+          _lockedAna
+            .map(function (c) {
+              return '<span class="bet-chip">' + escText(String(c)) + '</span>';
+            })
+            .join('') +
+          '</div></div>';
+      }
+    } else if (anaSrc && anaSrc.marks && anaTopN === 0) {
       predHtml +=
         '<div style="margin-top:12px;padding:8px;background:rgba(255,87,34,0.08);border-left:3px solid #FF5722;border-radius:6px">' +
         '<div class="bet-label" style="color:#FF5722">🔥 穴予想</div>' +

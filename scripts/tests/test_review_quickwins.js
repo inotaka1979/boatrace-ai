@@ -181,25 +181,28 @@ t('escText は引用符も変換し、main と worker で同じ結果', () => {
   cases.forEach((c) => assert.strictEqual(ctx.escText(c), wctx.escText(c), JSON.stringify(c)));
   assert.strictEqual(ctx.escText('" \' < & >'), '&quot; &#39; &lt; &amp; &gt;');
 });
-t('TOP: 回収率を表示し、100% 未満は赤、事後生成の件数を出す', () => {
+// 2026-12-08: 結果の後に作った予想 (backfilled) は、TOP の数字に入れず、件数だけを出す（成績タブと同じ）
+t('TOP: 回収率を表示し、100% 未満は赤。結果の後に作った予想は数えず、件数を出す', () => {
   const ctx = makeCtx();
   const today = ctx.todayStr();
+  const bets = ['1-2-3', '1-3-2', '2-1-3', '2-3-1', '3-1-2', '3-2-1', '1-2-4', '1-4-2', '2-1-4', '2-4-1'];
   ctx.localStorage.setItem('boatrace_history_migrated_v21', '1');
   ctx.localStorage.setItem('boatrace_history', JSON.stringify([
-    { date: today, actual: [1, 2, 3], trifecta_hit: true, payout3: 800, trifecta_bets: ['1-2-3', '1-3-2', '2-1-3', '2-3-1', '3-1-2', '3-2-1', '1-2-4', '1-4-2', '2-1-4', '2-4-1'], backfilled: true },
-    { date: today, actual: [4, 5, 6], trifecta_hit: false, trifecta_bets: ['1-2-3', '1-3-2', '2-1-3', '2-3-1', '3-1-2', '3-2-1', '1-2-4', '1-4-2', '2-1-4', '2-4-1'] },
+    { date: today, stadium: 1, race: 1, actual: [1, 2, 3], trifecta_hit: true, payout3: 800, trifecta_bets: bets },
+    { date: today, stadium: 1, race: 2, actual: [1, 2, 3], trifecta_hit: true, payout3: 5000, trifecta_bets: bets, backfilled: true },
   ]));
   const acc = ctx.getAccuracy();
-  assert.strictEqual(acc.invest3, 2000);
-  assert.strictEqual(acc.roi3, 40);
+  assert.strictEqual(acc.total, 1);
+  assert.strictEqual(acc.invest3, 1000);
+  assert.strictEqual(acc.roi3, 80);
   assert.strictEqual(acc.backfilled, 1);
   const el = { innerHTML: '' };
   ctx.document.getElementById = (id) => (id === 'topSummary' ? el : { style: {} });
   ctx._renderTopSummary();
-  assert.ok(el.innerHTML.includes('40.0%'), el.innerHTML);
-  assert.ok(/color:var\(--danger\)">40\.0%/.test(el.innerHTML), '赤になっていない');
+  assert.ok(el.innerHTML.includes('80.0%'), el.innerHTML);
+  assert.ok(/color:var\(--danger\)">80\.0%/.test(el.innerHTML), '赤になっていない');
   assert.ok(el.innerHTML.includes('回収率'));
-  assert.ok(el.innerHTML.includes('うち 1 件はレース確定後'));
+  assert.ok(el.innerHTML.includes('結果の後に作った予想 1 件は数えていません'), el.innerHTML);
 });
 t('i18n: navigator.language=en でも日本語のまま（?lang= / 保存済みでは切替）', () => {
   const src = fs.readFileSync(path.join(ROOT, 'src', 'utils', 'i18n.js'), 'utf8');

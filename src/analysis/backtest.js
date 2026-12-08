@@ -83,7 +83,8 @@ function runBacktestEngine(history, opt) {
     cutoff = d;
   }
   history.forEach(function (h) {
-    if (!h.actual) return;
+    // 2026-12-08: 結果の付いた行だけ（成績と同じ。actual: [] の古い行・壊れた行・結果の後に作った予想は数えない）
+    if (!h || !Array.isArray(h.actual) || !h.actual.length || h.backfilled) return;
     if (cutoff) {
       const hd = _btParseDate(h.date);
       if (!hd || hd < cutoff) return;

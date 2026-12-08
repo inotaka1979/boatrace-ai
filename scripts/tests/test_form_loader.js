@@ -530,11 +530,12 @@ t('起動の直後にレース一覧を開いても、集計が届く前は何�
   const l1 = (() => { const c = appAt('20261201', 14, 0); seed(c); return c.predictRace(12, 5); })();
   assert.notDeepStrictEqual(h[0].mark_probs.map((m) => m.prob), [1, 2, 3, 4, 5, 6].map((b) => l1.marks.find((m) => m.boat === b).prob));
 });
-t('アプリのレース一覧 (openStadium)・締切前の保存・確定レースの保存は、どれも savePrediction を通る（止める所は 1 か所）', () => {
+t('アプリのレース一覧 (openStadium)・レース詳細・締切前の保存・確定レースの保存は、どれも savePrediction を通る（止める所は 1 か所）', () => {
   const calls = APP_SRC.match(/savePrediction\(/g) || [];
-  // 定義 1 + 呼び出し 3（レース一覧・締切前の保存・確定レースの保存）+ コメントの中の名前
+  // 定義 1 + 呼び出し 4（レース一覧・レース詳細（2026-12-08: 結果を記録に付ける）・締切前の保存・確定レースの保存）
+  //   + コメントの中の名前
   const code = APP_SRC.split('\n').filter((l) => /savePrediction\(/.test(l) && !/^\s*\/\//.test(l) && !/^\s*\*/.test(l));
-  assert.strictEqual(code.length, 4, code.map((l) => l.trim().slice(0, 80)).join(' | ') + ' / ' + calls.length);
+  assert.strictEqual(code.length, 5, code.map((l) => l.trim().slice(0, 80)).join(' | ') + ' / ' + calls.length);
   const a = APP_SRC.indexOf('function savePrediction(');
   const head = APP_SRC.slice(a, a + 1500);
   const gate = head.indexOf('if(pred && pred.formOk === false && !_formTried) return;');

@@ -182,6 +182,8 @@ function openRace(sid, rn) {
   //   (b) snapshot が無いと事後再計算 or 「展示データ未取得」で非表示 になっていた。
   var _lockedPred = false;
   if (result && result.isFinished) {
+    // 2026-12-08: レース一覧と同じく、結果を記録に付ける（記録が無ければ作る）。的中の判定を成績とそろえるため
+    if (pred && typeof savePrediction === 'function') savePrediction(todayStr(), sid, rn, pred, result);
     var _lk = _findLockedPred(sid, rn, pred);
     if (_lk) {
       pred = _lk;
@@ -260,9 +262,10 @@ function openRace(sid, rn) {
     //   TypeError → openRace が途中 throw して詳細画面が完成しない事故。
     //   stadium_pages.js の D8 fix と同じパターン。filter + slice で防御。
     var _rawPlaces = Array.isArray(result.results) ? result.results : [];
+    // 2026-12-08: 着順は 1〜6 だけ（7 以上は失格・欠場などの印）
     var places = _rawPlaces
       .filter(function (p) {
-        return p && Number.isFinite(p.place) && p.racer_boat_number;
+        return p && Number.isFinite(p.place) && p.place >= 1 && p.place <= 6 && p.racer_boat_number;
       })
       .sort(function (a, b) {
         return a.place - b.place;
@@ -296,26 +299,32 @@ function openRace(sid, rn) {
         }
       });
     }
-    // 2026-05-24 fix: places.length >= 3 のときのみ 的中判定
-    //   (1-2 着までしか取れていない部分 result では 3 連単判定不能)
-    if (pred && places.length >= 3) {
-      var actualCombo =
-        places[0].racer_boat_number + '-' + places[1].racer_boat_number + '-' + places[2].racer_boat_number;
-      var hit = pred.trifecta.some(function (t) {
-        return t.combo === actualCombo;
+    // 2026-12-08: 的中は、記録した予想（締切の時点の買い目と🔥穴の組）を、成績と同じ判定（_raceOutcome / _betsHit。
+    //   同着・失格・結果の訂正も同じ扱い）で決める。記録の無いレースは、成績に数えていないので判定を出さない。
+    var _out = typeof _raceOutcome === 'function' ? _raceOutcome(result) : null;
+    if (pred && _lockedPred && _out) {
+      var _tb = (pred.trifecta || []).map(function (t) {
+        return t.combo;
       });
-      // 2026-07-05: 🔥穴予想の的中も判定・表示する(旧実装は 3 連単買い目のみ判定で、
-      //   穴予想が的中しても「不的中」と表示されていた)
-      var anaHit = Array.isArray(pred.ana) && pred.ana.indexOf(actualCombo) >= 0;
+      var hit = _betsHit(_tb, _out.tri).hit;
+      var anaHit = _betsHit(pred.ana, _out.tri).hit;
       var banner =
         hit && anaHit ? '3連単 的中! ＋ 🔥穴予想 的中!' : hit ? '3連単 的中!' : anaHit ? '🔥穴予想 的中!' : '不的中';
-      resHtml +=
-        '<div style="margin-top:8px;font-size:14px;font-weight:700;text-align:center" class="' +
-        (hit || anaHit ? 'hit' : 'miss') +
-        '">' +
-        banner +
-        '</div>';
-    } else if (pred && places.length < 3) {
+      if (pred.backfilled) {
+        // 結果の後に作った予想は、成績に入れていない（一覧も「参考」）
+        resHtml +=
+          '<div class="c-dim" style="margin-top:8px;font-size:12px;text-align:center">参考: ' +
+          banner +
+          '<br>この予想は結果が出た後に作ったため、成績に入れていません</div>';
+      } else {
+        resHtml +=
+          '<div style="margin-top:8px;font-size:14px;font-weight:700;text-align:center" class="' +
+          (hit || anaHit ? 'hit' : 'miss') +
+          '">' +
+          banner +
+          '</div>';
+      }
+    } else if (pred && !_out) {
       resHtml +=
         '<div style="margin-top:8px;font-size:11px;color:var(--text-dim);text-align:center">' +
         '結果データ取得中 (着順 ' +
@@ -589,37 +598,52 @@ function _findLockedPred(sid, rn, livePred) {
       r = parseInt(rn);
     var today = todayStr();
     var h = safeParse('boatrace_history', []);
-    for (var i = h.length - 1; i >= 0; i--) {
-      var e = h[i];
-      if (e.date !== today || parseInt(e.stadium) !== s || parseInt(e.race) !== r) continue;
-      var snap = e.pred_snapshot;
-      if (!snap && e.actual && e.actual.length && typeof _snapshotFromEntry === 'function') {
-        snap = _snapshotFromEntry(e); // FA-1 期の旧エントリ: 保存済みフィールドから復元
+    // 2026-12-08: 行の選び方は一覧・成績と同じ（_pickHistoryEntry。同じレースの行が 2 つある古いデータでも同じ行）
+    var e = null;
+    if (typeof _pickHistoryEntry === 'function') e = _pickHistoryEntry(h, today, s, r);
+    else
+      for (var i = h.length - 1; i >= 0; i--) {
+        if (h[i] && h[i].date === today && parseInt(h[i].stadium) === s && parseInt(h[i].race) === r) {
+          e = h[i];
+          break;
+        }
       }
-      if (!snap || !Array.isArray(snap.marks) || !snap.marks.length) return null;
-      var lp = livePred || {};
-      var liveMarkByBoat = {};
-      (lp.marks || []).forEach(function (m) {
-        if (m && m.boat) liveMarkByBoat[m.boat] = m.mark;
-      });
-      var marks = snap.marks.map(function (m) {
-        return Object.assign({}, m, { mark: m.mark || liveMarkByBoat[m.boat] || '' });
-      });
-      return {
-        marks: marks,
-        trifecta: snap.trifecta || lp.trifecta || [],
-        exacta: snap.exacta || lp.exacta || [],
-        ana: lp.ana || [],
-        raceType: snap.raceType || lp.raceType,
-        typeCls: snap.typeCls || lp.typeCls,
-        typeLabel: snap.typeLabel || lp.typeLabel,
-        confidence: snap.confidence != null ? snap.confidence : lp.confidence,
-        confStars: snap.confStars != null ? snap.confStars : lp.confStars,
-        scenarios: snap.scenarios || lp.scenarios,
-        locked: true,
-        restored: !!snap.restored,
-      };
+    if (!e) return null;
+    var snap = e.pred_snapshot;
+    if (!snap && e.actual && e.actual.length && typeof _snapshotFromEntry === 'function') {
+      snap = _snapshotFromEntry(e); // FA-1 期の旧エントリ: 保存済みフィールドから復元
     }
+    if (!snap || !Array.isArray(snap.marks) || !snap.marks.length) return null;
+    var lp = livePred || {};
+    var liveMarkByBoat = {};
+    (lp.marks || []).forEach(function (m) {
+      if (m && m.boat) liveMarkByBoat[m.boat] = m.mark;
+    });
+    var marks = snap.marks.map(function (m) {
+      return Object.assign({}, m, { mark: m.mark || liveMarkByBoat[m.boat] || '' });
+    });
+    // 2026-12-08: 買い目・🔥穴は記録した組（成績が判定に使う組）。snapshot に無い旧い行も、記録の組から作る
+    //   （今の予想 = 締切の後に計算し直した組は使わない）
+    var combos = function (list) {
+      return (Array.isArray(list) ? list : []).map(function (c) {
+        return { combo: c };
+      });
+    };
+    return {
+      marks: marks,
+      trifecta: snap.trifecta || combos(e.trifecta_bets),
+      exacta: snap.exacta || combos(e.exacta_bets),
+      ana: Array.isArray(e.ana_bets) ? e.ana_bets.slice() : [],
+      raceType: snap.raceType || lp.raceType,
+      typeCls: snap.typeCls || lp.typeCls,
+      typeLabel: snap.typeLabel || lp.typeLabel,
+      confidence: snap.confidence != null ? snap.confidence : lp.confidence,
+      confStars: snap.confStars != null ? snap.confStars : lp.confStars,
+      scenarios: snap.scenarios || lp.scenarios,
+      locked: true,
+      restored: !!snap.restored,
+      backfilled: !!e.backfilled, // 結果の後に作った予想（成績に入れていない）
+    };
   } catch (_) {}
   return null;
 }

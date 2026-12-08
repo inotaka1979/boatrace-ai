@@ -146,6 +146,7 @@
     var pred = predictRace(sid, parseInt(rn));
     var _lockedPred = false;
     if (result && result.isFinished) {
+      if (pred && typeof savePrediction === "function") savePrediction(todayStr(), sid, rn, pred, result);
       var _lk = _findLockedPred(sid, rn, pred);
       if (_lk) {
         pred = _lk;
@@ -191,7 +192,7 @@
     if (result && result.isFinished && result.results && result.results.length > 0) {
       var _rawPlaces = Array.isArray(result.results) ? result.results : [];
       var places = _rawPlaces.filter(function(p) {
-        return p && Number.isFinite(p.place) && p.racer_boat_number;
+        return p && Number.isFinite(p.place) && p.place >= 1 && p.place <= 6 && p.racer_boat_number;
       }).sort(function(a, b) {
         return a.place - b.place;
       });
@@ -214,15 +215,20 @@
           }
         });
       }
-      if (pred && places.length >= 3) {
-        var actualCombo = places[0].racer_boat_number + "-" + places[1].racer_boat_number + "-" + places[2].racer_boat_number;
-        var hit = pred.trifecta.some(function(t) {
-          return t.combo === actualCombo;
+      var _out = typeof _raceOutcome === "function" ? _raceOutcome(result) : null;
+      if (pred && _lockedPred && _out) {
+        var _tb = (pred.trifecta || []).map(function(t) {
+          return t.combo;
         });
-        var anaHit = Array.isArray(pred.ana) && pred.ana.indexOf(actualCombo) >= 0;
+        var hit = _betsHit(_tb, _out.tri).hit;
+        var anaHit = _betsHit(pred.ana, _out.tri).hit;
         var banner = hit && anaHit ? "3\u9023\u5358 \u7684\u4E2D! \uFF0B \u{1F525}\u7A74\u4E88\u60F3 \u7684\u4E2D!" : hit ? "3\u9023\u5358 \u7684\u4E2D!" : anaHit ? "\u{1F525}\u7A74\u4E88\u60F3 \u7684\u4E2D!" : "\u4E0D\u7684\u4E2D";
-        resHtml += '<div style="margin-top:8px;font-size:14px;font-weight:700;text-align:center" class="' + (hit || anaHit ? "hit" : "miss") + '">' + banner + "</div>";
-      } else if (pred && places.length < 3) {
+        if (pred.backfilled) {
+          resHtml += '<div class="c-dim" style="margin-top:8px;font-size:12px;text-align:center">\u53C2\u8003: ' + banner + "<br>\u3053\u306E\u4E88\u60F3\u306F\u7D50\u679C\u304C\u51FA\u305F\u5F8C\u306B\u4F5C\u3063\u305F\u305F\u3081\u3001\u6210\u7E3E\u306B\u5165\u308C\u3066\u3044\u307E\u305B\u3093</div>";
+        } else {
+          resHtml += '<div style="margin-top:8px;font-size:14px;font-weight:700;text-align:center" class="' + (hit || anaHit ? "hit" : "miss") + '">' + banner + "</div>";
+        }
+      } else if (pred && !_out) {
         resHtml += '<div style="margin-top:8px;font-size:11px;color:var(--text-dim);text-align:center">\u7D50\u679C\u30C7\u30FC\u30BF\u53D6\u5F97\u4E2D (\u7740\u9806 ' + places.length + "/3 \u4EF6)</div>";
       }
       resHtml += "</div>";
@@ -373,37 +379,50 @@
       var s = parseInt(sid), r = parseInt(rn);
       var today = todayStr();
       var h = safeParse("boatrace_history", []);
-      for (var i = h.length - 1; i >= 0; i--) {
-        var e = h[i];
-        if (e.date !== today || parseInt(e.stadium) !== s || parseInt(e.race) !== r) continue;
-        var snap = e.pred_snapshot;
-        if (!snap && e.actual && e.actual.length && typeof _snapshotFromEntry === "function") {
-          snap = _snapshotFromEntry(e);
+      var e = null;
+      if (typeof _pickHistoryEntry === "function") e = _pickHistoryEntry(h, today, s, r);
+      else
+        for (var i = h.length - 1; i >= 0; i--) {
+          if (h[i] && h[i].date === today && parseInt(h[i].stadium) === s && parseInt(h[i].race) === r) {
+            e = h[i];
+            break;
+          }
         }
-        if (!snap || !Array.isArray(snap.marks) || !snap.marks.length) return null;
-        var lp = livePred || {};
-        var liveMarkByBoat = {};
-        (lp.marks || []).forEach(function(m) {
-          if (m && m.boat) liveMarkByBoat[m.boat] = m.mark;
-        });
-        var marks = snap.marks.map(function(m) {
-          return Object.assign({}, m, { mark: m.mark || liveMarkByBoat[m.boat] || "" });
-        });
-        return {
-          marks,
-          trifecta: snap.trifecta || lp.trifecta || [],
-          exacta: snap.exacta || lp.exacta || [],
-          ana: lp.ana || [],
-          raceType: snap.raceType || lp.raceType,
-          typeCls: snap.typeCls || lp.typeCls,
-          typeLabel: snap.typeLabel || lp.typeLabel,
-          confidence: snap.confidence != null ? snap.confidence : lp.confidence,
-          confStars: snap.confStars != null ? snap.confStars : lp.confStars,
-          scenarios: snap.scenarios || lp.scenarios,
-          locked: true,
-          restored: !!snap.restored
-        };
+      if (!e) return null;
+      var snap = e.pred_snapshot;
+      if (!snap && e.actual && e.actual.length && typeof _snapshotFromEntry === "function") {
+        snap = _snapshotFromEntry(e);
       }
+      if (!snap || !Array.isArray(snap.marks) || !snap.marks.length) return null;
+      var lp = livePred || {};
+      var liveMarkByBoat = {};
+      (lp.marks || []).forEach(function(m) {
+        if (m && m.boat) liveMarkByBoat[m.boat] = m.mark;
+      });
+      var marks = snap.marks.map(function(m) {
+        return Object.assign({}, m, { mark: m.mark || liveMarkByBoat[m.boat] || "" });
+      });
+      var combos = function(list) {
+        return (Array.isArray(list) ? list : []).map(function(c) {
+          return { combo: c };
+        });
+      };
+      return {
+        marks,
+        trifecta: snap.trifecta || combos(e.trifecta_bets),
+        exacta: snap.exacta || combos(e.exacta_bets),
+        ana: Array.isArray(e.ana_bets) ? e.ana_bets.slice() : [],
+        raceType: snap.raceType || lp.raceType,
+        typeCls: snap.typeCls || lp.typeCls,
+        typeLabel: snap.typeLabel || lp.typeLabel,
+        confidence: snap.confidence != null ? snap.confidence : lp.confidence,
+        confStars: snap.confStars != null ? snap.confStars : lp.confStars,
+        scenarios: snap.scenarios || lp.scenarios,
+        locked: true,
+        restored: !!snap.restored,
+        backfilled: !!e.backfilled
+        // 結果の後に作った予想（成績に入れていない）
+      };
     } catch (_) {
     }
     return null;
@@ -426,8 +445,9 @@
     var pred = ctx.pred, progPred = ctx.progPred;
     var hasRealPreview = ctx.hasRealPreview, raceOdds = ctx.raceOdds;
     var predHtml = "";
-    var activePred = hasRealPreview && pred ? pred : null;
-    var activePredLabel = hasRealPreview ? "\u76F4\u524D\u4E88\u60F3" : "\u756A\u7D44\u4E88\u60F3";
+    var lockedPred = !!ctx.lockedPred;
+    var activePred = (hasRealPreview || lockedPred) && pred ? pred : null;
+    var activePredLabel = lockedPred ? "\u7DE0\u5207\u306E\u6642\u70B9\u306E\u4E88\u60F3" : hasRealPreview ? "\u76F4\u524D\u4E88\u60F3" : "\u756A\u7D44\u4E88\u60F3";
     function _emptyBetsNote(list, settingVal, def) {
       if (list && list.length) return "";
       var msg = _parseBetCount(settingVal, def) === 0 ? "0\u70B9\uFF08\u8CB7\u308F\u306A\u3044\u8A2D\u5B9A\uFF09" : "\u8A72\u5F53\u306A\u3057";
@@ -452,14 +472,15 @@
         activePred.trifecta.forEach(function(t) {
           var liveOdds = raceOdds && raceOdds.trifecta ? raceOdds.trifecta[t.combo] : null;
           var odds3 = liveOdds != null ? liveOdds : t.odds != null ? t.odds : null;
-          var ev3 = odds3 != null ? calcEV(t.prob, odds3) : t.ev != null ? t.ev : null;
+          var _hasP = Number.isFinite(t.prob);
+          var ev3 = odds3 != null && _hasP ? calcEV(t.prob, odds3) : t.ev != null ? t.ev : null;
           var evHtml = evBadge(ev3);
           if (activePred.evApplied && ev3 != null && ev3 < 1) {
             evHtml += '<span style="font-size:11px;color:var(--danger);font-weight:700;margin-left:4px">\u5999\u5473\u6D88\u5931</span>';
           }
           var oddsStr = odds3 != null ? '<span class="odds-val"> ' + Number(odds3).toFixed(1) + "\u500D</span>" : "";
           var stakeStr = t.stakeYen && !t.stakeSuppressed ? '<span style="font-size:11px;color:var(--accent);font-weight:700;margin-left:4px">\xA5' + t.stakeYen.toLocaleString() + "</span>" : "";
-          predHtml += '<span class="bet-chip">' + t.combo + ' <span class="fs-9 c-dim">' + (t.prob * 100).toFixed(1) + "%</span>" + oddsStr + evHtml + stakeStr + "</span>";
+          predHtml += '<span class="bet-chip">' + t.combo + (_hasP ? ' <span class="fs-9 c-dim">' + (t.prob * 100).toFixed(1) + "%</span>" : "") + oddsStr + evHtml + stakeStr + "</span>";
         });
         predHtml += _emptyBetsNote(activePred.trifecta, settings.betCount3, 10);
         predHtml += "</div>";
@@ -501,7 +522,14 @@
       }
       var anaSrc = activePred || progPred;
       var anaTopN = Math.min(6, _parseBetCount(settings.betCountAna, 3));
-      if (anaSrc && anaSrc.marks && anaTopN === 0) {
+      if (lockedPred && activePred) {
+        var _lockedAna = Array.isArray(activePred.ana) ? activePred.ana : [];
+        if (_lockedAna.length) {
+          predHtml += '<div style="margin-top:12px;padding:8px;background:rgba(255,87,34,0.08);border-left:3px solid #FF5722;border-radius:6px"><div class="bet-label" style="color:#FF5722">\u{1F525} \u7A74\u4E88\u60F3 <span style="font-size:11px;color:var(--text-dim);font-weight:400">\u7DE0\u5207\u306E\u6642\u70B9\u306E\u7D44</span></div><div class="bet-combos">' + _lockedAna.map(function(c) {
+            return '<span class="bet-chip">' + escText(String(c)) + "</span>";
+          }).join("") + "</div></div>";
+        }
+      } else if (anaSrc && anaSrc.marks && anaTopN === 0) {
         predHtml += '<div style="margin-top:12px;padding:8px;background:rgba(255,87,34,0.08);border-left:3px solid #FF5722;border-radius:6px"><div class="bet-label" style="color:#FF5722">\u{1F525} \u7A74\u4E88\u60F3</div><div class="bet-combos"><span class="fs-9 c-dim">0\u70B9\uFF08\u8CB7\u308F\u306A\u3044\u8A2D\u5B9A\uFF09</span></div></div>';
       } else if (anaSrc && anaSrc.marks) {
         var _recommendedCombos = [];
@@ -1203,6 +1231,7 @@
       pred,
       progPred,
       hasRealPreview,
+      lockedPred,
       raceOdds
     });
     if ((hasRealPreview || lockedPred) && pred) {

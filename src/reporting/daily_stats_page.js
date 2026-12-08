@@ -39,7 +39,8 @@ function calcDailyStats(history, betCount3, betCount2, maxDays) {
   var unitBet = 100;
   var byDate = {};
   (history || []).forEach(function (h) {
-    if (!h || !h.date || !h.actual || !h.actual.length) return;
+    // 2026-12-08: 結果の後に作った予想 (backfilled) は数えない（成績タブと同じ。calcTodayStats）
+    if (!h || !h.date || !h.actual || !h.actual.length || h.backfilled) return;
     var d = byDate[h.date];
     if (!d) {
       d = byDate[h.date] = {
@@ -94,6 +95,8 @@ function _fmtDate(yyyymmdd) {
 }
 
 function renderDailyStats() {
+  // 2026-12-08: 成績と同じく、同じレースの行は 1 つにしてから数える
+  if (typeof _g._dedupHistory === 'function') _g._dedupHistory();
   var history = _g.safeParse('boatrace_history', []);
   var st = _g.settings || {};
   var b3 = _g._parseBetCount(st.betCount3, 10);

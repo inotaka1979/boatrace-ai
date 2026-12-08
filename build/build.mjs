@@ -548,7 +548,14 @@ async function main() {
     const restStatsBuf = await readFile(resolve(ROOT, 'assets/app-rest-stats.min.js')).catch(() => Buffer.alloc(0));
     const restDetailBuf = await readFile(resolve(ROOT, 'assets/app-rest-detail.min.js')).catch(() => Buffer.alloc(0));
     const restRacerBuf = await readFile(resolve(ROOT, 'assets/app-rest-racer.min.js')).catch(() => Buffer.alloc(0));
-    const combined = Buffer.concat([criticalBuf, restBuf, restStatsBuf, restDetailBuf, restRacerBuf]);
+    // 2026-12-08: 予測の Web Worker（worker.js / worker_predictor.js）と、前の版の JS の見張り役 (app-guard.min.js) も
+    //   版に含める。従来はこの 3 つだけを直しても版が変わらず、端末は service worker の控えにある前の版を使い続けた。
+    const extraBufs = await Promise.all(
+      ['assets/worker.js', 'assets/worker_predictor.js', 'assets/app-guard.min.js'].map((f) =>
+        readFile(resolve(ROOT, f)).catch(() => Buffer.alloc(0))
+      )
+    );
+    const combined = Buffer.concat([criticalBuf, restBuf, restStatsBuf, restDetailBuf, restRacerBuf, ...extraBufs]);
     const newVer = createHash('sha256').update(combined).digest('hex').slice(0, 8);
 
     // sw.js の VERSION を上書き
