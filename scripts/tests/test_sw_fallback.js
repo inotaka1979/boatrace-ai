@@ -15,6 +15,8 @@ const path = require('path');
 const vm = require('vm');
 
 const SW_SRC = fs.readFileSync(path.join(__dirname, '..', '..', 'sw.js'), 'utf8');
+// 2026-12-08: この sw.js の版（index.html の ?v= と同じ）。静的ファイルの控えは、この版の ?v= にだけ使う
+const VER = (/const VERSION\s*=\s*'br-oracle-([0-9a-f]+)'/.exec(SW_SRC) || [])[1];
 const ORIGIN = 'https://app.example';
 const BASE = ORIGIN + '/boatrace-ai/';
 
@@ -22,6 +24,7 @@ function makeSw() {
   const handlers = {};
   const stores = new Map(); // cache 名 → Map(URL → Response)
   const netLog = [];
+  const netReqs = [];
   const state = { net: () => new Response('nf', { status: 404 }), putFails: false };
 
   const abs = (req) => new URL(typeof req === 'string' ? req : req.url, BASE).toString();
@@ -46,7 +49,8 @@ function makeSw() {
         return undefined;
       },
       async add(url) {
-        const r = await ctx.fetch(new Request(abs(url)));
+        // 本物の cache.add と同じく、Request はそのまま取りに行く（cache: 'reload' などを保つ）
+        const r = await ctx.fetch(typeof url === 'string' ? new Request(abs(url)) : url);
         if (!r.ok) throw new TypeError('bad response');
         m.set(abs(url), r);
       },
@@ -89,6 +93,7 @@ function makeSw() {
     fetch: async (req) => {
       const url = typeof req === 'string' ? req : req.url;
       netLog.push(url);
+      netReqs.push(typeof req === 'string' ? null : req);
       return state.net(url, req);
     },
   };
@@ -129,7 +134,22 @@ function makeSw() {
     for (const [name, m] of stores) if (/^br-oracle-(?!cdn)/.test(name)) return m;
     return new Map();
   };
-  return { request, install, netLog, state, stores, versionCache };
+  async function message(data, withPort) {
+    const got = [];
+    let p = Promise.resolve();
+    const ports = withPort ? [{ postMessage: (m) => got.push(m) }] : [];
+    handlers.message({
+      data,
+      ports,
+      source: { postMessage: (m) => got.push({ viaSource: m }) },
+      waitUntil(x) {
+        p = Promise.resolve(x);
+      },
+    });
+    await p;
+    return got;
+  }
+  return { request, install, message, netLog, netReqs, state, stores, versionCache };
 }
 
 const ok = (body, type) => new Response(body, { status: 200, headers: { 'content-type': type || 'text/html' } });
@@ -317,7 +337,7 @@ t('静的: install の後は、控えから返す（通信しない）', async (
   sw.state.net = (url) => ok('body of ' + new URL(url).pathname, 'application/javascript');
   await sw.install();
   sw.netLog.length = 0;
-  const r = await sw.request('./assets/app-critical.min.js?v=abc');
+  const r = await sw.request('./assets/app-critical.min.js?v=' + VER);
   eq(await r.text(), 'body of /boatrace-ai/assets/app-critical.min.js');
   eq(sw.netLog.length, 0);
 });
@@ -325,13 +345,13 @@ t('静的: install の後は、控えから返す（通信しない）', async (
 t('静的: 控えに無ければ取りに行き、控えに入れ直す（控えを消した後も圏外で開ける）', async () => {
   const sw = makeSw();
   sw.state.net = () => ok('js-1', 'application/javascript');
-  const r1 = await sw.request('./assets/app-rest.min.js?v=abc');
+  const r1 = await sw.request('./assets/app-rest.min.js?v=' + VER);
   eq(await r1.text(), 'js-1');
   sw.netLog.length = 0;
   sw.state.net = () => {
     throw new TypeError('network');
   };
-  const r2 = await sw.request('./assets/app-rest.min.js?v=abc');
+  const r2 = await sw.request('./assets/app-rest.min.js?v=' + VER);
   eq(await r2.text(), 'js-1');
   eq(sw.netLog.length, 0, '2 回目は通信しない');
 });
@@ -339,11 +359,76 @@ t('静的: 控えに無ければ取りに行き、控えに入れ直す（控え
 t('静的: 入れ直す時のキーは ?v= を除いた URL（控えを増やさない）', async () => {
   const sw = makeSw();
   sw.state.net = () => ok('js', 'application/javascript');
-  await sw.request('./assets/app-rest.min.js?v=abc');
-  await sw.request('./assets/app-rest.min.js?v=def');
+  await sw.request('./assets/app-rest.min.js?v=' + VER);
+  await sw.request('./assets/app-rest.min.js?v=' + VER);
+  await sw.request('./assets/app-rest.min.js'); // ?v= の無い要求（予想の Web Worker の古い呼び方など）も同じキー
   const keys = Array.from(sw.versionCache().keys());
   eq(keys.length, 1);
   eq(keys[0], BASE + 'assets/app-rest.min.js');
+});
+
+// ─── 2026-12-08: 版の違う ?v=（新しい版を公開した後の 1 回目の起動）
+t('静的: 別の版の ?v= は、控えを使わずに取りに行く（新しい版の index.html を、前の版の service worker が受けた時）', async () => {
+  const sw = makeSw();
+  sw.state.net = () => ok('old-js', 'application/javascript');
+  await sw.install(); // この版の控え
+  sw.netLog.length = 0;
+  sw.state.net = () => ok('new-js', 'application/javascript');
+  const r = await sw.request('./assets/app-critical.min.js?v=ffffffff');
+  eq(await r.text(), 'new-js');
+  eq(sw.netLog.length, 1);
+  eq(sw.netReqs[sw.netReqs.length - 1].cache, 'reload', 'HTTP キャッシュも通さない');
+});
+
+t('静的: 別の版の ?v= の応答は、この版の控えに入れない', async () => {
+  const sw = makeSw();
+  sw.state.net = () => ok('new-js', 'application/javascript');
+  await sw.request('./assets/app-rest.min.js?v=ffffffff');
+  eq(sw.versionCache().size, 0);
+});
+
+t('静的: 別の版の ?v= で通信できない時は、この版の控えで代える（圏外でも開ける）', async () => {
+  const sw = makeSw();
+  sw.state.net = () => ok('mine', 'application/javascript');
+  await sw.install();
+  sw.state.net = () => {
+    throw new TypeError('network');
+  };
+  const r = await sw.request('./assets/app-critical.min.js?v=ffffffff');
+  eq(await r.text(), 'mine');
+});
+
+t('静的: 別の版の控え (br-oracle-<古い版>) からは返さない', async () => {
+  const sw = makeSw();
+  sw.stores.set('br-oracle-00000000', new Map([[BASE + 'assets/app-critical.min.js', ok('old', 'application/javascript')]]));
+  sw.state.net = () => ok('fresh', 'application/javascript');
+  const r = await sw.request('./assets/app-critical.min.js?v=' + VER);
+  eq(await r.text(), 'fresh');
+});
+
+t('install: HTTP キャッシュを通さずに取る（10 分以内に取った前の版の中身を控えに入れない）', async () => {
+  const sw = makeSw();
+  sw.state.net = (url) => ok('x', /\.js$/.test(url) ? 'application/javascript' : 'text/html');
+  await sw.install();
+  eq(sw.netReqs.length > 0, true);
+  eq(sw.netReqs.every((r) => r && r.cache === 'reload'), true);
+});
+
+t('install: 見張り役 (app-guard.min.js) も控えに入る', async () => {
+  const sw = makeSw();
+  sw.state.net = (url) => ok('x', /\.js$/.test(url) ? 'application/javascript' : 'text/html');
+  await sw.install();
+  eq(sw.versionCache().has(BASE + 'assets/app-guard.min.js'), true);
+});
+
+t('message: GET_VERSION に、この service worker の版を答える', async () => {
+  const sw = makeSw();
+  const viaPort = await sw.message({ type: 'GET_VERSION' }, true);
+  eq(viaPort.length, 1);
+  eq(viaPort[0].type, 'VERSION');
+  eq(viaPort[0].version, 'br-oracle-' + VER);
+  const viaSource = await sw.message({ type: 'GET_VERSION' }, false);
+  eq(viaSource[0].viaSource.version, 'br-oracle-' + VER);
 });
 
 t('静的: エラーの応答は控えに入れない', async () => {

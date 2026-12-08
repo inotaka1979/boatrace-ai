@@ -24,7 +24,7 @@
 //   PD-3 update 検出時にクライアントへ通知（NEW_VERSION）
 //   P1-B5/C6 戦略 3 層を docstring で明示、CDN_ORIGINS の意図を inline 化
 
-const VERSION = 'br-oracle-f2099d82';   // 場別レース一覧の 的中判定を保存済 trifecta_bets ベースに統一
+const VERSION = 'br-oracle-0c82e429';   // 場別レース一覧の 的中判定を保存済 trifecta_bets ベースに統一
 const CDN_CACHE = 'br-oracle-cdn-v1';
 // 2026-12-08: この service worker の版（index.html の ?v= と同じ 8 文字）。静的ファイルの控えは、この版の分だけを返す。
 const VER = VERSION.replace(/^br-oracle-/, '');
@@ -69,7 +69,7 @@ const ALLOWED_API_ORIGINS = new Set([
 //   配信元は max-age=600 を付けるので、通常の取得では 10 分以内に取った前の版のファイルが返ることがあり、
 //   新しい版の控えに前の版の中身が入ってしまう（次の版まで直らない）。
 function _freshReq(url) {
-  return new Request(url, { cache: 'reload' });
+  return new Request(new URL(url, self.location.href).toString(), { cache: 'reload' });
 }
 self.addEventListener('install', (e) => {
   // skipWaiting は fail-soft で先に呼ぶ

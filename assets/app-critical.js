@@ -2857,6 +2857,11 @@ window.addEventListener('unhandledrejection', function(e){
 /* MOVED: function pairwiseScore */
 
 // 節間調整 / 対戦相性データを results から学習
+// 2026-12-08: 端末の学習を 1 レースにつき 1 回だけにする印。対戦成績・進入・ST の学習は、起動のたびに、その日の
+//   結果・展示を全部足し直していた（同じレースを何度も数える。CLAUDE.md §7 の「画面を更新するたびに数え直す」）。
+//   種類 (kind) ごとに「日付_場_R」を覚える。古い印から捨てる（L2_KEY_LIMIT）。
+/* MOVED: function _learnOnce */
+/* MOVED: function _saveLearnOnce */
 /* MOVED: function learnSeriesAndPairwiseFromResults */
 
 // ===============================================
@@ -3164,6 +3169,22 @@ var _autoSaveBusy = false;
 /* MOVED: function _closedAtMs */
 /* MOVED: function _autoSavePreClosePredictions */
 
+// 2026-12-08: 締切を過ぎたレースの予想を、締切の時点で手に入る情報（番組表・展示・気象・前の日までの集計と、
+//   その時点で端末の集計に入っていた結果）だけで確定させる。
+//   利用者の指摘「開けない時間も展示が出たら予想が更新され保持されないとおかしい」。予想を履歴に保存するのはアプリを
+//   開いている間だけなので、閉じていた間のレースは、朝の予想（展示の前）のまま締切で固定されるか、結果が出た後に作る
+//   予想（そのレースの結果が端末の集計に入っている = backfilled）になっていた。
+//   ここでは「締切を過ぎ、そのレースの結果をまだ端末の集計 (updateDBFromResults) に入れていない」レースだけを、
+//   展示が 4 艇以上届いていて、記録の予想がそれより少ない展示で作られていれば（朝の予想・記録なし・展示の途中）、
+//   予想し直して記録する（late: true。backfilled ではない）。予想は結果を入力にしない。
+//   呼ぶ側の決まり: 当日の結果を端末の集計に入れる処理（learnFromResults・updateDBFromResults・
+//   learnSeriesAndPairwiseFromResults・learnEntryPatternFromResults）と、展示を学ぶ処理（learnRacerStFromPreviews）の前に、
+//   必ずこれを await する。そうすれば、作り直す予想に、締切の後に分かった結果が混ざらない。
+var _lockPromise = null;
+/* MOVED: function _lockDeadlinePredictions */
+/* MOVED: function _lockCandidates */
+/* MOVED: function _lockDeadlinePredictionsImpl */
+
 // 全場の確定レースを予想 → 履歴へ。保存できた件数を返す。
 //   2026-11-14: 終わったら (成否・早期 return を問わず) その日の集計が 1 回済んだ印
 //   (_histReady) を立て、TOP のサマリーを描き直す。従来は履歴を埋めても TOP を誰も
@@ -3185,6 +3206,16 @@ var _autoSaveBusy = false;
 // batch (任意): {history: 配列, dirty: bool}。渡すと localStorage を読み書きせず、その配列を
 //   直接更新して dirty を立てる (呼出側がまとめて 1 回保存する。_backfillTodayPredictions 用)。
 /* MOVED: function savePrediction */
+
+// 2026-12-08: 結果がそろったか。1〜3 着の 3 艇が分かれば、そろった。完走が 2 艇以下のレース（3 連単は返還）は、
+//   払戻が出たら、そろったとする。途中の結果（着順が 1〜2 艇だけ・払戻なし）では、そろっていない。
+/* MOVED: function _resultReady */
+// 2026-12-08: 結果（着順）を履歴の 1 件に付けて、的中と払戻を決め直す。払戻は前の値を消してから付ける
+//   （締切の後に予想を作り直した時に、前の予想の払戻を残さない）。
+/* MOVED: function _attachActual */
+/* MOVED: function _setPayouts */
+// 2026-12-08: 展示タイムが届いている艇の数（previews の行は展示の前からあり、その間は全艇 0）
+/* MOVED: function _pvExhibitionCount */
 
 /* MOVED: function checkHit */
 
