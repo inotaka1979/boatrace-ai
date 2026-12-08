@@ -13,7 +13,7 @@
 'use strict';
 
 const assert = require('assert');
-const { makeCtx } = require('./_vm_harness');
+const { makeCtx, emptyForm } = require('./_vm_harness');
 
 let pass = 0,
   fail = 0;
@@ -90,6 +90,7 @@ function setup(opt) {
     };
   });
   c.programData = c.indexByStadiumRace({ programs }, 'programs');
+  c._rawPrograms = { programs };
   const exh = { 1: true, 2: true, 3: false, 4: true };
   const previews = [1, 2, 3, 4].map((rno) => ({
     race_date: iso,
@@ -103,6 +104,7 @@ function setup(opt) {
     })),
   }));
   c.previewData = c.indexPreviews({ previews });
+  c._rawPreviews = { previews };
   const results = (o.results || [1, 2, 3]).map((rno) => ({
     race_date: iso,
     race_stadium_number: SID,
@@ -268,17 +270,149 @@ t(
   }
 );
 
-t('集計の読み込みがいつまでも終わらない時（30 秒）・集計が無い仮の予想では、確定しない', async () => {
+t('集計の読み込みがいつまでも終わらない時（30 秒）・集計が無い仮の予想では、確定しない（「まだ」を返す）', async () => {
   const a = setup({ formTried: false });
   a.setTimeout = (fn) => {
     fn(); // 30 秒の待ちを、すぐ過ぎたことにする
     return 0;
   };
-  assert.strictEqual(await a._lockDeadlinePredictions(), 0);
+  assert.strictEqual(a.LOCK_NOT_READY, -1);
+  assert.strictEqual(await a._lockDeadlinePredictions(), a.LOCK_NOT_READY);
   assert.strictEqual(a._calls.length, 0);
   const b = setup({ pred: (rno) => predOf([1, 2, 3, 4, 5, 6], AFTER[rno], { formOk: false }) });
-  assert.strictEqual(await b._lockDeadlinePredictions(), 0);
+  assert.strictEqual(await b._lockDeadlinePredictions(), b.LOCK_NOT_READY);
   assert.strictEqual(hist(b).length, 0);
+});
+
+// 2026-12-09: 確定できなかった回に、結果を端末の集計に入れてしまうと、そのレースは二度と確定できない
+const appliedKey = (c, rno) => Object.keys(c._dbAppliedKeys || {}).some((k) => k.endsWith('_' + SID + '_' + rno));
+
+t('集計を待てなかった回は、結果を端末の集計に入れない。次の回（集計が届いた後）に確定してから入れる (_applyResultsRaw)', async () => {
+  const c = setup({ formTried: false, noResults: true });
+  const realTimeout = c.setTimeout;
+  c.setTimeout = (fn) => {
+    fn(); // 30 秒の待ちを、すぐ過ぎたことにする
+    return 0;
+  };
+  await c._applyResultsRaw(c._rawResults);
+  assert.strictEqual(hist(c).length, 0, 'この回は記録できない');
+  [1, 2, 3].forEach((rno) => assert.ok(!appliedKey(c, rno), rno + 'R の結果を、確定の前に集計に入れた'));
+  c.setTimeout = realTimeout;
+  c._formTried = true; // 集計が届いた
+  await c._applyResultsRaw(c._rawResults);
+  [1, 2, 3].forEach((rno) => {
+    const e = entryOf(c, rno);
+    assert.ok(e, rno + 'R を記録する');
+    assert.strictEqual(e.late, true);
+    assert.strictEqual(e.backfilled, false);
+    assert.ok(appliedKey(c, rno), rno + 'R の結果は、確定の後に集計に入る');
+  });
+  const calls = c._calls.filter((x) => x.rno <= 3);
+  assert.ok(calls.length >= 3);
+  calls.forEach((x) => assert.ok(!x.applied.some((k) => k.endsWith('_' + SID + '_' + x.rno)), '予想の時に結果が集計に入っていた'));
+});
+
+t('集計が読めなかった（無い）回も同じ。読めたら確定してから入れる', async () => {
+  const c = setup({ noResults: true });
+  c.formDB = null;
+  await c._applyResultsRaw(c._rawResults);
+  assert.strictEqual(hist(c).length, 0);
+  [1, 2, 3].forEach((rno) => assert.ok(!appliedKey(c, rno)));
+  assert.strictEqual(c._calls.length, 0, '集計の無い仮の予想は作らない');
+  c.formDB = emptyForm();
+  await c._applyResultsRaw(c._rawResults);
+  [1, 2, 3].forEach((rno) => {
+    assert.strictEqual(entryOf(c, rno).late, true);
+    assert.ok(appliedKey(c, rno));
+  });
+});
+
+t('集計が読めない間に作った「結果の後の予想」(backfilled・集計なし) も、集計が届いた後の回に、締切の時点の予想で作り直す', async () => {
+  let ref = null;
+  const c = setup({ noResults: true, pred: (rno) => predOf([1, 2, 3, 4, 5, 6], AFTER[rno], { formOk: !!(ref && ref.formDB) }) });
+  ref = c;
+  c.formDB = null;
+  await c._applyResultsRaw(c._rawResults); // 確定できない回: 結果は集計に入れない
+  await c._backfillTodayPredictions(); // 結果のあるレースに、結果の後の予想（集計なし）を作る
+  [1, 2, 3].forEach((rno) => {
+    const e = entryOf(c, rno);
+    assert.ok(e && e.backfilled === true && e.noform === true, rno + 'R: 集計なしの「結果の後の予想」がある');
+    assert.ok(!appliedKey(c, rno));
+  });
+  c.formDB = emptyForm(); // 取り直した集計が届いた
+  await c._applyResultsRaw(c._rawResults);
+  [1, 2, 3].forEach((rno) => {
+    const e = entryOf(c, rno);
+    assert.strictEqual(e.late, true, rno + 'R を締切の時点の予想で作り直す');
+    assert.strictEqual(e.backfilled, false);
+    assert.strictEqual(e.noform, false, '集計なしの印も外れる');
+    assert.ok(appliedKey(c, rno), rno + 'R の結果は、作り直した後に集計に入る');
+  });
+  assert.strictEqual(hist(c).length, 3, '行は増えない（同じ行を作り直す）');
+});
+
+t('確定するレースが無ければ、集計を待たない（結果はそのまま集計に入れる）', async () => {
+  const c = setup({
+    formTried: false,
+    noResults: true,
+    history: (d) => [morningEntry(d, 1, { pv: 6 }), morningEntry(d, 2, { pv: 6 }), morningEntry(d, 3, { pv: 0 })],
+  });
+  c._waitFormTried = () => new Promise(() => {}); // 集計の読み込みが終わらない（待てば、ここで止まる）
+  const r = await Promise.race([c._lockDeadlinePredictions(), new Promise((res) => setTimeout(() => res('waited'), 300))]);
+  assert.strictEqual(r, 0, '集計の読み込みを待たずに 0');
+  await Promise.race([c._applyResultsRaw(c._rawResults), new Promise((res) => setTimeout(res, 300))]);
+  [1, 2, 3].forEach((rno) => assert.ok(appliedKey(c, rno), rno + 'R の結果を集計に入れる'));
+  assert.strictEqual(c._calls.length, 0);
+});
+
+t('レースごとの結果の取得 (_loadResultLive) も、確定できなかった回は結果を集計に入れない', async () => {
+  const c = setup({ noResults: true });
+  c.formDB = null;
+  const obj = c._rawResults.results[0];
+  c.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve(obj) });
+  c._loadResultLive(SID, 1);
+  for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r));
+  assert.ok(c.resultData[SID] && c.resultData[SID][1] && c.resultData[SID][1].isFinished, '結果は届いている');
+  assert.ok(!appliedKey(c, 1), '確定できない回は、結果を集計に入れない');
+  assert.ok(!entryOf(c, 1));
+  // 集計が届いた後の取得で、確定してから入れる
+  c.formDB = emptyForm();
+  await c._applyResultsRaw({ results: [obj] });
+  assert.strictEqual(entryOf(c, 1).late, true);
+  assert.ok(appliedKey(c, 1));
+});
+
+t('起動の後の学習 (loadDeferredData) も、確定できなかった回は、当日の展示・結果を学ばず、集計に入れない', async () => {
+  const c = setup();
+  c.formDB = null;
+  await c.loadDeferredData(c._rawPrograms, c._rawPreviews);
+  [1, 2, 3].forEach((rno) => assert.ok(!appliedKey(c, rno), rno + 'R の結果を、確定の前に集計に入れた'));
+  const la = c._learnApplied || {};
+  ['st', 'entry', 'pair'].forEach((k) => assert.ok(!la[k] || !Object.keys(la[k]).length, k + ' を確定の前に学んだ'));
+  assert.strictEqual(hist(c).filter((e) => e.late).length, 0);
+  // 集計が届いた後の起動: 確定してから、学ぶ・集計に入れる
+  c.formDB = emptyForm();
+  await c.loadDeferredData(c._rawPrograms, c._rawPreviews);
+  [1, 2, 3].forEach((rno) => {
+    assert.strictEqual(entryOf(c, rno).late, true);
+    assert.ok(appliedKey(c, rno));
+  });
+});
+
+t('レース詳細の「更新」 (refreshThisRace) も、確定できなかった回は、結果を集計に入れない', async () => {
+  const c = setup({ noResults: true });
+  c.formDB = null;
+  c.currentStadium = SID;
+  c.currentRace = 1;
+  c.fetchWithFallback = (u) =>
+    Promise.resolve(/programs/.test(u) ? c._rawPrograms : /previews/.test(u) ? c._rawPreviews : /results/.test(u) ? c._rawResults : null);
+  await c.refreshThisRace();
+  assert.ok(c.resultData[SID] && c.resultData[SID][1] && c.resultData[SID][1].isFinished, '結果は届いた');
+  [1, 2, 3].forEach((rno) => assert.ok(!appliedKey(c, rno), rno + 'R の結果を、確定の前に集計に入れた'));
+  c.formDB = emptyForm();
+  await c.refreshThisRace();
+  [1, 2, 3].forEach((rno) => assert.ok(appliedKey(c, rno)));
+  assert.strictEqual(entryOf(c, 1).late, true);
 });
 
 t('予想を作っている間に、そのレースの結果が集計に入ったら、記録しない（書く前に確かめ直す）', async () => {
