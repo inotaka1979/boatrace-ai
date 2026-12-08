@@ -399,16 +399,26 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
       return false;
     }
   }
+  function _plattSampleOk(h, allowLegacy) {
+    if (!h || !h.actual || h.actual.length === 0) return false;
+    if (h.backfilled) return false;
+    if (typeof MODEL_VERSION === "number" && (h.model_v || 1) !== MODEL_VERSION) return false;
+    if (h.noform) return false;
+    if (Array.isArray(h.raw_probs)) return true;
+    return !!allowLegacy && Array.isArray(h.mark_probs);
+  }
+  function _plattEligibleCount(history) {
+    if (!Array.isArray(history)) return 0;
+    var allowLegacy = _calibrationIsIdentity();
+    var n = 0;
+    for (var i = 0; i < history.length; i++) if (_plattSampleOk(history[i], allowLegacy)) n++;
+    return n;
+  }
   function _extractPlattPairs(history, allowLegacyOverride) {
     if (!Array.isArray(history)) return [];
     var allowLegacy = typeof allowLegacyOverride === "boolean" ? allowLegacyOverride : _calibrationIsIdentity();
     var samples = history.filter(function(h) {
-      if (!h.actual || h.actual.length === 0) return false;
-      if (h.backfilled) return false;
-      if (typeof MODEL_VERSION === "number" && (h.model_v || 1) !== MODEL_VERSION) return false;
-      if (h.noform) return false;
-      if (Array.isArray(h.raw_probs)) return true;
-      return allowLegacy && Array.isArray(h.mark_probs);
+      return _plattSampleOk(h, allowLegacy);
     });
     if (samples.length < TUNING.PREDICTION.PLATT_MIN_SAMPLES) return [];
     var pairs = [];
@@ -597,6 +607,7 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
   globalThis._applyCalibration = _applyCalibration;
   globalThis._stackedPredict = _stackedPredict;
   globalThis._extractPlattPairs = _extractPlattPairs;
+  globalThis._plattEligibleCount = _plattEligibleCount;
   globalThis._refitPlattCoeffs = _refitPlattCoeffs;
   globalThis._refitIsotonicCalibration = _refitIsotonicCalibration;
   globalThis._refitPerStadiumPlatt = _refitPerStadiumPlatt;

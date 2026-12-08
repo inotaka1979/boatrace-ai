@@ -3898,6 +3898,10 @@ var _chartLoadingPromise = null;
 // ===============================================
 /* MOVED: function loadSettings */
 
+// 2026-12-09: 設定の「確率の校正」の行。当てはめた値と、校正に使える履歴の件数（当てはめと同じ決まりで数えた数）を出す。
+//   従来は「確率の付いた履歴」の件数で「✓ 自動再校正条件を満たしています」と出し、実際には当てはめない（n=0 のまま）ことがあった
+/* MOVED: function _calibStatusHtml */
+
 // 2026-12-08: 設定の「アプリの版」。index.html が読んだ版 (?v=) と、service worker の版を並べて出す。
 //   2 つが違う間は、まだ入れ替えの途中（次に開いた時か、右上の「更新」で入れ替わる）。
 /* MOVED: function _renderAppVersionLine */

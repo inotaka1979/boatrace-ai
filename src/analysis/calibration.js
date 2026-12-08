@@ -179,6 +179,31 @@ function _calibrationIsIdentity() {
   }
 }
 
+// 校正に使える履歴の 1 行か。_extractPlattPairs と、設定の「予測モデル状態」の件数で同じ決まりを使う
+//   （2026-12-09: 設定は「確率の付いた履歴が 200 件以上」で「✓ 自動再校正条件を満たしています」と出していたが、
+//   校正は下の決まりで除いた後の件数で当てはめるので、結果の後の予想が多いと、いつまでも当てはめずに n=0 のままだった）。
+function _plattSampleOk(h, allowLegacy) {
+  if (!h || !h.actual || h.actual.length === 0) return false; // 壊れた行 (null) も飛ばす（例外で校正が止まらない）
+  // 2026-11-20: 確定後に生成した予想 (backfilled) は、その結果を DB に入れた状態で計算されて
+  //   いる（リーク）ので校正に使わない。旧モデル (model_v 不一致) の確率も使わない。
+  if (h.backfilled) return false;
+  if (typeof MODEL_VERSION === 'number' && (h.model_v || 1) !== MODEL_VERSION) return false;
+  // 2026-12-01: 集計 (formDB) を使えなかった予想（L1 だけ。履歴の noform）は、ふだんの予想と確率の出方が違う
+  if (h.noform) return false;
+  if (Array.isArray(h.raw_probs)) return true;
+  // raw_probs 未保存の旧エントリ: identity のときだけ mark_probs == raw とみなせる
+  return !!allowLegacy && Array.isArray(h.mark_probs);
+}
+
+// 校正に使える履歴の件数（設定の表示用。当てはめの条件 PLATT_MIN_SAMPLES と比べる数）
+function _plattEligibleCount(history) {
+  if (!Array.isArray(history)) return 0;
+  var allowLegacy = _calibrationIsIdentity();
+  var n = 0;
+  for (var i = 0; i < history.length; i++) if (_plattSampleOk(history[i], allowLegacy)) n++;
+  return n;
+}
+
 // 履歴から Platt scaling の入力 pairs を抽出
 //
 // FA-7: 校正「前」の確率 (raw_probs) を優先して使う。従来は mark_probs
@@ -189,16 +214,7 @@ function _extractPlattPairs(history, allowLegacyOverride) {
   if (!Array.isArray(history)) return [];
   var allowLegacy = typeof allowLegacyOverride === 'boolean' ? allowLegacyOverride : _calibrationIsIdentity();
   var samples = history.filter(function (h) {
-    if (!h.actual || h.actual.length === 0) return false;
-    // 2026-11-20: 確定後に生成した予想 (backfilled) は、その結果を DB に入れた状態で計算されて
-    //   いる（リーク）ので校正に使わない。旧モデル (model_v 不一致) の確率も使わない。
-    if (h.backfilled) return false;
-    if (typeof MODEL_VERSION === 'number' && (h.model_v || 1) !== MODEL_VERSION) return false;
-    // 2026-12-01: 集計 (formDB) を使えなかった予想（L1 だけ。履歴の noform）は、ふだんの予想と確率の出方が違う
-    if (h.noform) return false;
-    if (Array.isArray(h.raw_probs)) return true;
-    // raw_probs 未保存の旧エントリ: identity のときだけ mark_probs == raw とみなせる
-    return allowLegacy && Array.isArray(h.mark_probs);
+    return _plattSampleOk(h, allowLegacy);
   });
   if (samples.length < TUNING.PREDICTION.PLATT_MIN_SAMPLES) return [];
   var pairs = [];
@@ -440,6 +456,7 @@ globalThis._applyIsotonicCalibration = _applyIsotonicCalibration;
 globalThis._applyCalibration = _applyCalibration;
 globalThis._stackedPredict = _stackedPredict;
 globalThis._extractPlattPairs = _extractPlattPairs;
+globalThis._plattEligibleCount = _plattEligibleCount;
 globalThis._refitPlattCoeffs = _refitPlattCoeffs;
 globalThis._refitIsotonicCalibration = _refitIsotonicCalibration;
 globalThis._refitPerStadiumPlatt = _refitPerStadiumPlatt;
