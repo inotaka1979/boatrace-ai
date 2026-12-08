@@ -50,7 +50,7 @@ function memStore(throws) {
 
 // ─── 1) 見張り役
 function runGuard(o) {
-  const log = { deleted: [], reloads: 0, updates: 0, listeners: 0 };
+  const log = { deleted: [], reloads: 0, updates: 0, listeners: 0, nudges: 0, timers: [] };
   const keys = o.keys || [];
   const listeners = [];
   const ctx = {
@@ -86,6 +86,13 @@ function runGuard(o) {
                 log.updates++;
                 if (o.updateFails) throw new Error('offline');
               },
+              waiting: o.waiting
+                ? {
+                    postMessage: (m) => {
+                      if (m && m.type === 'SKIP_WAITING') log.nudges++;
+                    },
+                  }
+                : null,
             }),
           },
         },
@@ -94,6 +101,10 @@ function runGuard(o) {
       reload: () => {
         log.reloads++;
       },
+    },
+    setTimeout: (fn) => {
+      log.timers.push(fn); // 2 秒おきの頼み直しは、テストが 1 つずつ進める
+      return log.timers.length;
     },
     Promise,
   };
@@ -124,6 +135,17 @@ t(
     assert.deepStrictEqual(g.log.deleted, [], '控えは消さない');
   }
 );
+
+t('見張り役: 新しい service worker が待っている間は、2 秒おきに切り替えを頼み直す（20 回まで）', async () => {
+  const g = runGuard({ keys: [OLD, NEW], waiting: true });
+  await settle();
+  for (let i = 0; i < 30 && g.log.timers.length; i++) {
+    g.log.timers.shift()();
+    await settle();
+  }
+  assert.strictEqual(g.log.nudges, 20);
+  assert.strictEqual(g.log.reloads, 0, '頼むだけ（読み直しは、替わった時）');
+});
 
 t(
   '見張り役: 新しい版の service worker が入ったが、まだ前の版の控えも残る（入れ替えの途中）時も、替わってから読み直す',

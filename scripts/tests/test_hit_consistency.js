@@ -202,6 +202,14 @@ t('結果が訂正されたら、記録の判定をやり直す（savePrediction
   assert.strictEqual(e.trifecta_hit, true);
   assert.strictEqual(e.payout3, 2200);
   assert.deepStrictEqual(e.trifecta_bets, ['1-3-2', '1-2-4']);
+  // もう一度訂正されて外れになったら、前の払戻を残さない
+  c.resultData = {
+    [SID]: { 1: result(c, 1, order(2, 1, 3, 4, 5, 6), { trifecta: [{ combination: '2-1-3', amount: 900 }] }) },
+  };
+  c.updateHistoryWithResults();
+  e = rowOf(c, 1);
+  assert.strictEqual(e.trifecta_hit, false);
+  assert.strictEqual(e.payout3, undefined, '前の払戻が残った');
 });
 
 t('判定に使った中身が同じなら、書き直さない', () => {
@@ -326,6 +334,34 @@ t('同じレースの行が 2 つある古いデータ: 一覧・詳細・成績
   assert.strictEqual(c.calcTodayStats().tri.hits, 1, '成績');
   const d = c.calcDailyStats(hist(c), 10, 5, 30);
   assert.strictEqual(d[d.length - 1].total, 1, '日別');
+});
+
+t('同じレースの行が 2 つとも判定済みの古いデータ: TOP も成績と同じく 1 行だけ数える（払戻の多い行）', () => {
+  const c = env();
+  const base = { date: c._day, stadium: SID, race: 1, exacta_bets: ['1-3'], ana_bets: [], raceType: 'middle' };
+  const a = Object.assign({}, base, { trifecta_bets: ['1-2-3'], actual: [1, 3, 2, 4, 5, 6], trifecta_hit: false });
+  const b = Object.assign({}, base, {
+    trifecta_bets: ['1-3-2'],
+    actual: [1, 3, 2, 4, 5, 6],
+    trifecta_hit: true,
+    payout3: 2200,
+  });
+  c.localStorage.setItem('boatrace_history', JSON.stringify([a, b]));
+  const acc = c.getAccuracy();
+  assert.strictEqual(acc.total, 1, 'TOP が重複を数えた');
+  assert.strictEqual(acc.trifectaHit, 1);
+  assert.deepStrictEqual(c._pickHistoryEntry(hist(c), c._day, SID, 1).trifecta_bets, ['1-3-2']);
+});
+
+t('壊れた行 (null) を、重複の片付けの前に見ても止まらない (_cleanStaleHistoryToday。backfill の最初に呼ぶ)', () => {
+  const c = env();
+  c.localStorage.setItem(
+    'boatrace_history',
+    JSON.stringify([null, { date: c._day, stadium: SID, race: 2, actual: [1, 2, 3] }])
+  );
+  c.resultData = { [SID]: { 1: result(c, 1, order(1, 2, 3, 4, 5, 6)) } };
+  c._cleanStaleHistoryToday();
+  assert.ok(hist(c).every((h) => h));
 });
 
 t('壊れた行 (null) があっても、TOP・成績・保存・判定が止まらない', () => {

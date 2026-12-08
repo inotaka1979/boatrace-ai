@@ -229,6 +229,18 @@ t('同じだけの展示で作った予想が記録にあれば、作り直さ�
   assert.ok(!c._calls.some((x) => x.rno === 1));
 });
 
+t('展示が 4 艇に満たない（途中まで）なら、記録のあるレースは作り直さない', async () => {
+  const c = setup({ history: (d) => [morningEntry(d, 3, { pv: 1, trifecta_bets: ['6-5-4'] })] });
+  const bs = c.previewData[SID]['3'].boats;
+  ['1', '2', '3'].forEach((k) => {
+    bs[k].racer_exhibition_time = 6.71;
+  });
+  assert.strictEqual(c._pvExhibitionCount(SID, 3), 3);
+  await c._lockDeadlinePredictions();
+  assert.deepStrictEqual(entryOf(c, 3).trifecta_bets, ['6-5-4']);
+  assert.ok(!c._calls.some((x) => x.rno === 3));
+});
+
 t('展示の途中（4 艇）で作った予想は、全艇の展示で作り直す', async () => {
   const c = setup({ history: (d) => [morningEntry(d, 1, { pv: 4, trifecta_bets: ['6-5-4'] })] });
   await c._lockDeadlinePredictions();
