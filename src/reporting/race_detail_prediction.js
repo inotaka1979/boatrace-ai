@@ -219,6 +219,7 @@ function _renderRaceDetailPrediction(ctx) {
     pred: pred,
     progPred: progPred,
     hasRealPreview: hasRealPreview,
+    lockedPred: lockedPred,
     raceOdds: raceOdds,
   });
   // 2026-11-20: 展示が出た後（または確定後の締切時点予想）は、判断に使う直前予想と買い目を先頭に出し、

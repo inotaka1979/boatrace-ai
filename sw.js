@@ -24,7 +24,7 @@
 //   PD-3 update 検出時にクライアントへ通知（NEW_VERSION）
 //   P1-B5/C6 戦略 3 層を docstring で明示、CDN_ORIGINS の意図を inline 化
 
-const VERSION = 'br-oracle-0c82e429';   // 場別レース一覧の 的中判定を保存済 trifecta_bets ベースに統一
+const VERSION = 'br-oracle-8d30e4e7';   // 場別レース一覧の 的中判定を保存済 trifecta_bets ベースに統一
 const CDN_CACHE = 'br-oracle-cdn-v1';
 // 2026-12-08: この service worker の版（index.html の ?v= と同じ 8 文字）。静的ファイルの控えは、この版の分だけを返す。
 const VER = VERSION.replace(/^br-oracle-/, '');
@@ -219,11 +219,22 @@ function _injectCOIHeaders(resp, req) {
 //   - 控えが無ければ、サイトの応答をそのまま返す（通信できなかった時は 503）
 //   - 控えに入れる時の失敗（容量の上限など）では、取れた応答をそのまま返す
 //     （従来は fetch と同じ try の中にあり、入れられないと「通信できない」扱いで古い控えか 503 を返していた）
+//   2026-12-08: 画面の HTML（navigate）は、端末の HTTP キャッシュを確かめ直してから使う (cache: 'no-cache')。
+//     配信元は max-age=600 を付けるので、そのままだと新しい版の公開から 10 分ほどは前の版の HTML が返り、
+//     新しい版の service worker が配る JS と組み合わさることがあった。
+function _navReq(req) {
+  if (req.mode !== 'navigate') return req;
+  try {
+    return new Request(req.url, { cache: 'no-cache', credentials: 'same-origin', redirect: 'manual' });
+  } catch (_) {
+    return req;
+  }
+}
 async function netFirst(req) {
   const cacheKey = normalizeRequest(req);
   let resp = null;
   try {
-    resp = await fetch(req);
+    resp = await fetch(_navReq(req));
   } catch (_) {
     resp = null;
   }
@@ -253,6 +264,8 @@ async function netFirst(req) {
 //     取りに行く。従来は caches.match（全部の版の控えを探す）+ ignoreSearch だったので、新しい版の index.html が
 //     ?v=<新> を求めても、前の版の service worker が前の版のファイルを返し、新しい版を公開した後の 1 回目の起動が
 //     前の版の JS で動いていた（実ブラウザで再現）。取りに行けない時（圏外）だけ、この版の控えで代える。
+//   2026-12-08: 配信元がエラーを返した時（404 / 5xx。配信元の障害）も、この版の控えで代える（netFirst と同じ考え方）。
+//     控えが無ければ、配信元の応答をそのまま返す。
 async function cacheFirstStatic(req) {
   const v = new URL(req.url).searchParams.get('v');
   const mine = !v || v === VER;
@@ -262,19 +275,24 @@ async function cacheFirstStatic(req) {
     if (cached) return cached;
   }
   let resp = null;
+  let err = null;
   try {
     resp = await fetch(mine ? req : new Request(req, { cache: 'reload' }));
-  } catch (err) {
-    const fallback = await cache.match(req, { ignoreSearch: true });
-    if (fallback) return fallback;
-    throw err;
+  } catch (e) {
+    err = e;
   }
-  if (resp && resp.ok && mine) {
-    try {
-      await cache.put(normalizeRequest(req), resp.clone());
-    } catch (_) { /* 控えに入れられなくても、応答は返す */ }
+  if (resp && resp.ok) {
+    if (mine) {
+      try {
+        await cache.put(normalizeRequest(req), resp.clone());
+      } catch (_) { /* 控えに入れられなくても、応答は返す */ }
+    }
+    return resp;
   }
-  return resp;
+  const fallback = await cache.match(req, { ignoreSearch: true });
+  if (fallback) return fallback;
+  if (resp) return resp;
+  throw err || new Error('offline');
 }
 
 // PD-2: CDN/Fonts 用 cache-first + Stale-While-Revalidate

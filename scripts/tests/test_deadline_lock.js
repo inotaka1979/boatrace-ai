@@ -171,7 +171,7 @@ t(
   async () => {
     const c = setup({ history: (d) => [morningEntry(d, 1)] });
     const n = await c._lockDeadlinePredictions();
-    assert.strictEqual(n, 2, '1R（朝の予想あり）と 2R（記録なし）');
+    assert.strictEqual(n, 3, '1R（朝の予想あり）・2R（記録なし）・3R（記録なし・展示なし）');
     const e1 = entryOf(c, 1);
     assert.deepStrictEqual(e1.trifecta_bets, AFTER[1]);
     assert.strictEqual(e1.late, true);
@@ -194,6 +194,17 @@ t('作り直した予想で、的中と払戻を決め直す（結果がそろ�
   const e2 = entryOf(c, 2);
   assert.strictEqual(e2.trifecta_hit, false, '2R は 2-1-3 で、買い目は 2-3-1 / 1-2-3');
   assert.strictEqual(e2.payout3, undefined);
+});
+
+t('記録の無い締切後のレースは、展示が届いていなくても、締切の時点の予想（番組表だけ）として記録する', async () => {
+  const c = setup();
+  await c._lockDeadlinePredictions();
+  const e3 = entryOf(c, 3);
+  assert.ok(e3, '3R も記録する（結果の後に作る予想 = backfilled にしない）');
+  assert.strictEqual(e3.pv, 0);
+  assert.strictEqual(e3.late, true);
+  assert.strictEqual(e3.backfilled, false);
+  assert.ok(!entryOf(c, 4), '締切の前の 4R は記録しない');
 });
 
 t('展示の届いていないレース・締切の前のレースは作り直さない', async () => {
@@ -269,10 +280,10 @@ t(
 t('同時に呼ばれても、1 回分だけ作る', async () => {
   const c = setup();
   const [a, b] = await Promise.all([c._lockDeadlinePredictions(), c._lockDeadlinePredictions()]);
-  assert.strictEqual(a, 2);
-  assert.strictEqual(b, 2);
-  assert.strictEqual(c._calls.length, 2);
-  assert.strictEqual(hist(c).length, 2);
+  assert.strictEqual(a, 3);
+  assert.strictEqual(b, 3);
+  assert.strictEqual(c._calls.length, 3);
+  assert.strictEqual(hist(c).length, 3);
 });
 
 t('開いている間の保存 (savePrediction) は、予想に使った展示の艇数を記録する', () => {
