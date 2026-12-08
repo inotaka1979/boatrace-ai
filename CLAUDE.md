@@ -22,8 +22,7 @@
 - 秘密の値（パスワード・認証コード・鍵）は、チャットに書いてもらわない。
 - PR は 1 回作ったら足さない。追加の変更も CI の修正も、新しい PR にする。マージは利用者が行う（自分でマージ・承認しない）。
 - 頼まれていない作業をした時は、そう明記する。確かめられなかったことは、確かめられなかったと書く。
-- 作業の経過は `docs/history/` に書く（書き方は同 README）。この文書に足すのは、次の作業でも守る決まり・
-  変わった構成・残った課題だけ（それぞれ 1〜3 行）。
+- 作業の経過は `docs/history/` に書く（書き方は同 README）。ここに足すのは決まり・変わった構成・残った課題だけ（各 1〜3 行）。
 
 ## 3. 構成
 
@@ -32,7 +31,7 @@ index.html / manifest.json / sw.js / icon-*.png   アプリの殻・PWA・servic
 assets/app.js                  ソース（src/** の部品が BUILD: の目印の間に注入される）
 assets/app-critical.min.js     起動に要る分
 assets/app-rest.min.js         残り（critical の次に読む）。必要な時だけ読む分: app-rest-{detail,stats,racer}.min.js
-assets/worker.js / worker_predictor.js   予測用 Web Worker（worker_predictor.js は自動生成 + 学習だけ手書き）
+assets/worker.js / worker_predictor.js   予測用 Web Worker（worker_predictor.js は自動生成。学習だけ手書き）
 src/{utils,context,discovery,analysis,reporting,types}/   部品。discovery = 取得 / analysis = 計算 /
                                reporting = 表示・保存（通信しない）/ context = 状態
 build/build.mjs  scripts/split_app.py    ビルド（注入 → critical / rest の分割 → minify → sw.js の版と ?v= を同期）
@@ -50,8 +49,8 @@ data/**                        取得したデータ（workflow が commit す�
 - 同じサイトの `data/` から読むもの: `db/`（racerDB・racer_ext・racer_stats_view・racer_log/・stadiumDB・venue_traits・form）、
   `racedata/`（今節成績。today・series）、`schedule/`（day_labels・next_open・tomorrow）、tide、orig_exhibition、photos。
 - Worker の cron: 5 分毎（JST 8〜22 時）・30 分毎（夜）= データ更新、毎分 = 締切前通知。sentinel は 5 分毎。
-- GitHub Actions: `scrape-all.yml`（`scripts/scrape_all.py` が、着いた時刻で作業を決める: 結果・展示・オッズ・番組表・
-  今節成績・翌日の出走と番組表・アーカイブと集計）ほか（月に 1 回の `build-venue-traits.yml` = 場の特徴）。
+- GitHub Actions: `scrape-all.yml`（`scripts/scrape_all.py`: 結果・展示・オッズ・番組表・今節成績・
+  翌日の出走と番組表・アーカイブと集計）ほか（月に 1 回の `build-venue-traits.yml` = 場の特徴）。
   `data/**` を main に commit し、Pages が公開する。
 - `cloudflare-worker/**` が main に入ると、`deploy-worker.yml` が本体と sentinel をデプロイして確かめる
   （/health・/racer-proxy・/push・cron）。手動の wrangler 操作は要らない。
@@ -83,7 +82,7 @@ data/**                        取得したデータ（workflow が commit す�
 - critical（起動時）のトップレベルから rest の関数を呼ばない。部品の読み込み時に、app.js の後ろで用意される状態を使う関数
   （`setManagedInterval` など）も呼ばない。例外が出ると、その後ろの部品がすべて読み込まれない。
   critical から rest を呼ぶ所は `typeof f === 'function'` で守る（2026-05-05 PJ Phase・2026-11-29）。
-- critical は 94,727B / 100,000B（2026-12-08）。足す時は、先に rest へ移せるものを探す。
+- critical は 93,186B / 100,000B（2026-12-08）。足す時は、先に rest へ移せるものを探す。
 - CSP に `unsafe-inline` が無いので、`onclick="…"` のような属性のハンドラは動かない。`data-action` と、入れ物の listener を使う。
 - 設定の 0 を既定値に化けさせない（`parseInt(v) || 既定` は不可。`_parseBetCount` など）。
 - 外から来た文字列は `escText` を通し、数値は数値にしてから画面に出す。
@@ -101,8 +100,10 @@ data/**                        取得したデータ（workflow が commit す�
   決める。展示が届く前のレースにも previews の行はある（展示タイムは全艇 0・ST は全艇 null）。
 - 風の加減点は `src/analysis/wind_table.js` の表だけ（自動生成。手で直さない）。作り直す時は
   `python3 scripts/build_venue_traits.py --emit-wind-table` → ビルド（月に 1 回のデータから離れると `test_wind_score.js` が落ちる）。
-- 履歴の予想は、締切前の内容で固定する（確定後に上書きしない。確定後に作った分は `backfilled`）。場・R は数（parseInt で探す）。
-  学習・校正の入力に、そのレース自身の結果を混ぜない。集計が届く前の仮の予想は、履歴に入れない（`_formTried`）。
+- 履歴の予想は締切前の内容で固定する。当日の結果を端末の集計に入れる経路は、先に `_lockDeadlinePredictions` を待つ
+  （閉じていた間のレースを締切の時点の情報で記録。`late`）。結果の後の予想 (`backfilled`) は成績に数えない。
+  判定は `_raceOutcome` / `_judgeEntry`、行は `_pickHistoryEntry` だけ。場・R は数。学習は 1 レース 1 回（`_learnOnce`）。
+  学習・校正の入力に、そのレースの結果を混ぜない。集計が届く前の仮の予想は履歴に入れない（`_formTried`）。
 - 欠場の艇は、予想・買い目・学習に入れない。判定は `raceAbsentBoats` の 1 か所（番組表・previews の `racer_absent` /
   展示タイムが 4 艇以上に届いていてその艇だけ無い / 結果の着順コード 16）。予想には結果を渡さない（Web Worker と同じ入力に
   するため）。進入は、艇番でなく枠（内から何番目か。`raceFrames`）で考える。6 艇のレースの予想は変えない。
@@ -110,9 +111,9 @@ data/**                        取得したデータ（workflow が commit す�
   Worker の入口とアプリの `indexPreviews` でそろえる。programs.boats は配列。
 - 風向の番号 (`race_wind_direction_number`) は方位ではない。公式ページのコース図の上の矢印で、5 = 追い風・13 = 向かい風
   （追い風 3〜7、向かい風 11〜15）。
-- service worker: 配信元 (GitHub Pages) が 404 / 5xx を返す時も、端末の控えで画面を出す（sw.js の `netFirst`）。
-  控え (caches) と service worker を消すのは、配信元の応答を確かめてから（`_originOk` = manifest.json への HEAD。
-  HEAD は service worker を通らない）。下メニューの「更新」は控えを消さない。
+- service worker: 配信元 (GitHub Pages) が 404 / 5xx の時も端末の控えで画面を出す（sw.js の `netFirst`）。控え (caches) と
+  service worker を消すのは配信元の応答を確かめてから（`_originOk` = manifest.json への HEAD。service worker を通らない）。
+  下メニューの「更新」は控えを消さない。静的ファイルは `?v=` の版の控えだけから出す。`app-guard.min.js` の名前は変えない（RUNBOOK §22）。
 - 縦に積む部品の `line-height` は px で書く（単位なしだと高さが小数になり、VRT が 1px ずれる）。
 
 Worker:
@@ -152,7 +153,7 @@ GitHub:
   ブランチの今の先頭から始める（checkout の `ref`）。
 - workflow の push は「先に commit → rebase → やり直し」。失敗しても `reset --hard` でデータを捨てない。
 - クラウドの開発環境からは、workflow の手動起動ができず（403）、公開先・予備の置き場・raw も読めない
-  （12/03〜。公開は Pages の run の成功で確かめる）。
+  （公開は Pages の run の成功で確かめる）。
 
 ## 6. 現在の機能
 
@@ -177,38 +178,35 @@ GitHub:
   過去 3 節・コース別・出走ログ・明日の出走）。出場予定と過去 3 節は Worker `/racer-proxy` が公式ページから取る。
 - 通知: お気に入り選手の出るレースの締切 N 分前。開いている間は画面の下に、閉じている間は Web Push で届く
   （Worker の毎分の cron。iPhone はホーム画面に追加した PWA）。
-- 表示: レース名・グレード・何日目 / 最終日 / 中止・順延、欠場、気象（風の向き）、展示、部品交換、今節成績、
-  「まもなく締切」、番組表が届く前の「番組表待ち」、配信元が止まっている時の帯、
-  評価 SS〜C（日和式。予想には不使用）。
-- 場の特徴: レース一覧の見出しの下（たたんだ 1〜2 行 +「くわしく」）。過去 3 年の集計 `data/db/venue_traits.json`
+- 表示: レース名・グレード・何日目・中止・順延、欠場、気象、展示、部品交換、今節成績、「まもなく締切」、
+  「番組表待ち」、配信元が止まっている時の帯、評価 SS〜C（日和式。予想には不使用）。
+- 場の特徴: レース一覧の見出しの下。過去 3 年の集計 `data/db/venue_traits.json`
   （`scripts/build_venue_traits.py`。月に 1 回）。同じ JSON の `score` が、予想の風の表の元。
 - 監視と自己復旧: sentinel（本体の `/health?strict=1` を 5 分毎に見て、失敗なら `/api/refresh-now`）、`worker-watchdog.yml`、
   `data-freshness-monitor.yml`、取得元に拒否された時の issue `source-blocked`、`data/_status.json`（取得の成否と応答時間）。
-- 端末の保存 (localStorage。読み書きは `safeParse` / `safeSet`): `boatrace_history`（予想の履歴）、`_learned`（学習済みの控え）、
+- 端末の保存 (localStorage。読み書きは `safeParse` / `safeSet`): `boatrace_history`（予想の履歴）、`_learned` `_learn_applied`（学習済みの控え・印）、
   `_racerDB` `_stadiumDB`、`_settings`、`_fav_racers` `_fav_notified` `_push`、`_platt` `_isotonic`、`_errors` `_diag`（ロゴ 5 回で診断の画面）。
 
 ## 7. 残っていること・確かめられていないこと
 
 - GitHub のアカウント制限（11/29）は再発しうる（RUNBOOK §17）。
-- 「配信元が止まっても控えで開く」修正は iPhone (WebKit) で確かめていない。
+- 「配信元が止まっても控えで開く」・版の切り替え・閉じていた間の記録は、iPhone (WebKit) で確かめていない。
 - 重みの当てはめ直しは手作業。的中率は上限に近い（◎ は人気順と同じ水準）。残る余地は ◎ +0.1〜0.2（木の層）。
   場ごとの 1 コースのずれは年で動き、半分ほど残る。
 - 集計の毎晩の更新が足されない日は、1 日遅れの集計で予想する（◎ −0.1 ポイント）。
   毎晩 1.3MB を commit する時のリポジトリの増え方は未測定。
 - L1（最終の確率の 5%）の項目の大きさ、働いていない潮（データも 11/26 から止まっている）・節間は、直していない。
-  対戦成績・ST・進入の傾向は、更新のたびに数え直す。
-- 欠場が分かるのは、番組表の取得（14 時ごろ）・直前情報の取得（締切 45 分前から）・展示が届いた時だけ（それまでは 6 艇で
-  予想する）。展示の前の直前情報に欠場の印が付くことは、実ページで確かめていない。Web Push は番組表の印だけを見る。
-  欠場の艇を含む舟券の返還は、回収率に入れていない。`updateDBFromResults` は、欠場（着順コード 16）も 1 走に数える。
+- 欠場が分かるのは番組表（14 時ごろ）・直前情報（締切 45 分前から）・展示が届いた時だけ（それまでは 6 艇で予想）。
+  展示の前の直前情報の欠場の印は実ページで未確認。Web Push は番組表の印だけを見る。欠場を含む舟券の返還は回収率に
+  入れていない。`updateDBFromResults` は欠場（着順コード 16）も 1 走に数える。
 - 公式サイトへ `scrape_previews.py` は 5 本、Worker は 12 本まで同時に取りに行く（「1 件ずつ」の決まりと合わない）。
 - 履歴に残る前の版の予想（`model_v` 6 以下）と買い目は、成績・検証の数字に混ざる。
-- 公式サイトが応答を遅らせる条件は不明。米国の拠点 (IAD) を通る Worker の取得は 403 になりうる（デプロイの確認はそこを通る）。
+- 米国の拠点 (IAD) を通る Worker の取得は 403 になりうる（デプロイの確認はそこを通る）。
 - 取ってあった展示・結果・払戻が減ったことを外から検知する仕組みが無い。
-- 朝の窓の作業（今節成績・自前の番組表）が走るのは 14 時ごろ（schedule の遅れ）。sentinel に `GH_TOKEN` を
-  登録すると定時に起動できる（任意・未登録）。`TRIGGER_SECRET` も任意。
+- 朝の窓の作業（今節成績・自前の番組表）は 14 時ごろに走る（schedule の遅れ。sentinel に `GH_TOKEN` を登録すれば
+  定時。任意・未登録）。
 - 朝、上流が切り替わる前に GitHub が止まると Worker は前の晩の番組表（raw）を読めない。
 - レース詳細の選手写真の `onerror`（属性のハンドラ）は CSP で動かず、写真の無い選手は灰色の枠が残る。
-- rest・worker_predictor.js・app-rest-{detail,stats} は、予算の警告を超えている。
 - 安定板・進入固定の表示と、結果ページの気象は読んでいない。レース名は、通知の文面と選手ページに出していない。
 
 ## 8. 記録の場所
@@ -216,7 +214,7 @@ GitHub:
 - `docs/history/`（一覧は README.md。語で探す時は `grep -rn "語" docs/history/`）:
   - `2026-05.md` 最初の改善・表示速度・コード分割・iOS で起動しなかった件（PJ Phase）
   - `2026-06-08.md` リアルタイム更新・結果一覧・コード監査
-  - `2026-11-1.md`（11/11〜20）sentinel・取得の軽量化・予測の修正と検証・結果の解析・中止の表示
+  - `2026-11-1.md`（11/11〜20）sentinel・取得の軽量化・予測の検証・結果の解析・中止の表示
   - `2026-11-2.md`（11/25〜26）選手機能・公式サイトの遅延・アーカイブの後追い
   - `2026-11-3.md`（11/27）締切前通知・Web Push・気象と風向・展示が消えた件
   - `2026-11-4.md`（11/28〜）前の晩の番組表・レース名・アカウント制限と予備の置き場
@@ -225,8 +223,9 @@ GitHub:
   - `2026-12.md`（12/1〜3）集計 (form) を予想に入れる・払戻・確定通知・的中率の上限・進入と場
   - `2026-12-2.md`（12/4〜6）1 コースが負ける時・穴予想・成績の期間・場の締切の遅れ
   - `2026-12-3.md`（12/6〜）締切の遅れ・唐津のオリジナル展示・日和式の評価
+  - `2026-12-4.md`（12/8〜）版の入れ替え・閉じていた間の記録・的中の判定
 - `docs/RUNBOOK.md`: §3.1 E2E / §8 Worker の監視と復旧 / §10 VRT / §11 取得元の拒否・遅延・/racer-proxy / §12 Web Push /
   §13 気象と風向 / §14 展示・払戻が消える / §15 番組表と schedule の遅れ / §16 レース名 / §17 配信元の障害・アカウント制限・予備の置き場 /
-  §18 場の特徴 / §19 欠場 / §20 集計 (form) / §21 選手の評価
+  §18 場の特徴 / §19 欠場 / §20 集計 (form) / §21 選手の評価 / §22 版の入れ替え・成績の数
 - `cloudflare-worker/README.md`・`cloudflare-worker/sentinel/README.md`・`docs/BACKTEST.md`
-- コードや RUNBOOK にある「CLAUDE.md の修正履歴」「YYYY-MM-DD の修正履歴「題」」は、`docs/history/` の同じ題の節を指す。
+- コードや RUNBOOK の「CLAUDE.md の修正履歴」「YYYY-MM-DD の修正履歴「題」」は、`docs/history/` の同じ題の節。
