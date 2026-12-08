@@ -24,8 +24,10 @@
 //   PD-3 update 検出時にクライアントへ通知（NEW_VERSION）
 //   P1-B5/C6 戦略 3 層を docstring で明示、CDN_ORIGINS の意図を inline 化
 
-const VERSION = 'br-oracle-812ae855';   // 場別レース一覧の 的中判定を保存済 trifecta_bets ベースに統一
+const VERSION = 'br-oracle-f2099d82';   // 場別レース一覧の 的中判定を保存済 trifecta_bets ベースに統一
 const CDN_CACHE = 'br-oracle-cdn-v1';
+// 2026-12-08: この service worker の版（index.html の ?v= と同じ 8 文字）。静的ファイルの控えは、この版の分だけを返す。
+const VER = VERSION.replace(/^br-oracle-/, '');
 // STATIC: 自オリジンの不変アセット（VERSION bump で全更新される）
 const STATIC_ASSETS = [
   './',
@@ -40,6 +42,7 @@ const STATIC_ASSETS = [
   './assets/app-rest-racer.min.js',  // 2026-11-25: 選手ページ sub-chunk (下メニュー「選手」/ 選手名タップで動的 load)
   './assets/worker.js',              // PF-9 + PG-3: Web Worker entry
   './assets/worker_predictor.js',    // PG-2: 予測ロジックモジュール
+  './assets/app-guard.min.js',       // 2026-12-08: 前の版の JS で動いた時の見張り役
 ];
 
 // PD-2: 別 cache 名で永続キャッシュする外部リソース origin
@@ -62,18 +65,24 @@ const ALLOWED_API_ORIGINS = new Set([
 // install: 静的アセットをキャッシュ。skipWaiting は addAll の成否に関わらず実行
 //   （fail-soft）— iOS で 1 アセットの 404/network glitch で activate が
 //   永久に止まる事故を防ぐ。page 側 controllerchange で自動 reload。
+// 2026-12-08: 控えに入れる時は、端末の HTTP キャッシュを通さずに取る (cache: 'reload')。
+//   配信元は max-age=600 を付けるので、通常の取得では 10 分以内に取った前の版のファイルが返ることがあり、
+//   新しい版の控えに前の版の中身が入ってしまう（次の版まで直らない）。
+function _freshReq(url) {
+  return new Request(url, { cache: 'reload' });
+}
 self.addEventListener('install', (e) => {
   // skipWaiting は fail-soft で先に呼ぶ
   self.skipWaiting();
   e.waitUntil(
     caches.open(VERSION)
-      .then((c) => c.addAll(STATIC_ASSETS))
+      .then((c) => c.addAll(STATIC_ASSETS.map(_freshReq)))
       .catch((err) => {
         // 1 ファイル失敗でも他のキャッシュは個別 put で救済
         console.warn('[SW] addAll failed, fallback to individual put:', err);
         return caches.open(VERSION).then(async (c) => {
           for (const url of STATIC_ASSETS) {
-            try { await c.add(url); } catch (e2) { /* 個別失敗は無視 */ }
+            try { await c.add(_freshReq(url)); } catch (e2) { /* 個別失敗は無視 */ }
           }
         });
       })
@@ -139,6 +148,14 @@ self.addEventListener('notificationclick', (e) => {
 // クライアントから明示的に新版を有効化 / 緊急 purge
 self.addEventListener('message', (e) => {
   const data = e.data;
+  // 2026-12-08: 版を尋ねられたら答える（設定の「アプリの版」の表示用）
+  if (data && data.type === 'GET_VERSION') {
+    try {
+      if (e.ports && e.ports[0]) e.ports[0].postMessage({ type: 'VERSION', version: VERSION });
+      else if (e.source) e.source.postMessage({ type: 'VERSION', version: VERSION });
+    } catch (_) {}
+    return;
+  }
   if (data === 'SKIP_WAITING' || (data && data.type === 'SKIP_WAITING')) {
     self.skipWaiting();
   }
@@ -232,13 +249,28 @@ async function netFirst(req) {
 //   2026-11-29: 入れ直しが無かったので、控えを消した後（旧「更新」ボタン）は、service worker が次の版に
 //     替わるまで圏外でアプリを開けなかった（install の時にしか入らないため）。
 //   キーは querystring を除いた URL（?v= の違いで控えを増やさない。install 時の控えと同じキー）。
+//   2026-12-08: 控えは、この版の控え (caches.open(VERSION)) だけから返す。別の版の ?v= を求められた時は、控えを使わずに
+//     取りに行く。従来は caches.match（全部の版の控えを探す）+ ignoreSearch だったので、新しい版の index.html が
+//     ?v=<新> を求めても、前の版の service worker が前の版のファイルを返し、新しい版を公開した後の 1 回目の起動が
+//     前の版の JS で動いていた（実ブラウザで再現）。取りに行けない時（圏外）だけ、この版の控えで代える。
 async function cacheFirstStatic(req) {
-  const cached = await caches.match(req, { ignoreSearch: true });
-  if (cached) return cached;
-  const resp = await fetch(req);
-  if (resp && resp.ok) {
+  const v = new URL(req.url).searchParams.get('v');
+  const mine = !v || v === VER;
+  const cache = await caches.open(VERSION);
+  if (mine) {
+    const cached = await cache.match(req, { ignoreSearch: true });
+    if (cached) return cached;
+  }
+  let resp = null;
+  try {
+    resp = await fetch(mine ? req : new Request(req, { cache: 'reload' }));
+  } catch (err) {
+    const fallback = await cache.match(req, { ignoreSearch: true });
+    if (fallback) return fallback;
+    throw err;
+  }
+  if (resp && resp.ok && mine) {
     try {
-      const cache = await caches.open(VERSION);
       await cache.put(normalizeRequest(req), resp.clone());
     } catch (_) { /* 控えに入れられなくても、応答は返す */ }
   }

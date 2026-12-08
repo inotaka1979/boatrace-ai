@@ -50,7 +50,8 @@ self.addEventListener('unhandledrejection', function (ev) {
 
 // 予測ロジック本体を読込（assets/worker_predictor.js）
 try {
-  importScripts('worker_predictor.js');
+  // 2026-12-08: 自分の URL の ?v=（アプリの版）を付けて読む（前の版の控えを使わないため）
+  importScripts('worker_predictor.js' + (self.location && self.location.search ? self.location.search : ''));
 } catch (e) {
   // importScripts 失敗 (load fail) を main に通知
   try {

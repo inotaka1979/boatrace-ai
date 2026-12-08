@@ -3863,6 +3863,10 @@ var _chartLoadingPromise = null;
 // ===============================================
 /* MOVED: function loadSettings */
 
+// 2026-12-08: 設定の「アプリの版」。index.html が読んだ版 (?v=) と、service worker の版を並べて出す。
+//   2 つが違う間は、まだ入れ替えの途中（次に開いた時か、右上の「更新」で入れ替わる）。
+/* MOVED: function _renderAppVersionLine */
+
 // D2a (2026-05-17): データソースの鮮度を並列 fetch して可視化
 //   設定画面 → dataSourcesPanel に書込
 /* MOVED: function _renderDataSourcesPanel */
@@ -4791,17 +4795,26 @@ function _setupServiceWorker(){
 
   var _userTriggeredSwUpdate = false;
   var _swReloadDone = false;
+  // 2026-12-08: このページを開いた時に、もう service worker が付いていたか（= 次に来るのは版の入れ替え）。
+  var _hadSwController = !!navigator.serviceWorker.controller;
   window._markSwUpdateRequested = function(){ _userTriggeredSwUpdate = true; };
   navigator.serviceWorker.addEventListener('controllerchange', function(){
     // PI-fix: iOS standalone で SW skipWaiting した場合も自動 reload して
     //   新 JS に切替（古い JS を引きずるのを防ぐ）。1 セッション 1 回だけ。
     // FIX: 初回 SW install + clients.claim() でも controllerchange が発火するため、
-    //   user 操作（更新トースト tap → SKIP_WAITING）起点の場合のみ reload する。
+    //   初めて開いた時（service worker がまだ付いていなかった時）は reload しない。
     //   これで初回訪問者の余計な reload と、Lighthouse / VRT テストの誤動作を防ぐ。
+    // 2026-12-08: 版の入れ替え（開いた時に前の版の service worker が付いていた）では、更新の通知を押さなくても
+    //   1 回だけ読み直す。従来は通知を押した時だけで、新しい版が入っても、この画面は前の版の JS のまま動いていた。
     if(_swReloadDone) return;
-    if(!_userTriggeredSwUpdate) return;
+    if(!_userTriggeredSwUpdate && !_hadSwController) return;
+    //   1 分以内に読み直したばかりなら、もう読み直さない（繰り返しを防ぐ）。印を残せない時は、押した時だけ読み直す。
+    var _last = 0;
+    try { _last = +sessionStorage.getItem('br_sw_reload_at') || 0; } catch(_) {}
+    if(Date.now() - _last < 60000) return;
+    try { sessionStorage.setItem('br_sw_reload_at', String(Date.now())); } catch(_) { if(!_userTriggeredSwUpdate) return; }
     _swReloadDone = true;
-    console.log('[SW] new controller (user-triggered), reloading');
+    console.log('[SW] new controller, reloading');
     location.reload();
   });
   navigator.serviceWorker.addEventListener('message', function(e){

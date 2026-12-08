@@ -7173,7 +7173,15 @@ function _getAppWorker(){
   if(_appWorker) return _appWorker;
   if(!capabilities.has('worker')) return null;
   try {
-    _appWorker = new Worker('assets/worker.js');
+    // 2026-12-08: 版の印 (?v=) を付ける。付けないと、service worker の控えや HTTP キャッシュに残った前の版の
+    //   予想の計算 (worker_predictor.js) が使われ、画面 (main) と保存する予想 (worker) の版が食い違うことがある。
+    var _wv = '';
+    try {
+      var _rs = document.querySelector('script[src*="app-rest.min.js"]');
+      var _wm = _rs && _rs.src && _rs.src.match(/\?v=([\w]+)/);
+      if(_wm) _wv = '?v=' + _wm[1];
+    } catch(_) {}
+    _appWorker = new Worker('assets/worker.js' + _wv);
     _appWorker.addEventListener('message', function(e){
       var msg = e.data || {};
       // FIX (2026-05-22): worker.js が self.onerror で詳細を post してくる場合、
@@ -19720,7 +19728,10 @@ function loadSettings(){
         ? '<span class="c-success">✓ 自動再校正条件を満たしています</span>'
         : '<span style="color:var(--text-dim)">再校正まで残り '+(TUNING.PREDICTION.PLATT_MIN_SAMPLES - withProbs.length)+' 件</span>')
     + '<br><br><b>📡 データソース</b> <span style="font-size:11px;color:var(--text-dim)">(各経路の鮮度を診断)</span>'
-    + '<div id="dataSourcesPanel" style="font-size:11px;margin-top:6px">読込中...</div>';
+    + '<div id="dataSourcesPanel" style="font-size:11px;margin-top:6px">読込中...</div>'
+    // 2026-12-08: いま動いているアプリの版（この行は新しい版の JS だけが書く。行が無ければ前の版が動いている）
+    + '<div id="appVersionLine" style="font-size:11px;margin-top:8px;color:var(--text-dim)"></div>';
+  if(typeof _renderAppVersionLine === 'function') _renderAppVersionLine();
 
   // D2a (2026-05-17): 各データソースの updated_at を並列 fetch し鮮度可視化
   if(typeof _renderDataSourcesPanel === 'function'){
@@ -19736,6 +19747,36 @@ function loadSettings(){
       }
     });
   }
+}
+
+// 2026-12-08: 設定の「アプリの版」。index.html が読んだ版 (?v=) と、service worker の版を並べて出す。
+//   2 つが違う間は、まだ入れ替えの途中（次に開いた時か、右上の「更新」で入れ替わる）。
+function _renderAppVersionLine(){
+  var el = document.getElementById('appVersionLine');
+  if(!el) return;
+  var pageVer = '';
+  try {
+    var s = document.querySelector('script[src*="app-critical"]');
+    var m = s && s.src.match(/[?&]v=([0-9a-f]+)/);
+    if(m) pageVer = m[1];
+  } catch(_) {}
+  var show = function(swVer){
+    var same = !swVer || swVer === pageVer;
+    el.textContent = '🧩 アプリの版: ' + (pageVer || '不明')
+      + (swVer ? '（控え: ' + swVer + '）' : '')
+      + (same ? '' : ' ← 入れ替え中。もう一度開き直すか、右上の「更新」を押してください');
+  };
+  show('');
+  try {
+    var ctrl = navigator.serviceWorker && navigator.serviceWorker.controller;
+    if(!ctrl || typeof MessageChannel === 'undefined') return;
+    var ch = new MessageChannel();
+    ch.port1.onmessage = function(e){
+      var v = e.data && e.data.version ? String(e.data.version).replace(/^br-oracle-/, '') : '';
+      if(v) show(v);
+    };
+    ctrl.postMessage({type: 'GET_VERSION'}, [ch.port2]);
+  } catch(_) {}
 }
 
 // D2a (2026-05-17): データソースの鮮度を並列 fetch して可視化
@@ -20467,17 +20508,26 @@ function _setupServiceWorker(){
 
   var _userTriggeredSwUpdate = false;
   var _swReloadDone = false;
+  // 2026-12-08: このページを開いた時に、もう service worker が付いていたか（= 次に来るのは版の入れ替え）。
+  var _hadSwController = !!navigator.serviceWorker.controller;
   window._markSwUpdateRequested = function(){ _userTriggeredSwUpdate = true; };
   navigator.serviceWorker.addEventListener('controllerchange', function(){
     // PI-fix: iOS standalone で SW skipWaiting した場合も自動 reload して
     //   新 JS に切替（古い JS を引きずるのを防ぐ）。1 セッション 1 回だけ。
     // FIX: 初回 SW install + clients.claim() でも controllerchange が発火するため、
-    //   user 操作（更新トースト tap → SKIP_WAITING）起点の場合のみ reload する。
+    //   初めて開いた時（service worker がまだ付いていなかった時）は reload しない。
     //   これで初回訪問者の余計な reload と、Lighthouse / VRT テストの誤動作を防ぐ。
+    // 2026-12-08: 版の入れ替え（開いた時に前の版の service worker が付いていた）では、更新の通知を押さなくても
+    //   1 回だけ読み直す。従来は通知を押した時だけで、新しい版が入っても、この画面は前の版の JS のまま動いていた。
     if(_swReloadDone) return;
-    if(!_userTriggeredSwUpdate) return;
+    if(!_userTriggeredSwUpdate && !_hadSwController) return;
+    //   1 分以内に読み直したばかりなら、もう読み直さない（繰り返しを防ぐ）。印を残せない時は、押した時だけ読み直す。
+    var _last = 0;
+    try { _last = +sessionStorage.getItem('br_sw_reload_at') || 0; } catch(_) {}
+    if(Date.now() - _last < 60000) return;
+    try { sessionStorage.setItem('br_sw_reload_at', String(Date.now())); } catch(_) { if(!_userTriggeredSwUpdate) return; }
     _swReloadDone = true;
-    console.log('[SW] new controller (user-triggered), reloading');
+    console.log('[SW] new controller, reloading');
     location.reload();
   });
   navigator.serviceWorker.addEventListener('message', function(e){
