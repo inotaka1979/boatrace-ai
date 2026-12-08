@@ -267,6 +267,7 @@ function openStadium(sid) {
   // FIX: history を 1 回だけ read して loop 内で reuse (per-race lookup は配列走査)
   var _historyForLoop = typeof safeParse === 'function' ? safeParse('boatrace_history', []) : [];
   var _todayForLoop = typeof todayStr === 'function' ? todayStr() : '';
+  var _sidNum = parseInt(sid);
 
   var html = '<table class="race-table">';
   html += '<thead><tr>';
@@ -406,11 +407,15 @@ function openStadium(sid) {
       //   live pred.trifecta は 設定変更 / DB 更新で picks が変動するため、
       //   成績タブのサマリ (entry.trifecta_hit ベース) と数値が乖離する。
       //   保存済 entry が無い or actual 未確定なら live にフォールバック。
+      // 2026-12-08: 履歴の stadium / race は数（savePrediction が parseInt する）で、ここの sid
+      //   (data-arg-sid) と rn (Object.keys) は文字列。=== のままだと一度も見つからず、締切の後に
+      //   計算し直した今の予想で判定していた（成績の 3 連単の的中数とずれる）。savePrediction と同じく
+      //   数にそろえて、最初に見つかった行を使う（結果もその行に付く）。
       var hit;
       var _saved = null;
       for (var _hi = 0; _hi < _historyForLoop.length; _hi++) {
         var _e = _historyForLoop[_hi];
-        if (_e.date === _todayForLoop && _e.stadium === sid && _e.race === rn) {
+        if (_e && _e.date === _todayForLoop && parseInt(_e.stadium) === _sidNum && parseInt(_e.race) === parseInt(rn)) {
           _saved = _e;
           break;
         }

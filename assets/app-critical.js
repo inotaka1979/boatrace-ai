@@ -3594,6 +3594,7 @@ var _backfillTimer = null;
     });
     var _historyForLoop = typeof safeParse === "function" ? safeParse("boatrace_history", []) : [];
     var _todayForLoop = typeof todayStr === "function" ? todayStr() : "";
+    var _sidNum = parseInt(sid);
     var html = '<table class="race-table">';
     html += "<thead><tr>";
     html += '<th class="race-col">R</th>';
@@ -3683,7 +3684,7 @@ var _backfillTimer = null;
         var _saved = null;
         for (var _hi = 0; _hi < _historyForLoop.length; _hi++) {
           var _e = _historyForLoop[_hi];
-          if (_e.date === _todayForLoop && _e.stadium === sid && _e.race === rn) {
+          if (_e && _e.date === _todayForLoop && parseInt(_e.stadium) === _sidNum && parseInt(_e.race) === parseInt(rn)) {
             _saved = _e;
             break;
           }
