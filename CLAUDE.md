@@ -83,7 +83,7 @@ data/**                        取得したデータ（workflow が commit す�
 - critical（起動時）のトップレベルから rest の関数を呼ばない。部品の読み込み時に、app.js の後ろで用意される状態を使う関数
   （`setManagedInterval` など）も呼ばない。例外が出ると、その後ろの部品がすべて読み込まれない。
   critical から rest を呼ぶ所は `typeof f === 'function'` で守る（2026-05-05 PJ Phase・2026-11-29）。
-- critical は 94,676B / 100,000B（2026-12-03）。足す時は、先に rest へ移せるものを探す。
+- critical は 94,727B / 100,000B（2026-12-08）。足す時は、先に rest へ移せるものを探す。
 - CSP に `unsafe-inline` が無いので、`onclick="…"` のような属性のハンドラは動かない。`data-action` と、入れ物の listener を使う。
 - 設定の 0 を既定値に化けさせない（`parseInt(v) || 既定` は不可。`_parseBetCount` など）。
 - 外から来た文字列は `escText` を通し、数値は数値にしてから画面に出す。
@@ -101,7 +101,7 @@ data/**                        取得したデータ（workflow が commit す�
   決める。展示が届く前のレースにも previews の行はある（展示タイムは全艇 0・ST は全艇 null）。
 - 風の加減点は `src/analysis/wind_table.js` の表だけ（自動生成。手で直さない）。作り直す時は
   `python3 scripts/build_venue_traits.py --emit-wind-table` → ビルド（月に 1 回のデータから離れると `test_wind_score.js` が落ちる）。
-- 履歴の予想は、締切前の内容で固定する（確定後に上書きしない。確定後に作った分は `backfilled`）。
+- 履歴の予想は、締切前の内容で固定する（確定後に上書きしない。確定後に作った分は `backfilled`）。場・R は数（parseInt で探す）。
   学習・校正の入力に、そのレース自身の結果を混ぜない。集計が届く前の仮の予想は、履歴に入れない（`_formTried`）。
 - 欠場の艇は、予想・買い目・学習に入れない。判定は `raceAbsentBoats` の 1 か所（番組表・previews の `racer_absent` /
   展示タイムが 4 艇以上に届いていてその艇だけ無い / 結果の着順コード 16）。予想には結果を渡さない（Web Worker と同じ入力に
@@ -152,7 +152,7 @@ GitHub:
   ブランチの今の先頭から始める（checkout の `ref`）。
 - workflow の push は「先に commit → rebase → やり直し」。失敗しても `reset --hard` でデータを捨てない。
 - クラウドの開発環境からは、workflow の手動起動ができず（403）、公開先・予備の置き場・raw も読めない
-  （12/03〜。公開の確認は Pages の run の成功で行う）。
+  （12/03〜。公開は Pages の run の成功で確かめる）。
 
 ## 6. 現在の機能
 
@@ -185,7 +185,7 @@ GitHub:
 - 監視と自己復旧: sentinel（本体の `/health?strict=1` を 5 分毎に見て、失敗なら `/api/refresh-now`）、`worker-watchdog.yml`、
   `data-freshness-monitor.yml`、取得元に拒否された時の issue `source-blocked`、`data/_status.json`（取得の成否と応答時間）。
 - 端末の保存 (localStorage。読み書きは `safeParse` / `safeSet`): `boatrace_history`（予想の履歴）、`_learned`（学習済みの控え）、
-  `_racerDB` `_stadiumDB`、`_settings`、`_fav_racers` `_fav_notified` `_push`、`_platt` `_isotonic`、`_errors` `_diag`（ロゴを 5 回続けて押すと診断の画面）。
+  `_racerDB` `_stadiumDB`、`_settings`、`_fav_racers` `_fav_notified` `_push`、`_platt` `_isotonic`、`_errors` `_diag`（ロゴ 5 回で診断の画面）。
 
 ## 7. 残っていること・確かめられていないこと
 
@@ -196,7 +196,7 @@ GitHub:
 - 集計の毎晩の更新が足されない日は、1 日遅れの集計で予想する（◎ −0.1 ポイント）。
   毎晩 1.3MB を commit する時のリポジトリの増え方は未測定。
 - L1（最終の確率の 5%）の項目の大きさ、働いていない潮（データも 11/26 から止まっている）・節間は、直していない。
-  対戦成績・ST・進入の傾向の学習は、画面を更新するたびに数え直す。
+  対戦成績・ST・進入の傾向は、更新のたびに数え直す。
 - 欠場が分かるのは、番組表の取得（14 時ごろ）・直前情報の取得（締切 45 分前から）・展示が届いた時だけ（それまでは 6 艇で
   予想する）。展示の前の直前情報に欠場の印が付くことは、実ページで確かめていない。Web Push は番組表の印だけを見る。
   欠場の艇を含む舟券の返還は、回収率に入れていない。`updateDBFromResults` は、欠場（着順コード 16）も 1 走に数える。
