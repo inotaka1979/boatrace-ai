@@ -466,16 +466,26 @@
       return false;
     }
   }
+  function _plattSampleOk(h, allowLegacy) {
+    if (!h || !h.actual || h.actual.length === 0) return false;
+    if (h.backfilled) return false;
+    if (typeof MODEL_VERSION === "number" && (h.model_v || 1) !== MODEL_VERSION) return false;
+    if (h.noform) return false;
+    if (Array.isArray(h.raw_probs)) return true;
+    return !!allowLegacy && Array.isArray(h.mark_probs);
+  }
+  function _plattEligibleCount(history) {
+    if (!Array.isArray(history)) return 0;
+    var allowLegacy = _calibrationIsIdentity();
+    var n = 0;
+    for (var i = 0; i < history.length; i++) if (_plattSampleOk(history[i], allowLegacy)) n++;
+    return n;
+  }
   function _extractPlattPairs(history, allowLegacyOverride) {
     if (!Array.isArray(history)) return [];
     var allowLegacy = typeof allowLegacyOverride === "boolean" ? allowLegacyOverride : _calibrationIsIdentity();
     var samples = history.filter(function(h) {
-      if (!h.actual || h.actual.length === 0) return false;
-      if (h.backfilled) return false;
-      if (typeof MODEL_VERSION === "number" && (h.model_v || 1) !== MODEL_VERSION) return false;
-      if (h.noform) return false;
-      if (Array.isArray(h.raw_probs)) return true;
-      return allowLegacy && Array.isArray(h.mark_probs);
+      return _plattSampleOk(h, allowLegacy);
     });
     if (samples.length < TUNING.PREDICTION.PLATT_MIN_SAMPLES) return [];
     var pairs = [];
@@ -664,6 +674,7 @@
   globalThis._applyCalibration = _applyCalibration;
   globalThis._stackedPredict = _stackedPredict;
   globalThis._extractPlattPairs = _extractPlattPairs;
+  globalThis._plattEligibleCount = _plattEligibleCount;
   globalThis._refitPlattCoeffs = _refitPlattCoeffs;
   globalThis._refitIsotonicCalibration = _refitIsotonicCalibration;
   globalThis._refitPerStadiumPlatt = _refitPerStadiumPlatt;
@@ -12519,15 +12530,15 @@ function loadSettings(){
   var stadiumCount=Object.keys(stadiumDB).length;
   var history = safeParse('boatrace_history', []);
   var historyCount=history.length;
-  var withProbs = history.filter(function(h){ return h.actual && h.actual.length>0 && Array.isArray(h.mark_probs); });
+  var withProbs = history.filter(function(h){ return h && h.actual && h.actual.length>0 && Array.isArray(h.mark_probs); });
+  // 2026-12-09: 校正に使える履歴の数は、当てはめ (_extractPlattPairs) と同じ決まりで数える（_plattEligibleCount）
+  var calibN = (typeof _plattEligibleCount === 'function') ? _plattEligibleCount(history) : 0;
   var lsUsed=0;
   try{for(var k in localStorage) lsUsed+=((localStorage.getItem(k)||'').length*2)}catch(e){}
 
   // PE-3: データ収集サマリ + 予測モデル学習状況
   var dates = {}; history.forEach(function(h){ if(h && h.date) dates[h.date]=1; });
   var dayCount = Object.keys(dates).length;
-  var plattAge = _plattCoeffs.fittedAt ? Math.floor((Date.now()-_plattCoeffs.fittedAt)/86400000)+'日前' : '未校正';
-  var plattStatus = (_plattCoeffs.a===1 && _plattCoeffs.b===0) ? 'identity (校正前)' : 'a='+_plattCoeffs.a.toFixed(2)+' b='+_plattCoeffs.b.toFixed(2);
   var fStatsN = _featureStats.n;
   var l2Step = l2trainStep;
   var learnedN = Object.keys(l2learnedKeys).length;
@@ -12544,12 +12555,11 @@ function loadSettings(){
     + '予想履歴: '+historyCount+'件 ('+dayCount+'日分、確率付 '+withProbs.length+'件)<br>'
     + 'localStorage: '+(lsUsed/1024/1024).toFixed(2)+' / 5 MB ('+(lsRatio*100).toFixed(0)+'%)'+lsBar+'<br>'
     + '<b>🧠 予測モデル状態</b><br>'
-    + 'L2 学習ステップ: '+l2Step+' (済レース '+learnedN+')<br>'
-    + 'rolling stats N: '+fStatsN+' / warmup '+TUNING.PREDICTION.ZSCORE_WARMUP_N+'<br>'
-    + 'Platt 校正: '+plattStatus+' ('+plattAge+', n='+(_plattCoeffs.n||0)+')<br>'
-    + (withProbs.length >= TUNING.PREDICTION.PLATT_MIN_SAMPLES
-        ? '<span class="c-success">✓ 自動再校正条件を満たしています</span>'
-        : '<span style="color:var(--text-dim)">再校正まで残り '+(TUNING.PREDICTION.PLATT_MIN_SAMPLES - withProbs.length)+' 件</span>')
+    // 2026-12-09: 端末の学習 (L2_LR0 = 0) と z-score (ENABLE_ZSCORE = false) は止めてある。止めている間に 0 のままの
+    //   数を出すと、壊れているように見える（利用者の画面）。止めている間は、そう書く
+    + (L2_LR0 > 0 ? 'L2 学習ステップ: '+l2Step+' (済レース '+learnedN+')<br>' : '端末の学習: 止めています（重みは過去のレースで当てはめた値）<br>')
+    + (TUNING.PREDICTION.ENABLE_ZSCORE ? 'rolling stats N: '+fStatsN+' / warmup '+TUNING.PREDICTION.ZSCORE_WARMUP_N+'<br>' : '')
+    + '<span id="calibStatus">'+_calibStatusHtml(calibN)+'</span>'
     + '<br><br><b>📡 データソース</b> <span style="font-size:11px;color:var(--text-dim)">(各経路の鮮度を診断)</span>'
     + '<div id="dataSourcesPanel" style="font-size:11px;margin-top:6px">読込中...</div>'
     // 2026-12-08: いま動いているアプリの版（この行は新しい版の JS だけが書く。行が無ければ前の版が動いている）
@@ -12562,14 +12572,30 @@ function loadSettings(){
   }
 
   // PE-3 + PF-9: 自動再校正 — サンプル充足 & 7 日以上経過なら静かに Worker で再校正
+  //   2026-12-09: 充足は、当てはめと同じ決まりの件数 (calibN) で見る。当てはめたら、その場で行を書き直す
   var ageMs = Date.now() - (_plattCoeffs.fittedAt || 0);
-  if(withProbs.length >= TUNING.PREDICTION.PLATT_MIN_SAMPLES && ageMs > 7*86400000){
+  if(calibN >= TUNING.PREDICTION.PLATT_MIN_SAMPLES && ageMs > 7*86400000 && typeof _refitPlattCoeffs === 'function'){
     _refitPlattCoeffs(history).then(function(fitted){
       if(fitted){
         console.log('[Platt] auto-refit a='+fitted.a.toFixed(3)+' b='+fitted.b.toFixed(3)+' n='+fitted.n);
+        // 件数は、書き直す時の履歴で数え直す（当てはめの間に履歴が変わる・画面が描き直されることがある）
+        var el = document.getElementById('calibStatus');
+        if(el) el.innerHTML = _calibStatusHtml(_plattEligibleCount(safeParse('boatrace_history', [])));
       }
-    });
+    }).catch(function(e){ console.warn('[Platt] refit failed:', e); });
   }
+}
+
+function _calibStatusHtml(calibN){
+  var min = TUNING.PREDICTION.PLATT_MIN_SAMPLES;
+  var c = _plattCoeffs || {};
+  var head = '確率の校正: ' + (c.fittedAt
+    ? 'a='+Number(c.a).toFixed(2)+' b='+Number(c.b).toFixed(2)+'（'+Math.floor((Date.now()-c.fittedAt)/86400000)+'日前に当てはめ・n='+(c.n||0)+'）'
+    : 'まだ当てはめていません');
+  var tail = calibN >= min
+    ? '<span class="c-success">✓ 校正に使える履歴 '+calibN+' 件（'+min+' 件以上で当てはめます）</span>'
+    : '<span style="color:var(--text-dim)">校正に使える履歴 '+calibN+' / '+min+' 件（結果の後に作った予想・前の版の予想は使いません）</span>';
+  return head + '<br>' + tail;
 }
 
 function _renderAppVersionLine(){
