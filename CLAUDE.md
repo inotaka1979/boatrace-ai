@@ -82,7 +82,7 @@ data/**                        取得したデータ（workflow が commit す�
 - critical（起動時）のトップレベルから rest の関数を呼ばない。部品の読み込み時に、app.js の後ろで用意される状態を使う関数
   （`setManagedInterval` など）も呼ばない。例外が出ると、その後ろの部品がすべて読み込まれない。
   critical から rest を呼ぶ所は `typeof f === 'function'` で守る。
-- critical は 93,204B / 100,000B（2026-12-09）。足す時は、先に rest へ移せるものを探す。
+- critical は 93,106B / 100,000B（2026-12-10）。足す時は、先に rest へ移せるものを探す。
 - CSP に `unsafe-inline` が無いので、`onclick="…"` のような属性のハンドラは動かない。`data-action` と、入れ物の listener を使う。
 - 設定の 0 を既定値に化けさせない（`parseInt(v) || 既定` は不可。`_parseBetCount` など）。
 - 外から来た文字列は `escText` を通し、数値は数値にしてから画面に出す。
@@ -101,7 +101,7 @@ data/**                        取得したデータ（workflow が commit す�
 - 風の加減点は `src/analysis/wind_table.js` の表だけ（自動生成。手で直さない）。作り直す時は
   `python3 scripts/build_venue_traits.py --emit-wind-table` → ビルド（月に 1 回のデータから離れると `test_wind_score.js` が落ちる）。
 - 履歴の予想は締切前の内容で固定する。当日の結果を端末の集計に入れる経路は、先に `_lockDeadlinePredictions` を待ち、
-  `LOCK_NOT_READY` の回は入れない（閉じていた間のレースを締切の時点の情報で記録。`late`）。結果の後の予想 (`backfilled`) は成績に数えない。
+  `LOCK_NOT_READY` の回は入れない（閉じていた間のレースを締切の時点の情報で記録。`late`）。結果の後の予想 (`backfilled`) も成績に数える。
   判定は `_raceOutcome` / `_judgeEntry`、行は `_pickHistoryEntry` だけ。場・R は数。学習は 1 レース 1 回（`_learnOnce`）。
   学習・校正の入力に、そのレースの結果を混ぜない。集計が届く前の仮の予想は履歴に入れない（`_formTried`）。
 - 欠場の艇は、予想・買い目・学習に入れない。判定は `raceAbsentBoats` の 1 か所（番組表・previews の `racer_absent` /

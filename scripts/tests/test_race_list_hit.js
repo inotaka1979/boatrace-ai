@@ -149,7 +149,7 @@ function setup(opt) {
   return c;
 }
 
-// 結果の行（的中 / × の行は背景色あり。記録の無い・参考の行は背景色なし）
+// 結果の行（的中 / × の行は背景色あり。記録の無い行は背景色なし）
 const listRow = (c, rno) => {
   const m = new RegExp(
     '<tr data-action="openRace" data-arg-sid="\\d+" data-arg-rn="' +
@@ -262,19 +262,26 @@ t('別の日・別の場の履歴は使わない（今日のその場のその R
 });
 
 t(
-  '記録の無いレース（結果の後に初めて開いた）は、結果の後に作った予想として保存し、一覧は「参考」・成績には数えない',
+  '記録の無いレース（結果の後に初めて開いた）は、結果の後に作った予想として保存し、一覧も成績も 的中 / × で数える（2026-12-10）',
   () => {
     const c = setup({ noLocked: true, history: false });
     c.openStadium('3');
-    assert.deepStrictEqual([hitOf(c, 1), hitOf(c, 2), hitOf(c, 3)], ['参考', '参考', '参考']);
-    // 一覧を開いた時に、確定後の予想（backfilled）として保存される。成績の数字には入れず、入れなかった件数を出す
+    // 一覧を開いた時に、確定後の予想（backfilled）として保存される。成績の数字にも入れ、その件数を内訳として出す
+    const h = JSON.parse(c.localStorage.getItem('boatrace_history') || '[]').filter((e) => e && e.date === c.todayStr());
+    assert.strictEqual(h.length, 3);
+    assert.ok(h.every((e) => e.backfilled === true));
+    const want = [1, 2, 3].map((rno) => (h.find((e) => Number(e.race) === rno).trifecta_hit ? '的中' : '×'));
+    assert.deepStrictEqual([hitOf(c, 1), hitOf(c, 2), hitOf(c, 3)], want, '一覧と記録の判定が違う');
+    assert.ok(!c._els.racesList.innerHTML.includes('参考'), '「参考」が残っている');
+    const hits = want.filter((x) => x === '的中').length;
     const s = c.calcTodayStats();
-    assert.strictEqual(s.total, 0);
-    assert.strictEqual(s.tri.hits, 0);
-    assert.strictEqual(s.stadiumStats[3], undefined);
+    assert.strictEqual(s.total, 3);
+    assert.strictEqual(s.tri.hits, hits);
+    assert.strictEqual(s.stadiumStats[3].hit3, hits, '一覧の的中と成績の 3 連単的中がずれた');
     assert.strictEqual(s.backfilled, 3);
     const a = c.getAccuracy();
-    assert.strictEqual(a.total, 0);
+    assert.strictEqual(a.total, 3);
+    assert.strictEqual(a.trifectaHit, hits);
     assert.strictEqual(a.backfilled, 3);
   }
 );

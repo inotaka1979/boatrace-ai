@@ -186,6 +186,7 @@ function _plattSampleOk(h, allowLegacy) {
   if (!h || !h.actual || h.actual.length === 0) return false; // 壊れた行 (null) も飛ばす（例外で校正が止まらない）
   // 2026-11-20: 確定後に生成した予想 (backfilled) は、その結果を DB に入れた状態で計算されて
   //   いる（リーク）ので校正に使わない。旧モデル (model_v 不一致) の確率も使わない。
+  //   2026-12-10: 成績には数えるようにした（利用者の依頼）が、確率の当てはめには今も使わない（結果が少し混ざるため）
   if (h.backfilled) return false;
   if (typeof MODEL_VERSION === 'number' && (h.model_v || 1) !== MODEL_VERSION) return false;
   // 2026-12-01: 集計 (formDB) を使えなかった予想（L1 だけ。履歴の noform）は、ふだんの予想と確率の出方が違う

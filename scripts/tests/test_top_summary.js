@@ -155,6 +155,12 @@ function withDom(ctx, activePageId) {
 function nums(summary) {
   return Array.from(summary.innerHTML.matchAll(/<div class="s-num[^>]*>([^<]*)<\/div>/g)).map((m) => m[1]);
 }
+/** 履歴（今日・結果の付いた行。結果の後に作った予想も含む）から、TOP に出るはずの 3 つの数字を作る */
+function topNums(s) {
+  const h = s.history().filter((e) => e.date === s.ymd && e.actual && e.actual.length);
+  const hits = h.filter((e) => e.trifecta_hit).length;
+  return [String(h.length), String(hits), (h.length ? (hits / h.length) * 100 : 0).toFixed(1) + '%'];
+}
 
 // ---------------------------------------------------------------------------
 t('backfill: 確定レースを履歴に保存し、件数を返す。履歴の書込は 1 回', async () => {
@@ -169,10 +175,10 @@ t('backfill: 確定レースを履歴に保存し、件数を返す。履歴の�
     '結果付き・事後生成の印が付いていない'
   );
   assert.strictEqual(s.histWrites(), 1, '履歴を ' + s.histWrites() + ' 回書いている（1 レース毎の書込に戻った）');
-  // 2026-12-08: 結果の後に作った予想 (backfilled) は、TOP・成績の数字に入れない（件数だけを出す）
+  // 2026-12-10: 結果の後に作った予想 (backfilled) も、TOP・成績の数字に入れる（件数は内訳として出す。利用者の依頼）
   const acc = s.ctx.getAccuracy();
-  assert.strictEqual(acc.total, 0);
-  assert.strictEqual(acc.trifectaHit, 0);
+  assert.strictEqual(acc.total, 3);
+  assert.strictEqual(acc.trifectaHit, h.filter((e) => e.trifecta_hit).length);
   assert.strictEqual(acc.backfilled, 3);
 });
 
@@ -223,9 +229,10 @@ t('backfill: 終わったら TOP のサマリーを描き直す（表示中の�
   assert.deepStrictEqual(nums(dom.summary).slice(0, 3), ['…', '…', '…'], '集計前は「…」のはず');
   await s.ctx._backfillTodayPredictions();
   assert.strictEqual(s.ctx._histReady, true, '_histReady が立っていない');
-  // 結果の後に作った予想は数えない（0 件）。数えなかった件数を出す
-  assert.deepStrictEqual(nums(dom.summary).slice(0, 3), ['0', '0', '0.0%'], 'backfill 後に TOP が描き直されていない');
-  assert.ok(dom.summary.innerHTML.includes('結果の後に作った予想 3 件は数えていません'), dom.summary.innerHTML);
+  // 結果の後に作った予想も数える。その件数を内訳として出す
+  assert.deepStrictEqual(nums(dom.summary).slice(0, 3), topNums(s), 'backfill 後に TOP が描き直されていない');
+  assert.ok(dom.summary.innerHTML.includes('うち結果の後に作った予想 3 件'), dom.summary.innerHTML);
+  assert.ok(!dom.summary.innerHTML.includes('数えていません'), dom.summary.innerHTML);
 });
 
 t('backfill: TOP 以外を表示中は DOM に触らず、showPage(top) で戻った時に描き直す', async () => {
@@ -237,11 +244,8 @@ t('backfill: TOP 以外を表示中は DOM に触らず、showPage(top) で戻�
   assert.strictEqual(dom.summary.innerHTML, 'STALE', '表示していない TOP を描き直した');
   dom.state.active = 'pageTop';
   s.ctx.showPage('top');
-  assert.deepStrictEqual(nums(dom.summary).slice(0, 3), ['0', '0', '0.0%'], 'TOP に戻ってもサマリーが古いまま');
-  assert.ok(
-    dom.summary.innerHTML.includes('結果の後に作った予想 3 件は数えていません'),
-    'TOP に戻ってもサマリーが古いまま'
-  );
+  assert.deepStrictEqual(nums(dom.summary).slice(0, 3), topNums(s), 'TOP に戻ってもサマリーが古いまま');
+  assert.ok(dom.summary.innerHTML.includes('うち結果の後に作った予想 3 件'), 'TOP に戻ってもサマリーが古いまま');
 });
 
 t('backfill: データが無くて早期 return しても集計済みの印は立つ（朝イチに「…」が残らない）', async () => {
@@ -261,9 +265,9 @@ t('サマリー: 履歴に本日分があれば、集計前でも実数を出す
   const dom = withDom(s.ctx, 'pageTop');
   s.ctx._histReady = false; // ページを開き直した直後を模す
   s.ctx._renderTopSummary();
-  // 結果の後に作った予想だけの日も「…」のままにせず、数えた結果（0 件）と、数えなかった件数を出す
-  assert.deepStrictEqual(nums(dom.summary).slice(0, 3), ['0', '0', '0.0%']);
-  assert.ok(dom.summary.innerHTML.includes('結果の後に作った予想 3 件は数えていません'));
+  // 結果の後に作った予想だけの日も「…」のままにせず、数えた結果と、その内訳を出す
+  assert.deepStrictEqual(nums(dom.summary).slice(0, 3), topNums(s));
+  assert.ok(dom.summary.innerHTML.includes('うち結果の後に作った予想 3 件'));
 });
 
 t('結果が後から付いた時（updateHistoryWithResults）も TOP を描き直す', async () => {

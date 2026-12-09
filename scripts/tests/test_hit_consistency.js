@@ -10,7 +10,7 @@
  *   - 結果が訂正された・払戻が後から届いた時は、記録の判定をやり直す（買い目は変えない）
  *   - 日付の変わり目に残った前の日の結果を、今日の行に混ぜない
  *   - 同じレースの行が 2 つある古いデータでも、全画面で同じ行を使う。壊れた行 (null) で TOP が止まらない
- *   - 結果の後に作った予想 (backfilled) は、成績・TOP・日別・検証の数字に入れない
+ *   - 結果の後に作った予想 (backfilled) も、成績・TOP・日別・検証の数字に入れる（2026-12-10 の利用者の依頼。件数は内訳で出す）
  *   - 締切の後の🔥穴は、記録した組（今のオッズで選び直さない）
  *
  *   node scripts/tests/test_hit_consistency.js
@@ -381,8 +381,43 @@ t('壊れた行 (null) があっても、TOP・成績・保存・判定が止ま
   );
 });
 
-// ─── 結果の後に作った予想 (backfilled) は数えない
-t('結果の後に作った予想は、成績・TOP・日別・検証の数字に入れない（入れなかった件数は出す）', () => {
+// 成績タブ: 結果の後に作った予想も数え、その件数を内訳として出す（2026-12-10）
+t('成績タブ: 結果の後に作った予想も判定済・的中に入り、「うち、結果が出た後に作った予想 N 件」を出す（無ければ出さない）', () => {
+  const c = env();
+  const row = (rno, bf, hit) => ({
+    date: c._day,
+    stadium: SID,
+    race: rno,
+    trifecta_bets: ['1-2-3'],
+    exacta_bets: ['1-2'],
+    ana_bets: [],
+    raceType: 'middle',
+    actual: [1, 2, 3, 4, 5, 6],
+    trifecta_hit: hit,
+    payout3: hit ? 1000 : 0,
+    backfilled: bf,
+  });
+  const els = {};
+  c.document.getElementById = (id) =>
+    els[id] || (els[id] = { id, innerHTML: '', textContent: '', style: {}, classList: { add() {}, remove() {} } });
+  c._runLazyBackfillOnce = () => {};
+  c.renderStatsChart = () => {};
+  c._sweepMissingResults = () => {};
+  c.resultData = { [SID]: { 1: result(c, 1, { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6 }) } };
+  c.localStorage.setItem('boatrace_history', JSON.stringify([row(1, false, false), row(2, true, true)]));
+  c.renderStats();
+  const cards = Array.from(els.statSummary.innerHTML.matchAll(/<div class="stat-num"[^>]*>([^<]*)<\/div>/g)).map((m) => m[1]);
+  assert.deepStrictEqual(cards.slice(0, 2), ['2', '1'], '判定済・3連単的中に、結果の後の予想が入っていない: ' + cards);
+  assert.strictEqual(els.statLeakageNote.style.display, 'block');
+  assert.ok(els.statLeakageNote.textContent.startsWith('うち、結果が出た後に作った予想 1 件'), els.statLeakageNote.textContent);
+  assert.ok(!/入れていません|実際より良く/.test(els.statLeakageNote.textContent), els.statLeakageNote.textContent);
+  c.localStorage.setItem('boatrace_history', JSON.stringify([row(1, false, false), row(2, false, true)]));
+  c.renderStats();
+  assert.strictEqual(els.statLeakageNote.style.display, 'none', '結果の後の予想が無い日は出さない');
+});
+
+// ─── 結果の後に作った予想 (backfilled) も数える（2026-12-10。利用者の依頼「結果後の予想も成績に反映して」）
+t('結果の後に作った予想も、成績・TOP・日別・検証の数字に入れる（その件数は内訳として出す）', () => {
   const c = env();
   const row = (rno, bf, hit) => ({
     date: c._day,
@@ -399,19 +434,24 @@ t('結果の後に作った予想は、成績・TOP・日別・検証の数字�
   });
   c.localStorage.setItem('boatrace_history', JSON.stringify([row(1, false, false), row(2, true, true)]));
   const s = c.calcTodayStats();
-  assert.strictEqual(s.total, 1);
-  assert.strictEqual(s.tri.hits, 0);
-  assert.strictEqual(s.backfilled, 1);
+  assert.strictEqual(s.total, 2);
+  assert.strictEqual(s.tri.hits, 1);
+  assert.strictEqual(s.tri.payout, 1000);
+  assert.strictEqual(s.backfilled, 1, '内訳: うち結果の後の予想');
   const a = c.getAccuracy();
-  assert.strictEqual(a.total, 1);
-  assert.strictEqual(a.trifectaHit, 0);
+  assert.strictEqual(a.total, 2);
+  assert.strictEqual(a.trifectaHit, 1);
   assert.strictEqual(a.backfilled, 1);
   const d = c.calcDailyStats(hist(c), 10, 5, 30);
-  assert.strictEqual(d[d.length - 1].total, 1);
-  assert.strictEqual(d[d.length - 1].hit3, 0);
+  assert.strictEqual(d[d.length - 1].total, 2);
+  assert.strictEqual(d[d.length - 1].hit3, 1);
   const bt = c.runBacktestEngine(hist(c), { periodDays: 0 });
-  assert.strictEqual(bt.samples, 1, '検証');
-  assert.strictEqual(bt.hitRate3, 0);
+  assert.strictEqual(bt.samples, 2, '検証');
+  assert.strictEqual(bt.hitRate3, 0.5);
+  // 確率の校正には今も使わない（結果が少し混ざるため）
+  const forCalib = (bf) => [Object.assign(row(3, bf, false), { raw_probs: [], model_v: c.MODEL_VERSION })];
+  assert.strictEqual(c._plattEligibleCount(forCalib(true)), 0, '結果の後の予想を校正に使った');
+  assert.strictEqual(c._plattEligibleCount(forCalib(false)), 1);
 });
 
 // ─── レース詳細の🔥穴・買い目は、記録した組

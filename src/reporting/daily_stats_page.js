@@ -39,8 +39,8 @@ function calcDailyStats(history, betCount3, betCount2, maxDays) {
   var unitBet = 100;
   var byDate = {};
   (history || []).forEach(function (h) {
-    // 2026-12-08: 結果の後に作った予想 (backfilled) は数えない（成績タブと同じ。calcTodayStats）
-    if (!h || !h.date || !h.actual || !h.actual.length || h.backfilled) return;
+    // 2026-12-10: 結果の後に作った予想 (backfilled) も数える（成績タブと同じ。calcTodayStats）
+    if (!h || !h.date || !h.actual || !h.actual.length) return;
     var d = byDate[h.date];
     if (!d) {
       d = byDate[h.date] = {

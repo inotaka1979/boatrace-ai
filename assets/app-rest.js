@@ -11531,11 +11531,10 @@ function _attachActual(e, result){
 function _listResultJudge(hc, sid, rn, res){
   var e = _pickHistoryEntry(hc.h, hc.d, sid, rn);
   if(!e){ hc.h = safeParse('boatrace_history', []); e = _pickHistoryEntry(hc.h, hc.d, sid, rn); }
-  if(!e) return { hit: null, ref: false };
-  if(e.backfilled) return { hit: null, ref: true };
+  if(!e) return { hit: null };
   var out = _raceOutcome(res);
-  if(!out || !Array.isArray(e.trifecta_bets)) return { hit: null, ref: false };
-  return { hit: _betsHit(e.trifecta_bets, out.tri).hit, ref: false };
+  if(!out || !Array.isArray(e.trifecta_bets)) return { hit: null };
+  return { hit: _betsHit(e.trifecta_bets, out.tri).hit };
 }
 
 function _pickHistoryEntry(history, date, sid, rn){
@@ -12393,12 +12392,11 @@ function calcTodayStats(){
   if(typeof _sweepMissingResults==='function') _sweepMissingResults(8);
   var today=todayStr();
   var history=safeParse('boatrace_history', []);   // PA-5
-  var verifiedAll=history.filter(function(h){return h && h.date===today && h.actual && h.actual.length>0});
-  // 2026-12-08: 結果の後に作った予想 (backfilled) は数えない。そのレースの結果を知った後の予想で、入れると成績が実際より
-  //   良く出る（利用者の指摘「運よく成績が良くなるなら、その計算式も直すべき」）。締切の後に作っても、締切までの情報だけで
-  //   作った予想 (late。_lockDeadlinePredictions) は数える。2026-08-11 に「除外すると大半が消える」として開示だけにしたが、
-  //   閉じていた間のレースも締切の時点の予想を記録するようになり、backfilled はまれになった。
-  var verified=verifiedAll.filter(function(h){return !h.backfilled});
+  // 2026-12-10: 結果の後に作った予想 (backfilled) も数える（利用者の依頼「結果後の予想も成績に反映して」）。
+  //   予想は結果もオッズも入力にしない。結果が端末の集計に入った後に作った予想だけは、その集計（選手のコース別・直近 10 走）
+  //   を通して結果が少し混ざるが、12/08 の再現では締切の時点の予想と的中がほぼ同じだった（72 / 73）。2026-12-09 から、
+  //   結果を端末の集計に入れる前に締切の時点の予想を記録する (_lockDeadlinePredictions) ので、backfilled はまれ。件数は内訳として出す。
+  var verified=history.filter(function(h){return h && h.date===today && h.actual && h.actual.length>0});
 
   var betCount3=_parseBetCount(settings.betCount3,10);   // 0 点（購入しない）を既定値に化けさせない
   var betCount2=_parseBetCount(settings.betCount2,5);
@@ -12469,8 +12467,8 @@ function calcTodayStats(){
     if(h.exacta_hit){  ss.hit2++; ss.payout2+=(h.payout2||0); }
   });
 
-  // 数えなかった件数（成績タブに出す）
-  var backfilledN = verifiedAll.length - verified.length;
+  // 数えたうち、結果の後に作った予想の件数（成績タブの内訳）
+  var backfilledN = verified.filter(function(h){return h.backfilled}).length;
   return {
     today:today, total:verified.length, tri:tri, exa:exa, ana:ana,
     typeStats:typeStats, stadiumStats:stadiumStats,

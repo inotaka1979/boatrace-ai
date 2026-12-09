@@ -223,10 +223,9 @@
         var hit = _betsHit(_tb, _out.tri).hit;
         var anaHit = _betsHit(pred.ana, _out.tri).hit;
         var banner = hit && anaHit ? "3\u9023\u5358 \u7684\u4E2D! \uFF0B \u{1F525}\u7A74\u4E88\u60F3 \u7684\u4E2D!" : hit ? "3\u9023\u5358 \u7684\u4E2D!" : anaHit ? "\u{1F525}\u7A74\u4E88\u60F3 \u7684\u4E2D!" : "\u4E0D\u7684\u4E2D";
+        resHtml += '<div style="margin-top:8px;font-size:14px;font-weight:700;text-align:center" class="' + (hit || anaHit ? "hit" : "miss") + '">' + banner + "</div>";
         if (pred.backfilled) {
-          resHtml += '<div class="c-dim" style="margin-top:8px;font-size:12px;text-align:center">\u53C2\u8003: ' + banner + "<br>\u3053\u306E\u4E88\u60F3\u306F\u7D50\u679C\u304C\u51FA\u305F\u5F8C\u306B\u4F5C\u3063\u305F\u305F\u3081\u3001\u6210\u7E3E\u306B\u5165\u308C\u3066\u3044\u307E\u305B\u3093</div>";
-        } else {
-          resHtml += '<div style="margin-top:8px;font-size:14px;font-weight:700;text-align:center" class="' + (hit || anaHit ? "hit" : "miss") + '">' + banner + "</div>";
+          resHtml += '<div class="c-dim" style="margin-top:2px;font-size:11px;text-align:center">\u7D50\u679C\u304C\u51FA\u305F\u5F8C\u306B\u4F5C\u3063\u305F\u4E88\u60F3\u3067\u3059</div>';
         }
       } else if (pred && !_out) {
         resHtml += '<div style="margin-top:8px;font-size:11px;color:var(--text-dim);text-align:center">\u7D50\u679C\u30C7\u30FC\u30BF\u53D6\u5F97\u4E2D (\u7740\u9806 ' + places.length + "/3 \u4EF6)</div>";
@@ -421,7 +420,7 @@
         locked: true,
         restored: !!snap.restored,
         backfilled: !!e.backfilled
-        // 結果の後に作った予想（成績に入れていない）
+        // 結果の後に作った予想（2026-12-10 から成績に数える。詳細に小さく添える）
       };
     } catch (_) {
     }

@@ -19,8 +19,7 @@ function _renderTopSummary() {
   var sumDiv = document.getElementById('topSummary');
   if (!sumDiv) return;
   var acc = getAccuracy();
-  // 2026-12-08: 結果の後に作った予想だけの日も、数えた結果（0 件）を出す（数えない件数は下に出す）
-  var wait = !acc.total && !acc.backfilled && !globalThis._histReady;
+  var wait = !acc.total && !globalThis._histReady;
   // eslint-disable-next-line no-restricted-syntax -- B-05: 補間は集計数値のみ
   sumDiv.innerHTML =
     '<div class="summary-bar">' +
@@ -41,10 +40,11 @@ function _renderTopSummary() {
     (wait ? '…' : acc.roi3 == null ? '-' : acc.roi3.toFixed(1) + '%') +
     '</div><div class="s-label">回収率</div></div>' +
     '</div>' +
+    // 2026-12-10: 結果の後に作った予想も数える（利用者の依頼）。その件数を内訳として出す
     (acc.backfilled > 0
-      ? '<div class="c-dim" style="font-size:12px;text-align:center;margin-top:2px">結果の後に作った予想 ' +
+      ? '<div class="c-dim" style="font-size:12px;text-align:center;margin-top:2px">うち結果の後に作った予想 ' +
         acc.backfilled +
-        ' 件は数えていません</div>'
+        ' 件</div>'
       : '');
 }
 
@@ -405,10 +405,9 @@ function openStadium(sid) {
       if (places.length < 3 && !(typeof _resultReady === 'function' && _resultReady(res))) return; // 結果不完全: result 行 skip
       // 2026-12-08: 的中は、記録した予想（締切の時点の買い目）を、成績と同じ判定で決める（rest: _listResultJudge。
       //   同着・失格・結果の訂正も同じ扱い）。記録の無いレース（集計の読み込み前で、まだ保存していない）・rest がまだ無い時は、
-      //   成績に数えていないので 的中 / × を出さない（hit = null）。結果の後に作った予想 (backfilled) は「参考」。
+      //   成績に数えていないので 的中 / × を出さない（hit = null）。結果の後に作った予想も、成績と同じく 的中 / ×（2026-12-10）。
       var _j = typeof _listResultJudge === 'function' ? _listResultJudge(_hctx, _sidNum, rn, res) : null;
       var hit = _j ? _j.hit : null;
-      var _ref = !!(_j && _j.ref);
       html +=
         '<tr data-action="openRace" data-arg-sid="' +
         sid +
@@ -421,7 +420,7 @@ function openStadium(sid) {
         '<td class="race-result-cell' +
         (hit == null ? '' : hit ? ' hit' : ' miss') +
         '">' +
-        (hit == null ? (_ref ? '参考' : '確定') : hit ? '的中' : '×') +
+        (hit == null ? '確定' : hit ? '的中' : '×') +
         '</td>';
       for (var bn2 = 1; bn2 <= 6; bn2++) {
         var placeNum = null;
