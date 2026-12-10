@@ -289,7 +289,7 @@ step "Post-deploy check of /racer-proxy (scripts/verify_racer_proxy.sh)" \
 step "Watched races: the result notice fires once per race per day / stars belong to the day they were set" \
      "node scripts/tests/test_watched_notify.js"
 step "Racer tests under other dates (no real-clock dependence)" \
-     "( for w in 2027-01-05T09:00:00+09:00 2027-07-02T23:55:00+09:00 2025-03-01T00:10:00+09:00; do for f in test_racer_fav.js test_racer_page.js test_racer_log.js test_tomorrow.js test_fav_notify.js test_watched_notify.js test_fav_push.js test_push_worker.mjs test_push_crypto.mjs test_preview_weather.mjs test_preview_weather_app.js test_worker_serve_stale.mjs test_worker_payout_carry.mjs test_worker_late_payouts.mjs test_worker_programs_eve.mjs test_worker_close_times.mjs test_stadium_waiting.js test_race_name.js test_origin_guard.js test_venue_traits.js test_wind_score.js test_worker_protocol.js test_absent_boats.js test_absent_worker.mjs test_l2_pretrained.js test_order_model.js test_form_state.js test_form_loader.js test_build_form.mjs test_features_pipeline.js test_race_list_hit.js test_hit_consistency.js test_deadline_lock.js test_learn_once.js test_app_update.js test_settings_model_status.js; do FAKE_NOW=\$w node -r ./scripts/tests/_fake_clock.js scripts/tests/\$f >/dev/null 2>&1 || { echo \"FAIL: \$f at \$w\"; exit 1; }; done; done )"
+     "( for w in 2027-01-05T09:00:00+09:00 2027-07-02T23:55:00+09:00 2025-03-01T00:10:00+09:00; do for f in test_racer_fav.js test_racer_page.js test_racer_log.js test_tomorrow.js test_fav_notify.js test_watched_notify.js test_fav_push.js test_push_worker.mjs test_push_crypto.mjs test_preview_weather.mjs test_preview_weather_app.js test_worker_serve_stale.mjs test_worker_payout_carry.mjs test_worker_late_payouts.mjs test_worker_programs_eve.mjs test_worker_close_times.mjs test_stadium_waiting.js test_race_name.js test_origin_guard.js test_venue_traits.js test_wind_score.js test_worker_protocol.js test_absent_boats.js test_absent_worker.mjs test_l2_pretrained.js test_order_model.js test_form_state.js test_form_loader.js test_build_form.mjs test_features_pipeline.js test_race_list_hit.js test_hit_consistency.js test_exacta_hidden.js test_deadline_lock.js test_learn_once.js test_app_update.js test_settings_model_status.js; do FAKE_NOW=\$w node -r ./scripts/tests/_fake_clock.js scripts/tests/\$f >/dev/null 2>&1 || { echo \"FAIL: \$f at \$w\"; exit 1; }; done; done )"
 # 2026-11-25: 意図した見た目の変更の申告（tests/e2e/vrt-baseline-request → VRT の baseline を自動で差し替える）
 step "VRT baseline request (scripts/vrt_request.sh)" \
      "python3 -m unittest scripts.tests.test_vrt_request -v"
@@ -459,6 +459,9 @@ step "Race list hit marks match the stats page" \
 # 9g3a2) 2026-12-08: 的中の判定を全画面で 1 つに（同着・失格・訂正・日付の変わり目・重複行・結果の後の予想は数えない）
 step "One hit judgement for every screen (list / detail / stats / TOP / daily)" \
      "node scripts/tests/test_hit_consistency.js"
+# 9g3a2b) 2026-12-10: 2連単を買っていない時は、成績・日別・検証に 2連単の数を出さない（的中率は買ったレースで割る）
+step "Exacta rows are hidden when no exacta was bought (stats / daily / verify)" \
+     "node scripts/tests/test_exacta_hidden.js"
 # 9g3a3) 2026-12-08: 閉じていた間のレースも、締切の時点の予想（展示込み）で記録する。結果を集計に入れる前に確定する
 step "Deadline lock: record the prediction made from pre-deadline information" \
      "node scripts/tests/test_deadline_lock.js"

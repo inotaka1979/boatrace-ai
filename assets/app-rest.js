@@ -12403,7 +12403,8 @@ function calcTodayStats(){
   var unitBet=100;
 
   var tri={hits:0, invest:0, payout:0};
-  var exa={hits:0, invest:0, payout:0};
+  // 2026-12-10: races = 2連単を買ったレースの数（0 なら成績タブに 2連単の行を出さない。的中率の分母）
+  var exa={hits:0, invest:0, payout:0, races:0};
   // B14 (2026-05-17): 🔥穴予想 を独立追跡（ana_bets.length で R 別投資額算出）
   var ana={hits:0, invest:0, payout:0, races:0};
   var typeStats={honmei:{total:0,hit3:0,payout3:0,invest:0}, middle:{total:0,hit3:0,payout3:0,invest:0}, ana:{total:0,hit3:0,payout3:0,invest:0}};
@@ -12426,6 +12427,7 @@ function calcTodayStats(){
     var exaInvest=(Array.isArray(h.exacta_bets) ? h.exacta_bets.length : betCount2)*unitBet;
     tri.invest+=triInvest;
     exa.invest+=exaInvest;
+    if(exaInvest>0) exa.races++;
     if(h.trifecta_hit){
       tri.hits++;
       tri.payout+=(h.payout3||0);

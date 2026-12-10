@@ -7,6 +7,7 @@
   "roi": 3.63,
   "hitRate3": 0.4,
   "hitRate2": 0.4,
+  "races2": 5,
   "maxDrawdown": 600,
   "sharpe": 0.586263402942835,
   "byType": {
