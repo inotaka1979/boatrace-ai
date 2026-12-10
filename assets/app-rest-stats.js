@@ -32,7 +32,7 @@
       cutoff = d;
     }
     history.forEach(function(h) {
-      if (!h || !Array.isArray(h.actual) || !h.actual.length || h.backfilled) return;
+      if (!h || !Array.isArray(h.actual) || !h.actual.length) return;
       if (cutoff) {
         const hd = _btParseDate(h.date);
         if (!hd || hd < cutoff) return;
@@ -292,7 +292,7 @@
     var unitBet = 100;
     var byDate = {};
     (history || []).forEach(function(h) {
-      if (!h || !h.date || !h.actual || !h.actual.length || h.backfilled) return;
+      if (!h || !h.date || !h.actual || !h.actual.length) return;
       var d = byDate[h.date];
       if (!d) {
         d = byDate[h.date] = {
@@ -505,7 +505,7 @@
     var _bf = document.getElementById("statLeakageNote");
     if (_bf) {
       if (s.backfilled > 0) {
-        _bf.textContent = "\u7D50\u679C\u304C\u51FA\u305F\u5F8C\u306B\u4F5C\u3063\u305F\u4E88\u60F3 " + s.backfilled + " \u4EF6\u306F\u3001\u6210\u7E3E\u306B\u5165\u308C\u3066\u3044\u307E\u305B\u3093\uFF08\u305D\u306E\u30EC\u30FC\u30B9\u306E\u7D50\u679C\u3092\u77E5\u3063\u305F\u5F8C\u306E\u4E88\u60F3\u306A\u306E\u3067\u3001\u5165\u308C\u308B\u3068\u6210\u7E3E\u304C\u5B9F\u969B\u3088\u308A\u826F\u304F\u51FA\u308B\u305F\u3081\uFF09\u3002";
+        _bf.textContent = "\u3046\u3061\u3001\u7D50\u679C\u304C\u51FA\u305F\u5F8C\u306B\u4F5C\u3063\u305F\u4E88\u60F3 " + s.backfilled + " \u4EF6\uFF08\u7DE0\u5207\u306E\u524D\u30FB\u7DE0\u5207\u306E\u6642\u70B9\u306E\u4E88\u60F3\u3092\u8A18\u9332\u3067\u304D\u306A\u304B\u3063\u305F\u30EC\u30FC\u30B9\uFF09\u3002";
         _bf.style.display = "block";
       } else {
         _bf.style.display = "none";

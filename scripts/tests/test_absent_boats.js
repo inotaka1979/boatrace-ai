@@ -951,6 +951,28 @@ t('先頭に「N号艇 名前 は欠場です」/ 出走表の選手名に「欠
     assert.ok(!/[◎○▲△×]/.test(cell.replace(/<img[^>]*>/, '')), '欠場の艇に予想の印は無い: ' + cell);
   }
 });
+t('結果の後に作った予想も、レース詳細で 的中 / 不的中 を出し、その旨を小さく添える（2026-12-10。成績に数える）', () => {
+  const snap = { marks: [2, 4, 3, 6, 5, 1].map((b, i) => ({ boat: b, prob: [0.5, 0.2, 0.1, 0.1, 0.05, 0.05][i], score: 50 - i, mark: ['◎', '○', '▲', '△', '×', '×'][i] })), trifecta: [{ combo: '2-4-3', prob: 0.1 }], exacta: [{ combo: '2-4', prob: 0.2 }], raceType: 'honmei', typeCls: 'type-honmei', typeLabel: '本命', confidence: 50, confStars: 3 };
+  const entry = (bf, combo) => ({ date: null, stadium: 14, race: 12, predicted: [2, 4, 3, 6, 5, 1], trifecta_bets: [combo], exacta_bets: ['2-4'], ana_bets: [], pred_snapshot: Object.assign({}, snap, { trifecta: [{ combo, prob: 0.1 }] }), actual: [2, 4, 3, 6, 5], mark_probs: [], raceType: 'honmei', backfilled: bf });
+  const run = (bf, combo) => {
+    const c = withDom(mk(14, 12, 'upstream', { result: true, closeInMin: -30 }));
+    const e = entry(bf, combo);
+    e.date = c.todayStr();
+    c.localStorage.setItem('boatrace_history', JSON.stringify([e]));
+    c.openRace('14', '12');
+    return c._els.detailResult.innerHTML;
+  };
+  let html = run(true, '2-4-3');
+  assert.ok(/class="hit">3連単 的中!<\/div>/.test(html), html.slice(-400));
+  assert.ok(html.includes('結果が出た後に作った予想です'), html.slice(-300));
+  assert.ok(!/参考|成績に入れていません/.test(html), html.slice(-300));
+  html = run(true, '1-2-3');
+  assert.ok(/class="miss">不的中<\/div>/.test(html), html.slice(-400));
+  assert.ok(html.includes('結果が出た後に作った予想です'));
+  html = run(false, '2-4-3');
+  assert.ok(/class="hit">3連単 的中!<\/div>/.test(html));
+  assert.ok(!html.includes('結果が出た後に作った予想です'), '締切の前・締切の時点の予想に添えた');
+});
 t('欠場の帯は気象の欄の前に足す（気象の表示は残る）', () => {
   const c = withDom(mk(14, 12, 'upstream'));
   c.openRace('14', '12');

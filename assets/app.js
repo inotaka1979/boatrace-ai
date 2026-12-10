@@ -4456,7 +4456,7 @@ function pf(v){return parseFloat(v)||0}
       cutoff = d;
     }
     history.forEach(function(h) {
-      if (!h || !Array.isArray(h.actual) || !h.actual.length || h.backfilled) return;
+      if (!h || !Array.isArray(h.actual) || !h.actual.length) return;
       if (cutoff) {
         const hd = _btParseDate(h.date);
         if (!hd || hd < cutoff) return;
@@ -13256,15 +13256,15 @@ function _attachActual(e, result){
 }
 // 2026-12-08: レース一覧の結果の行の判定（critical の openStadium が typeof で呼ぶ）。hc = {h: 履歴, d: 今日}。
 //   その行が履歴に無い時は読み直す（この描画の中で savePrediction が保存した分）。
-//   返り値 {hit: true / false / null（記録が無い・結果がそろっていない）, ref: 結果の後に作った予想か（成績に数えない）}
+//   返り値 {hit: true / false / null（記録が無い・結果がそろっていない）}
+//   2026-12-10: 結果の後に作った予想 (backfilled) も、ほかの予想と同じに判定する（成績に数える。利用者の依頼）
 function _listResultJudge(hc, sid, rn, res){
   var e = _pickHistoryEntry(hc.h, hc.d, sid, rn);
   if(!e){ hc.h = safeParse('boatrace_history', []); e = _pickHistoryEntry(hc.h, hc.d, sid, rn); }
-  if(!e) return { hit: null, ref: false };
-  if(e.backfilled) return { hit: null, ref: true };
+  if(!e) return { hit: null };
   var out = _raceOutcome(res);
-  if(!out || !Array.isArray(e.trifecta_bets)) return { hit: null, ref: false };
-  return { hit: _betsHit(e.trifecta_bets, out.tri).hit, ref: false };
+  if(!out || !Array.isArray(e.trifecta_bets)) return { hit: null };
+  return { hit: _betsHit(e.trifecta_bets, out.tri).hit };
 }
 // 履歴から、そのレースの 1 件を選ぶ（同じレースの行が 2 つある古いデータでも、全画面で同じ行を使う。
 //   選び方は _dedupHistory が残す行と同じ: 結果の付いた行 > 先の行、結果の付いた行どうしは払戻の多い方）
@@ -13339,10 +13339,9 @@ function getAccuracy(){
   if(typeof _cleanStaleHistoryToday==='function') _cleanStaleHistoryToday();
   var today=todayStr();
   var history=safeParse('boatrace_history', []);   // PA-5
-  var all=history.filter(function(h){return h&&h.date===today&&h.actual&&h.actual.length>0});
-  // 2026-12-08: 結果の後に作った予想 (backfilled) は数えない（成績タブと同じ。calcTodayStats）
-  var verified=all.filter(function(h){return !h.backfilled});
-  var bf=all.length-verified.length;
+  var verified=history.filter(function(h){return h&&h.date===today&&h.actual&&h.actual.length>0});
+  // 2026-12-10: 結果の後に作った予想 (backfilled) も数える（成績タブと同じ。calcTodayStats）。その件数は内訳として出す
+  var bf=verified.filter(function(h){return h.backfilled}).length;
   if(!verified.length) return{trifectaRate:'0.0',exactaRate:'0.0',total:0,trifectaHit:0,exactaHit:0,totalPayout3:0,totalPayout2:0,invest3:0,roi3:null,backfilled:bf};
   var th=0,eh=0,tp3=0,tp2=0,inv3=0;
   // 2026-11-20: TOP に回収率も出す。投資額は calcTodayStats (FA-8) と同じ「実際に推奨した点数 × 100 円」。
@@ -14397,8 +14396,9 @@ function racerBadges(boat,form,divergence){
     var sumDiv = document.getElementById("topSummary");
     if (!sumDiv) return;
     var acc = getAccuracy();
-    var wait = !acc.total && !acc.backfilled && !globalThis._histReady;
-    sumDiv.innerHTML = '<div class="summary-bar"><div class="summary-item"><div class="s-num" style="color:var(--accent)">' + (wait ? "\u2026" : acc.total) + '</div><div class="s-label">\u5224\u5B9A\u6E08</div></div><div class="summary-item"><div class="s-num" style="color:var(--gold)">' + (wait ? "\u2026" : acc.trifectaHit) + '</div><div class="s-label">3\u9023\u5358\u7684\u4E2D</div></div><div class="summary-item"><div class="s-num" style="color:var(--text)">' + (wait ? "\u2026" : acc.trifectaRate + "%") + '</div><div class="s-label">\u7684\u4E2D\u7387</div></div><div class="summary-item"><div class="s-num" style="color:' + (acc.roi3 == null ? "var(--text)" : acc.roi3 >= 100 ? "var(--success)" : "var(--danger)") + '">' + (wait ? "\u2026" : acc.roi3 == null ? "-" : acc.roi3.toFixed(1) + "%") + '</div><div class="s-label">\u56DE\u53CE\u7387</div></div></div>' + (acc.backfilled > 0 ? '<div class="c-dim" style="font-size:12px;text-align:center;margin-top:2px">\u7D50\u679C\u306E\u5F8C\u306B\u4F5C\u3063\u305F\u4E88\u60F3 ' + acc.backfilled + " \u4EF6\u306F\u6570\u3048\u3066\u3044\u307E\u305B\u3093</div>" : "");
+    var wait = !acc.total && !globalThis._histReady;
+    sumDiv.innerHTML = '<div class="summary-bar"><div class="summary-item"><div class="s-num" style="color:var(--accent)">' + (wait ? "\u2026" : acc.total) + '</div><div class="s-label">\u5224\u5B9A\u6E08</div></div><div class="summary-item"><div class="s-num" style="color:var(--gold)">' + (wait ? "\u2026" : acc.trifectaHit) + '</div><div class="s-label">3\u9023\u5358\u7684\u4E2D</div></div><div class="summary-item"><div class="s-num" style="color:var(--text)">' + (wait ? "\u2026" : acc.trifectaRate + "%") + '</div><div class="s-label">\u7684\u4E2D\u7387</div></div><div class="summary-item"><div class="s-num" style="color:' + (acc.roi3 == null ? "var(--text)" : acc.roi3 >= 100 ? "var(--success)" : "var(--danger)") + '">' + (wait ? "\u2026" : acc.roi3 == null ? "-" : acc.roi3.toFixed(1) + "%") + '</div><div class="s-label">\u56DE\u53CE\u7387</div></div></div>' + // 2026-12-10: 結果の後に作った予想も数える（利用者の依頼）。その件数を内訳として出す
+    (acc.backfilled > 0 ? '<div class="c-dim" style="font-size:12px;text-align:center;margin-top:2px">\u3046\u3061\u7D50\u679C\u306E\u5F8C\u306B\u4F5C\u3063\u305F\u4E88\u60F3 ' + acc.backfilled + " \u4EF6</div>" : "");
   }
   function renderStadiums() {
     document.getElementById("topLoading").style.display = "none";
@@ -14626,9 +14626,8 @@ function racerBadges(boat,form,divergence){
         if (places.length < 3 && !(typeof _resultReady === "function" && _resultReady(res))) return;
         var _j = typeof _listResultJudge === "function" ? _listResultJudge(_hctx, _sidNum, rn, res) : null;
         var hit = _j ? _j.hit : null;
-        var _ref = !!(_j && _j.ref);
         html += '<tr data-action="openRace" data-arg-sid="' + sid + '" data-arg-rn="' + rn + '"' + (hit == null ? "" : ' style="background:' + (hit ? "#E8F5E9" : "#FFEBEE") + '"') + ">";
-        html += '<td class="race-result-cell' + (hit == null ? "" : hit ? " hit" : " miss") + '">' + (hit == null ? _ref ? "\u53C2\u8003" : "\u78BA\u5B9A" : hit ? "\u7684\u4E2D" : "\xD7") + "</td>";
+        html += '<td class="race-result-cell' + (hit == null ? "" : hit ? " hit" : " miss") + '">' + (hit == null ? "\u78BA\u5B9A" : hit ? "\u7684\u4E2D" : "\xD7") + "</td>";
         for (var bn2 = 1; bn2 <= 6; bn2++) {
           var placeNum = null;
           places.forEach(function(p) {
@@ -16857,10 +16856,9 @@ async function _loadNextOpen(){
         var hit = _betsHit(_tb, _out.tri).hit;
         var anaHit = _betsHit(pred.ana, _out.tri).hit;
         var banner = hit && anaHit ? "3\u9023\u5358 \u7684\u4E2D! \uFF0B \u{1F525}\u7A74\u4E88\u60F3 \u7684\u4E2D!" : hit ? "3\u9023\u5358 \u7684\u4E2D!" : anaHit ? "\u{1F525}\u7A74\u4E88\u60F3 \u7684\u4E2D!" : "\u4E0D\u7684\u4E2D";
+        resHtml += '<div style="margin-top:8px;font-size:14px;font-weight:700;text-align:center" class="' + (hit || anaHit ? "hit" : "miss") + '">' + banner + "</div>";
         if (pred.backfilled) {
-          resHtml += '<div class="c-dim" style="margin-top:8px;font-size:12px;text-align:center">\u53C2\u8003: ' + banner + "<br>\u3053\u306E\u4E88\u60F3\u306F\u7D50\u679C\u304C\u51FA\u305F\u5F8C\u306B\u4F5C\u3063\u305F\u305F\u3081\u3001\u6210\u7E3E\u306B\u5165\u308C\u3066\u3044\u307E\u305B\u3093</div>";
-        } else {
-          resHtml += '<div style="margin-top:8px;font-size:14px;font-weight:700;text-align:center" class="' + (hit || anaHit ? "hit" : "miss") + '">' + banner + "</div>";
+          resHtml += '<div class="c-dim" style="margin-top:2px;font-size:11px;text-align:center">\u7D50\u679C\u304C\u51FA\u305F\u5F8C\u306B\u4F5C\u3063\u305F\u4E88\u60F3\u3067\u3059</div>';
         }
       } else if (pred && !_out) {
         resHtml += '<div style="margin-top:8px;font-size:11px;color:var(--text-dim);text-align:center">\u7D50\u679C\u30C7\u30FC\u30BF\u53D6\u5F97\u4E2D (\u7740\u9806 ' + places.length + "/3 \u4EF6)</div>";
@@ -17055,7 +17053,7 @@ async function _loadNextOpen(){
         locked: true,
         restored: !!snap.restored,
         backfilled: !!e.backfilled
-        // 結果の後に作った予想（成績に入れていない）
+        // 結果の後に作った予想（2026-12-10 から成績に数える。詳細に小さく添える）
       };
     } catch (_) {
     }
@@ -19491,12 +19489,11 @@ function calcTodayStats(){
   if(typeof _sweepMissingResults==='function') _sweepMissingResults(8);
   var today=todayStr();
   var history=safeParse('boatrace_history', []);   // PA-5
-  var verifiedAll=history.filter(function(h){return h && h.date===today && h.actual && h.actual.length>0});
-  // 2026-12-08: 結果の後に作った予想 (backfilled) は数えない。そのレースの結果を知った後の予想で、入れると成績が実際より
-  //   良く出る（利用者の指摘「運よく成績が良くなるなら、その計算式も直すべき」）。締切の後に作っても、締切までの情報だけで
-  //   作った予想 (late。_lockDeadlinePredictions) は数える。2026-08-11 に「除外すると大半が消える」として開示だけにしたが、
-  //   閉じていた間のレースも締切の時点の予想を記録するようになり、backfilled はまれになった。
-  var verified=verifiedAll.filter(function(h){return !h.backfilled});
+  // 2026-12-10: 結果の後に作った予想 (backfilled) も数える（利用者の依頼「結果後の予想も成績に反映して」）。
+  //   予想は結果もオッズも入力にしない。結果が端末の集計に入った後に作った予想だけは、その集計（選手のコース別・直近 10 走）
+  //   を通して結果が少し混ざるが、12/08 の再現では締切の時点の予想と的中がほぼ同じだった（72 / 73）。2026-12-09 から、
+  //   結果を端末の集計に入れる前に締切の時点の予想を記録する (_lockDeadlinePredictions) ので、backfilled はまれ。件数は内訳として出す。
+  var verified=history.filter(function(h){return h && h.date===today && h.actual && h.actual.length>0});
 
   var betCount3=_parseBetCount(settings.betCount3,10);   // 0 点（購入しない）を既定値に化けさせない
   var betCount2=_parseBetCount(settings.betCount2,5);
@@ -19567,8 +19564,8 @@ function calcTodayStats(){
     if(h.exacta_hit){  ss.hit2++; ss.payout2+=(h.payout2||0); }
   });
 
-  // 数えなかった件数（成績タブに出す）
-  var backfilledN = verifiedAll.length - verified.length;
+  // 数えたうち、結果の後に作った予想の件数（成績タブの内訳）
+  var backfilledN = verified.filter(function(h){return h.backfilled}).length;
   return {
     today:today, total:verified.length, tri:tri, exa:exa, ana:ana,
     typeStats:typeStats, stadiumStats:stadiumStats,
@@ -19607,7 +19604,7 @@ function _rateColor(rate){
     var _bf = document.getElementById("statLeakageNote");
     if (_bf) {
       if (s.backfilled > 0) {
-        _bf.textContent = "\u7D50\u679C\u304C\u51FA\u305F\u5F8C\u306B\u4F5C\u3063\u305F\u4E88\u60F3 " + s.backfilled + " \u4EF6\u306F\u3001\u6210\u7E3E\u306B\u5165\u308C\u3066\u3044\u307E\u305B\u3093\uFF08\u305D\u306E\u30EC\u30FC\u30B9\u306E\u7D50\u679C\u3092\u77E5\u3063\u305F\u5F8C\u306E\u4E88\u60F3\u306A\u306E\u3067\u3001\u5165\u308C\u308B\u3068\u6210\u7E3E\u304C\u5B9F\u969B\u3088\u308A\u826F\u304F\u51FA\u308B\u305F\u3081\uFF09\u3002";
+        _bf.textContent = "\u3046\u3061\u3001\u7D50\u679C\u304C\u51FA\u305F\u5F8C\u306B\u4F5C\u3063\u305F\u4E88\u60F3 " + s.backfilled + " \u4EF6\uFF08\u7DE0\u5207\u306E\u524D\u30FB\u7DE0\u5207\u306E\u6642\u70B9\u306E\u4E88\u60F3\u3092\u8A18\u9332\u3067\u304D\u306A\u304B\u3063\u305F\u30EC\u30FC\u30B9\uFF09\u3002";
         _bf.style.display = "block";
       } else {
         _bf.style.display = "none";
@@ -19778,7 +19775,7 @@ function _rateColor(rate){
     var unitBet = 100;
     var byDate = {};
     (history || []).forEach(function(h) {
-      if (!h || !h.date || !h.actual || !h.actual.length || h.backfilled) return;
+      if (!h || !h.date || !h.actual || !h.actual.length) return;
       var d = byDate[h.date];
       if (!d) {
         d = byDate[h.date] = {

@@ -3230,7 +3230,8 @@ var LOCK_NOT_READY = -1;
 /* MOVED: function _attachActual */
 // 2026-12-08: レース一覧の結果の行の判定（critical の openStadium が typeof で呼ぶ）。hc = {h: 履歴, d: 今日}。
 //   その行が履歴に無い時は読み直す（この描画の中で savePrediction が保存した分）。
-//   返り値 {hit: true / false / null（記録が無い・結果がそろっていない）, ref: 結果の後に作った予想か（成績に数えない）}
+//   返り値 {hit: true / false / null（記録が無い・結果がそろっていない）}
+//   2026-12-10: 結果の後に作った予想 (backfilled) も、ほかの予想と同じに判定する（成績に数える。利用者の依頼）
 /* MOVED: function _listResultJudge */
 // 履歴から、そのレースの 1 件を選ぶ（同じレースの行が 2 つある古いデータでも、全画面で同じ行を使う。
 //   選び方は _dedupHistory が残す行と同じ: 結果の付いた行 > 先の行、結果の付いた行どうしは払戻の多い方）
@@ -3506,8 +3507,9 @@ var _backfillTimer = null;
     var sumDiv = document.getElementById("topSummary");
     if (!sumDiv) return;
     var acc = getAccuracy();
-    var wait = !acc.total && !acc.backfilled && !globalThis._histReady;
-    sumDiv.innerHTML = '<div class="summary-bar"><div class="summary-item"><div class="s-num" style="color:var(--accent)">' + (wait ? "\u2026" : acc.total) + '</div><div class="s-label">\u5224\u5B9A\u6E08</div></div><div class="summary-item"><div class="s-num" style="color:var(--gold)">' + (wait ? "\u2026" : acc.trifectaHit) + '</div><div class="s-label">3\u9023\u5358\u7684\u4E2D</div></div><div class="summary-item"><div class="s-num" style="color:var(--text)">' + (wait ? "\u2026" : acc.trifectaRate + "%") + '</div><div class="s-label">\u7684\u4E2D\u7387</div></div><div class="summary-item"><div class="s-num" style="color:' + (acc.roi3 == null ? "var(--text)" : acc.roi3 >= 100 ? "var(--success)" : "var(--danger)") + '">' + (wait ? "\u2026" : acc.roi3 == null ? "-" : acc.roi3.toFixed(1) + "%") + '</div><div class="s-label">\u56DE\u53CE\u7387</div></div></div>' + (acc.backfilled > 0 ? '<div class="c-dim" style="font-size:12px;text-align:center;margin-top:2px">\u7D50\u679C\u306E\u5F8C\u306B\u4F5C\u3063\u305F\u4E88\u60F3 ' + acc.backfilled + " \u4EF6\u306F\u6570\u3048\u3066\u3044\u307E\u305B\u3093</div>" : "");
+    var wait = !acc.total && !globalThis._histReady;
+    sumDiv.innerHTML = '<div class="summary-bar"><div class="summary-item"><div class="s-num" style="color:var(--accent)">' + (wait ? "\u2026" : acc.total) + '</div><div class="s-label">\u5224\u5B9A\u6E08</div></div><div class="summary-item"><div class="s-num" style="color:var(--gold)">' + (wait ? "\u2026" : acc.trifectaHit) + '</div><div class="s-label">3\u9023\u5358\u7684\u4E2D</div></div><div class="summary-item"><div class="s-num" style="color:var(--text)">' + (wait ? "\u2026" : acc.trifectaRate + "%") + '</div><div class="s-label">\u7684\u4E2D\u7387</div></div><div class="summary-item"><div class="s-num" style="color:' + (acc.roi3 == null ? "var(--text)" : acc.roi3 >= 100 ? "var(--success)" : "var(--danger)") + '">' + (wait ? "\u2026" : acc.roi3 == null ? "-" : acc.roi3.toFixed(1) + "%") + '</div><div class="s-label">\u56DE\u53CE\u7387</div></div></div>' + // 2026-12-10: 結果の後に作った予想も数える（利用者の依頼）。その件数を内訳として出す
+    (acc.backfilled > 0 ? '<div class="c-dim" style="font-size:12px;text-align:center;margin-top:2px">\u3046\u3061\u7D50\u679C\u306E\u5F8C\u306B\u4F5C\u3063\u305F\u4E88\u60F3 ' + acc.backfilled + " \u4EF6</div>" : "");
   }
   function renderStadiums() {
     document.getElementById("topLoading").style.display = "none";
@@ -3735,9 +3737,8 @@ var _backfillTimer = null;
         if (places.length < 3 && !(typeof _resultReady === "function" && _resultReady(res))) return;
         var _j = typeof _listResultJudge === "function" ? _listResultJudge(_hctx, _sidNum, rn, res) : null;
         var hit = _j ? _j.hit : null;
-        var _ref = !!(_j && _j.ref);
         html += '<tr data-action="openRace" data-arg-sid="' + sid + '" data-arg-rn="' + rn + '"' + (hit == null ? "" : ' style="background:' + (hit ? "#E8F5E9" : "#FFEBEE") + '"') + ">";
-        html += '<td class="race-result-cell' + (hit == null ? "" : hit ? " hit" : " miss") + '">' + (hit == null ? _ref ? "\u53C2\u8003" : "\u78BA\u5B9A" : hit ? "\u7684\u4E2D" : "\xD7") + "</td>";
+        html += '<td class="race-result-cell' + (hit == null ? "" : hit ? " hit" : " miss") + '">' + (hit == null ? "\u78BA\u5B9A" : hit ? "\u7684\u4E2D" : "\xD7") + "</td>";
         for (var bn2 = 1; bn2 <= 6; bn2++) {
           var placeNum = null;
           places.forEach(function(p) {
@@ -4533,10 +4534,9 @@ function getAccuracy(){
   if(typeof _cleanStaleHistoryToday==='function') _cleanStaleHistoryToday();
   var today=todayStr();
   var history=safeParse('boatrace_history', []);   // PA-5
-  var all=history.filter(function(h){return h&&h.date===today&&h.actual&&h.actual.length>0});
-  // 2026-12-08: 結果の後に作った予想 (backfilled) は数えない（成績タブと同じ。calcTodayStats）
-  var verified=all.filter(function(h){return !h.backfilled});
-  var bf=all.length-verified.length;
+  var verified=history.filter(function(h){return h&&h.date===today&&h.actual&&h.actual.length>0});
+  // 2026-12-10: 結果の後に作った予想 (backfilled) も数える（成績タブと同じ。calcTodayStats）。その件数は内訳として出す
+  var bf=verified.filter(function(h){return h.backfilled}).length;
   if(!verified.length) return{trifectaRate:'0.0',exactaRate:'0.0',total:0,trifectaHit:0,exactaHit:0,totalPayout3:0,totalPayout2:0,invest3:0,roi3:null,backfilled:bf};
   var th=0,eh=0,tp3=0,tp2=0,inv3=0;
   // 2026-11-20: TOP に回収率も出す。投資額は calcTodayStats (FA-8) と同じ「実際に推奨した点数 × 100 円」。

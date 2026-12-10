@@ -310,19 +310,16 @@ function openRace(sid, rn) {
       var anaHit = _betsHit(pred.ana, _out.tri).hit;
       var banner =
         hit && anaHit ? '3連単 的中! ＋ 🔥穴予想 的中!' : hit ? '3連単 的中!' : anaHit ? '🔥穴予想 的中!' : '不的中';
+      resHtml +=
+        '<div style="margin-top:8px;font-size:14px;font-weight:700;text-align:center" class="' +
+        (hit || anaHit ? 'hit' : 'miss') +
+        '">' +
+        banner +
+        '</div>';
+      // 2026-12-10: 結果の後に作った予想も成績に数える（利用者の依頼）。どの予想かだけを小さく添える
       if (pred.backfilled) {
-        // 結果の後に作った予想は、成績に入れていない（一覧も「参考」）
         resHtml +=
-          '<div class="c-dim" style="margin-top:8px;font-size:12px;text-align:center">参考: ' +
-          banner +
-          '<br>この予想は結果が出た後に作ったため、成績に入れていません</div>';
-      } else {
-        resHtml +=
-          '<div style="margin-top:8px;font-size:14px;font-weight:700;text-align:center" class="' +
-          (hit || anaHit ? 'hit' : 'miss') +
-          '">' +
-          banner +
-          '</div>';
+          '<div class="c-dim" style="margin-top:2px;font-size:11px;text-align:center">結果が出た後に作った予想です</div>';
       }
     } else if (pred && !_out) {
       resHtml +=
@@ -642,7 +639,7 @@ function _findLockedPred(sid, rn, livePred) {
       scenarios: snap.scenarios || lp.scenarios,
       locked: true,
       restored: !!snap.restored,
-      backfilled: !!e.backfilled, // 結果の後に作った予想（成績に入れていない）
+      backfilled: !!e.backfilled, // 結果の後に作った予想（2026-12-10 から成績に数える。詳細に小さく添える）
     };
   } catch (_) {}
   return null;

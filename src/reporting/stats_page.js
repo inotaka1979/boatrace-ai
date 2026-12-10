@@ -62,15 +62,14 @@ function renderStats() {
     triRate3 +
     '%</div><div class="stat-label">3連単回収率</div></div>';
 
-  // 2026-12-08: 結果の後に作った予想 (backfilled) は、成績の数字に入れない（calcTodayStats）。入れなかった件数を出す。
-  //   前は数字に入れたまま「実際より良く出ます」と注意だけを出していた（利用者の指摘「計算式も直すべき」）。
+  // 2026-12-10: 結果の後に作った予想 (backfilled) も成績に数える（利用者の依頼。calcTodayStats）。その件数を内訳として出す。
   var _bf = document.getElementById('statLeakageNote');
   if (_bf) {
     if (s.backfilled > 0) {
       _bf.textContent =
-        '結果が出た後に作った予想 ' +
+        'うち、結果が出た後に作った予想 ' +
         s.backfilled +
-        ' 件は、成績に入れていません（そのレースの結果を知った後の予想なので、入れると成績が実際より良く出るため）。';
+        ' 件（締切の前・締切の時点の予想を記録できなかったレース）。';
       _bf.style.display = 'block';
     } else {
       _bf.style.display = 'none';
