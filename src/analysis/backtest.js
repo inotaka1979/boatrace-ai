@@ -55,6 +55,7 @@ function _btParseDate(yyyymmdd) {
  *   roi: number;
  *   hitRate3: number;
  *   hitRate2: number;
+ *   races2: number;
  *   maxDrawdown: number;
  *   sharpe: number;
  *   byType: Record<string, { n: number; hits: number; payout: number }>;
@@ -98,7 +99,8 @@ function runBacktestEngine(history, opt) {
     totalStake = 0,
     totalPayout = 0;
   let hits3 = 0,
-    hits2 = 0;
+    hits2 = 0,
+    races2 = 0;
   /** @type {Record<string, { stake: number; payout: number; n: number }>} */
   const dailyROI = {};
   let maxDD = 0,
@@ -127,6 +129,8 @@ function runBacktestEngine(history, opt) {
     totalPayout += payout;
     if (h.trifecta_hit) hits3++;
     if (h.exacta_hit) hits2++;
+    // 2026-12-10: 2連単を買ったレースの数。2連単の的中率の分母（成績タブと同じ）。0 なら検証の画面に 2連単的中率を出さない
+    if (bets2n > 0) races2++;
     const rt = h.raceType || 'middle';
     if (byType[rt]) {
       byType[rt].n++;
@@ -174,7 +178,7 @@ function runBacktestEngine(history, opt) {
 
   const roi = totalStake > 0 ? totalPayout / totalStake : 0;
   const hitRate3 = ledger.length > 0 ? hits3 / ledger.length : 0;
-  const hitRate2 = ledger.length > 0 ? hits2 / ledger.length : 0;
+  const hitRate2 = races2 > 0 ? hits2 / races2 : 0;
 
   // シャープレシオ（日次 net return / std）
   const dailyReturns = Object.keys(dailyROI).map(function (d) {
@@ -223,6 +227,7 @@ function runBacktestEngine(history, opt) {
     roi: roi,
     hitRate3: hitRate3,
     hitRate2: hitRate2,
+    races2: races2,
     maxDrawdown: maxDD,
     sharpe: sharpe,
     byType: byType,

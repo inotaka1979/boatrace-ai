@@ -84,9 +84,7 @@ function renderStats() {
   recHtml += '<table class="recovery-table">';
   recHtml += '<thead><tr><th>券種</th><th>的中</th><th>投資</th><th>回収</th><th>回収率</th></tr></thead><tbody>';
   var triR = s.tri.invest > 0 ? Math.round((s.tri.payout / s.tri.invest) * 100) : 0;
-  var exaR = s.exa.invest > 0 ? Math.round((s.exa.payout / s.exa.invest) * 100) : 0;
   var triHitRate = s.total > 0 ? ((s.tri.hits / s.total) * 100).toFixed(0) : '-';
-  var exaHitRate = s.total > 0 ? ((s.exa.hits / s.total) * 100).toFixed(0) : '-';
   recHtml +=
     '<tr><td><b>3連単</b></td><td>' +
     s.tri.hits +
@@ -101,20 +99,31 @@ function renderStats() {
     '">' +
     triR +
     '%</td></tr>';
-  recHtml +=
-    '<tr><td><b>2連単</b></td><td>' +
-    s.exa.hits +
-    ' (' +
-    exaHitRate +
-    '%)</td><td>¥' +
-    s.exa.invest.toLocaleString() +
-    '</td><td>¥' +
-    s.exa.payout.toLocaleString() +
-    '</td><td class="' +
-    _rateColor(exaR) +
-    '">' +
-    exaR +
-    '%</td></tr>';
+  // 2026-12-10: 2連単の行は、2連単を買ったレースがある時だけ出す（設定で 0 点 = 買わない時に、赤い 0% を出さない。
+  //   🔥穴と同じ）。的中率の分母は 2連単を買ったレースの数。途中で設定を変えた日は「対象 N R」を添える。
+  var exaRaces = s.exa.races || 0;
+  if (exaRaces > 0) {
+    var exaR = s.exa.invest > 0 ? Math.round((s.exa.payout / s.exa.invest) * 100) : 0;
+    var exaHitRate = ((s.exa.hits / exaRaces) * 100).toFixed(0);
+    recHtml +=
+      '<tr><td><b>2連単</b>' +
+      (exaRaces < s.total
+        ? '<br><span style="font-size:11px;color:var(--text-dim)">対象 ' + exaRaces + 'R</span>'
+        : '') +
+      '</td><td>' +
+      s.exa.hits +
+      ' (' +
+      exaHitRate +
+      '%)</td><td>¥' +
+      s.exa.invest.toLocaleString() +
+      '</td><td>¥' +
+      s.exa.payout.toLocaleString() +
+      '</td><td class="' +
+      _rateColor(exaR) +
+      '">' +
+      exaR +
+      '%</td></tr>';
+  }
   // B14: 🔥穴予想 行（ana_bets が登録された R のみカウント、推奨買い目とは独立）
   if (s.ana && s.ana.races > 0) {
     var anaR = s.ana.invest > 0 ? Math.round((s.ana.payout / s.ana.invest) * 100) : 0;

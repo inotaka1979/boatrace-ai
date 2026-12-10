@@ -4464,7 +4464,7 @@ function pf(v){return parseFloat(v)||0}
       ledger.push(h);
     });
     let totalBets = 0, totalStake = 0, totalPayout = 0;
-    let hits3 = 0, hits2 = 0;
+    let hits3 = 0, hits2 = 0, races2 = 0;
     const dailyROI = {};
     let maxDD = 0, currentLoss = 0;
     const byType = {
@@ -4486,6 +4486,7 @@ function pf(v){return parseFloat(v)||0}
       totalPayout += payout;
       if (h.trifecta_hit) hits3++;
       if (h.exacta_hit) hits2++;
+      if (bets2n > 0) races2++;
       const rt = h.raceType || "middle";
       if (byType[rt]) {
         byType[rt].n++;
@@ -4531,7 +4532,7 @@ function pf(v){return parseFloat(v)||0}
     });
     const roi = totalStake > 0 ? totalPayout / totalStake : 0;
     const hitRate3 = ledger.length > 0 ? hits3 / ledger.length : 0;
-    const hitRate2 = ledger.length > 0 ? hits2 / ledger.length : 0;
+    const hitRate2 = races2 > 0 ? hits2 / races2 : 0;
     const dailyReturns = Object.keys(dailyROI).map(function(d) {
       const s = dailyROI[d].stake;
       return s > 0 ? (dailyROI[d].payout - s) / s : 0;
@@ -4560,6 +4561,7 @@ function pf(v){return parseFloat(v)||0}
       roi,
       hitRate3,
       hitRate2,
+      races2,
       maxDrawdown: maxDD,
       sharpe,
       byType,
@@ -4734,7 +4736,10 @@ function runBacktest(){
             +(r.netProfit>=0?'+':'')+'¥'+r.netProfit.toLocaleString()+'</td></tr>';
     html += '<tr><td><b>回収率</b></td><td style="text-align:right;color:'+roiColor+';font-weight:700;font-size:14px">'+roiPct+'%</td></tr>';
     html += '<tr><td>3連単的中率</td><td class="ta-r">'+(r.hitRate3*100).toFixed(1)+'%</td></tr>';
-    html += '<tr><td>2連単的中率</td><td class="ta-r">'+(r.hitRate2*100).toFixed(1)+'%</td></tr>';
+    // 2026-12-10: 2連単を買ったレースが無い時は出さない（成績タブ・日別と同じ）。分母は 2連単を買ったレースの数
+    if(r.races2 > 0){
+      html += '<tr><td>2連単的中率'+(r.races2 < r.samples ? '<br><span style="font-size:11px;color:var(--text-dim)">対象 '+r.races2+' R</span>' : '')+'</td><td class="ta-r">'+(r.hitRate2*100).toFixed(1)+'%</td></tr>';
+    }
     html += '<tr><td>最大ドローダウン</td><td class="ta-r">¥'+r.maxDrawdown.toLocaleString()+'</td></tr>';
     html += '<tr><td>シャープレシオ</td><td class="ta-r">'+r.sharpe.toFixed(2)+'</td></tr>';
     html += '</tbody></table>';
@@ -19500,7 +19505,8 @@ function calcTodayStats(){
   var unitBet=100;
 
   var tri={hits:0, invest:0, payout:0};
-  var exa={hits:0, invest:0, payout:0};
+  // 2026-12-10: races = 2連単を買ったレースの数（0 なら成績タブに 2連単の行を出さない。的中率の分母）
+  var exa={hits:0, invest:0, payout:0, races:0};
   // B14 (2026-05-17): 🔥穴予想 を独立追跡（ana_bets.length で R 別投資額算出）
   var ana={hits:0, invest:0, payout:0, races:0};
   var typeStats={honmei:{total:0,hit3:0,payout3:0,invest:0}, middle:{total:0,hit3:0,payout3:0,invest:0}, ana:{total:0,hit3:0,payout3:0,invest:0}};
@@ -19523,6 +19529,7 @@ function calcTodayStats(){
     var exaInvest=(Array.isArray(h.exacta_bets) ? h.exacta_bets.length : betCount2)*unitBet;
     tri.invest+=triInvest;
     exa.invest+=exaInvest;
+    if(exaInvest>0) exa.races++;
     if(h.trifecta_hit){
       tri.hits++;
       tri.payout+=(h.payout3||0);
@@ -19616,11 +19623,14 @@ function _rateColor(rate){
     recHtml += '<table class="recovery-table">';
     recHtml += "<thead><tr><th>\u5238\u7A2E</th><th>\u7684\u4E2D</th><th>\u6295\u8CC7</th><th>\u56DE\u53CE</th><th>\u56DE\u53CE\u7387</th></tr></thead><tbody>";
     var triR = s.tri.invest > 0 ? Math.round(s.tri.payout / s.tri.invest * 100) : 0;
-    var exaR = s.exa.invest > 0 ? Math.round(s.exa.payout / s.exa.invest * 100) : 0;
     var triHitRate = s.total > 0 ? (s.tri.hits / s.total * 100).toFixed(0) : "-";
-    var exaHitRate = s.total > 0 ? (s.exa.hits / s.total * 100).toFixed(0) : "-";
     recHtml += "<tr><td><b>3\u9023\u5358</b></td><td>" + s.tri.hits + " (" + triHitRate + "%)</td><td>\xA5" + s.tri.invest.toLocaleString() + "</td><td>\xA5" + s.tri.payout.toLocaleString() + '</td><td class="' + _rateColor(triR) + '">' + triR + "%</td></tr>";
-    recHtml += "<tr><td><b>2\u9023\u5358</b></td><td>" + s.exa.hits + " (" + exaHitRate + "%)</td><td>\xA5" + s.exa.invest.toLocaleString() + "</td><td>\xA5" + s.exa.payout.toLocaleString() + '</td><td class="' + _rateColor(exaR) + '">' + exaR + "%</td></tr>";
+    var exaRaces = s.exa.races || 0;
+    if (exaRaces > 0) {
+      var exaR = s.exa.invest > 0 ? Math.round(s.exa.payout / s.exa.invest * 100) : 0;
+      var exaHitRate = (s.exa.hits / exaRaces * 100).toFixed(0);
+      recHtml += "<tr><td><b>2\u9023\u5358</b>" + (exaRaces < s.total ? '<br><span style="font-size:11px;color:var(--text-dim)">\u5BFE\u8C61 ' + exaRaces + "R</span>" : "") + "</td><td>" + s.exa.hits + " (" + exaHitRate + "%)</td><td>\xA5" + s.exa.invest.toLocaleString() + "</td><td>\xA5" + s.exa.payout.toLocaleString() + '</td><td class="' + _rateColor(exaR) + '">' + exaR + "%</td></tr>";
+    }
     if (s.ana && s.ana.races > 0) {
       var anaR = s.ana.invest > 0 ? Math.round(s.ana.payout / s.ana.invest * 100) : 0;
       var anaHitRate = s.ana.races > 0 ? (s.ana.hits / s.ana.races * 100).toFixed(0) : "-";
@@ -19783,6 +19793,7 @@ function _rateColor(rate){
           total: 0,
           hit3: 0,
           hit2: 0,
+          races2: 0,
           anaRaces: 0,
           anaHits: 0,
           invest: 0,
@@ -19793,6 +19804,7 @@ function _rateColor(rate){
       var n3 = Array.isArray(h.trifecta_bets) ? h.trifecta_bets.length : betCount3;
       var n2 = Array.isArray(h.exacta_bets) ? h.exacta_bets.length : betCount2;
       d.invest += (n3 + n2) * unitBet;
+      if (n2 > 0) d.races2++;
       if (h.trifecta_hit) {
         d.hit3++;
         d.payout += h.payout3 || 0;
@@ -19814,7 +19826,7 @@ function _rateColor(rate){
     return days.map(function(k) {
       var d = byDate[k];
       d.rate3 = d.total > 0 ? d.hit3 / d.total * 100 : 0;
-      d.rate2 = d.total > 0 ? d.hit2 / d.total * 100 : 0;
+      d.rate2 = d.races2 > 0 ? d.hit2 / d.races2 * 100 : 0;
       d.recovery = d.invest > 0 ? d.payout / d.invest * 100 : 0;
       return d;
     });
@@ -19849,17 +19861,23 @@ function _rateColor(rate){
       if (!daily.length) {
         el.innerHTML = '<div class="card" style="padding:16px;text-align:center;color:var(--text-dim);font-size:12px">\u307E\u3060\u5224\u5B9A\u6E08\u307F\u306E\u30EC\u30FC\u30B9\u304C\u3042\u308A\u307E\u305B\u3093\u3002<br>\u4E88\u60F3\u3092\u958B\u3044\u305F\u65E5\u306E\u30EC\u30FC\u30B9\u304C\u78BA\u5B9A\u3059\u308B\u3068\u81EA\u52D5\u3067\u96C6\u8A08\u3055\u308C\u307E\u3059\u3002</div>';
       } else {
+        var show2 = daily.some(function(d) {
+          return d.races2 > 0;
+        });
+        var part2 = daily.some(function(d) {
+          return d.races2 > 0 && d.races2 < d.total;
+        });
         var html = '<div class="card" class="p-overflow-hidden">';
         html += '<div class="card-header-row">\u65E5\u5225 \u7684\u4E2D\u7387\u30FB\u56DE\u53CE\u7387 (\u76F4\u8FD130\u65E5)</div>';
         html += '<table class="recovery-table">';
-        html += "<thead><tr><th>\u65E5\u4ED8</th><th>\u5224\u5B9AR</th><th>3\u9023\u5358</th><th>2\u9023\u5358</th><th>\u53CE\u652F</th><th>\u56DE\u53CE\u7387</th></tr></thead><tbody>";
+        html += "<thead><tr><th>\u65E5\u4ED8</th><th>\u5224\u5B9AR</th><th>3\u9023\u5358</th>" + (show2 ? "<th>2\u9023\u5358</th>" : "") + "<th>\u53CE\u652F</th><th>\u56DE\u53CE\u7387</th></tr></thead><tbody>";
         daily.slice().reverse().forEach(function(d) {
           var rec = Math.round(d.recovery);
           var net = d.payout - d.invest;
-          html += "<tr><td><b>" + _fmtDate(d.date) + "</b></td><td>" + d.total + "</td><td>" + d.hit3 + " (" + d.rate3.toFixed(0) + "%)</td><td>" + d.hit2 + " (" + d.rate2.toFixed(0) + '%)</td><td style="color:' + (net >= 0 ? "var(--success)" : "var(--danger)") + '">' + (net >= 0 ? "+" : "") + "\xA5" + net.toLocaleString() + '</td><td class="' + _g._rateColor(rec) + '">' + rec + "%</td></tr>";
+          html += "<tr><td><b>" + _fmtDate(d.date) + "</b></td><td>" + d.total + "</td><td>" + d.hit3 + " (" + d.rate3.toFixed(0) + "%)</td>" + (show2 ? "<td>" + (d.races2 > 0 ? d.hit2 + " (" + d.rate2.toFixed(0) + "%)" : "\u2014") + "</td>" : "") + '<td style="color:' + (net >= 0 ? "var(--success)" : "var(--danger)") + '">' + (net >= 0 ? "+" : "") + "\xA5" + net.toLocaleString() + '</td><td class="' + _g._rateColor(rec) + '">' + rec + "%</td></tr>";
         });
         html += "</tbody></table>";
-        html += '<div style="font-size:11px;color:var(--text-dim);padding:6px 10px">\u203B \u6295\u8CC7\u984D\u306F\u73FE\u5728\u306E\u8A2D\u5B9A\u70B9\u6570 (3\u9023\u5358' + b3 + "\u70B9+2\u9023\u5358" + b2 + "\u70B9+\u7A74\u8CB7\u3044\u76EE\u3001\u5404\xA5100) \u3067\u7B97\u51FA</div>";
+        html += '<div style="font-size:11px;color:var(--text-dim);padding:6px 10px">\u203B \u6295\u8CC7\u984D\u306F\u3001\u305D\u306E\u65E5\u306E\u4E88\u60F3\u306B\u8A18\u9332\u3057\u305F\u8CB7\u3044\u76EE\u306E\u70B9\u6570 \xD7 \xA5100\uFF08\u{1F525}\u7A74\u3092\u542B\u3080\uFF09' + (part2 ? "<br>\u203B 2\u9023\u5358\u306E\u7684\u4E2D\u7387\u306F\u30012\u9023\u5358\u3092\u8CB7\u3063\u305F\u30EC\u30FC\u30B9\u306E\u6570\u3067\u5272\u3063\u305F\u5024" : "") + "</div>";
         html += "</div>";
         el.innerHTML = html;
       }

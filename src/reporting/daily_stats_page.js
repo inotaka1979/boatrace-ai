@@ -24,15 +24,16 @@ const _g = /** @type {any} */ (globalThis);
 /**
  * boatrace_history を日付ごとに集計する (純関数)。
  *
- * 投資額は calcTodayStats と同じ規約 (1R あたり betCount3/betCount2 点 × ¥100、
- * 穴予想は ana_bets.length × ¥100)。過去日も現在の設定点数で計算するため、
- * 設定を変更した場合は過去日の投資額も新しい点数で再計算される (本日詳細と同一の割り切り)。
+ * 投資額は calcTodayStats と同じ規約 (FA-8: そのレースに記録した買い目の点数 × ¥100。穴予想は
+ * ana_bets.length × ¥100)。betCount3/betCount2 は、買い目を記録していない古い行だけに使う。
+ * 2026-12-10: races2 = 2連単を買ったレースの数。2連単の的中率 rate2 の分母（🔥穴と同じ。設定で 2連単を
+ * 0 点 = 買わない日は 0 で、表の 2連単の欄は「—」。どの日も 0 なら表に 2連単の列を出さない）。
  *
  * @param {Array<any>} history - boatrace_history の配列
- * @param {number} betCount3 - 3連単の購入点数
- * @param {number} betCount2 - 2連単の購入点数
+ * @param {number} betCount3 - 3連単の購入点数（買い目を記録していない古い行の分）
+ * @param {number} betCount2 - 2連単の購入点数（同上）
  * @param {number} [maxDays] - 直近何日分を返すか (既定 30)
- * @returns {Array<{date:string,total:number,hit3:number,hit2:number,anaRaces:number,anaHits:number,
+ * @returns {Array<{date:string,total:number,hit3:number,hit2:number,races2:number,anaRaces:number,anaHits:number,
  *           invest:number,payout:number,rate3:number,rate2:number,recovery:number}>} 日付昇順
  */
 function calcDailyStats(history, betCount3, betCount2, maxDays) {
@@ -48,6 +49,7 @@ function calcDailyStats(history, betCount3, betCount2, maxDays) {
         total: 0,
         hit3: 0,
         hit2: 0,
+        races2: 0,
         anaRaces: 0,
         anaHits: 0,
         invest: 0,
@@ -60,6 +62,7 @@ function calcDailyStats(history, betCount3, betCount2, maxDays) {
     var n3 = Array.isArray(h.trifecta_bets) ? h.trifecta_bets.length : betCount3;
     var n2 = Array.isArray(h.exacta_bets) ? h.exacta_bets.length : betCount2;
     d.invest += (n3 + n2) * unitBet;
+    if (n2 > 0) d.races2++;
     if (h.trifecta_hit) {
       d.hit3++;
       d.payout += h.payout3 || 0;
@@ -83,7 +86,7 @@ function calcDailyStats(history, betCount3, betCount2, maxDays) {
   return days.map(function (k) {
     var d = byDate[k];
     d.rate3 = d.total > 0 ? (d.hit3 / d.total) * 100 : 0;
-    d.rate2 = d.total > 0 ? (d.hit2 / d.total) * 100 : 0;
+    d.rate2 = d.races2 > 0 ? (d.hit2 / d.races2) * 100 : 0;
     d.recovery = d.invest > 0 ? (d.payout / d.invest) * 100 : 0;
     return d;
   });
@@ -140,11 +143,21 @@ function renderDailyStats() {
         '<div class="card" style="padding:16px;text-align:center;color:var(--text-dim);font-size:12px">' +
         'まだ判定済みのレースがありません。<br>予想を開いた日のレースが確定すると自動で集計されます。</div>';
     } else {
+      // 2026-12-10: 2連単の列は、表の期間に 2連単を買ったレースがある時だけ出す（成績タブの券種別と同じ）。
+      //   買わなかった日は「—」。途中で設定を変えた日（一部のレースだけ買った日）があれば、分母を注記する。
+      var show2 = daily.some(function (d) {
+        return d.races2 > 0;
+      });
+      var part2 = daily.some(function (d) {
+        return d.races2 > 0 && d.races2 < d.total;
+      });
       var html = '<div class="card" class="p-overflow-hidden">';
       html += '<div class="card-header-row">日別 的中率・回収率 (直近30日)</div>';
       html += '<table class="recovery-table">';
       html +=
-        '<thead><tr><th>日付</th><th>判定R</th><th>3連単</th><th>2連単</th><th>収支</th><th>回収率</th></tr></thead><tbody>';
+        '<thead><tr><th>日付</th><th>判定R</th><th>3連単</th>' +
+        (show2 ? '<th>2連単</th>' : '') +
+        '<th>収支</th><th>回収率</th></tr></thead><tbody>';
       daily
         .slice()
         .reverse()
@@ -161,12 +174,9 @@ function renderDailyStats() {
             ' (' +
             d.rate3.toFixed(0) +
             '%)' +
-            '</td><td>' +
-            d.hit2 +
-            ' (' +
-            d.rate2.toFixed(0) +
-            '%)' +
-            '</td><td style="color:' +
+            '</td>' +
+            (show2 ? '<td>' + (d.races2 > 0 ? d.hit2 + ' (' + d.rate2.toFixed(0) + '%)' : '—') + '</td>' : '') +
+            '<td style="color:' +
             (net >= 0 ? 'var(--success)' : 'var(--danger)') +
             '">' +
             (net >= 0 ? '+' : '') +
@@ -179,13 +189,12 @@ function renderDailyStats() {
             '%</td></tr>';
         });
       html += '</tbody></table>';
+      // 2026-12-10: 投資額は FA-8 から「記録した買い目の点数」で数えている（今の設定の点数ではない）。注記を合わせた
       html +=
         '<div style="font-size:11px;color:var(--text-dim);padding:6px 10px">' +
-        '※ 投資額は現在の設定点数 (3連単' +
-        b3 +
-        '点+2連単' +
-        b2 +
-        '点+穴買い目、各¥100) で算出</div>';
+        '※ 投資額は、その日の予想に記録した買い目の点数 × ¥100（🔥穴を含む）' +
+        (part2 ? '<br>※ 2連単の的中率は、2連単を買ったレースの数で割った値' : '') +
+        '</div>';
       html += '</div>';
       el.innerHTML = html;
     }
