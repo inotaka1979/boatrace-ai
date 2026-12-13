@@ -82,7 +82,7 @@ data/**                        取得したデータ（workflow が commit す�
 - critical（起動時）のトップレベルから rest の関数を呼ばない。部品の読み込み時に、app.js の後ろで用意される状態を使う関数
   （`setManagedInterval` など）も呼ばない。例外が出ると、その後ろの部品がすべて読み込まれない。
   critical から rest を呼ぶ所は `typeof f === 'function'` で守る。
-- critical は 93,106B / 100,000B（2026-12-10）。足す時は、先に rest へ移せるものを探す。
+- critical は 94,809B / 100,000B（2026-12-13）。足す時は、先に rest へ移せるものを探す。
 - CSP に `unsafe-inline` が無いので、`onclick="…"` のような属性のハンドラは動かない。`data-action` と、入れ物の listener を使う。
 - 設定の 0 を既定値に化けさせない（`parseInt(v) || 既定` は不可。`_parseBetCount` など）。
 - 外から来た文字列は `escText` を通し、数値は数値にしてから画面に出す。
@@ -115,6 +115,7 @@ data/**                        取得したデータ（workflow が commit す�
   service worker を消すのは配信元の応答を確かめてから（`_originOk` = manifest.json への HEAD。service worker を通らない）。
   下メニューの「更新」は控えを消さない。静的ファイルは `?v=` の版の控えだけから出す。`app-guard.min.js` の名前は変えない（RUNBOOK §22）。
 - 縦に積む部品の `line-height` は px で書く（単位なしだと高さが小数になり、VRT が 1px ずれる）。
+- 予想の記録を減らす所（起動時 500 件ほか）は、先に `_rollupDaily`（日別の合計）を呼ぶ。
 
 Worker:
 
@@ -184,13 +185,13 @@ GitHub:
   （`scripts/build_venue_traits.py`。月に 1 回）。同じ JSON の `score` が、予想の風の表の元。
 - 監視と自己復旧: sentinel（本体の `/health?strict=1` を 5 分毎に見て、失敗なら `/api/refresh-now`）、`worker-watchdog.yml`、
   `data-freshness-monitor.yml`、取得元に拒否された時の issue `source-blocked`、`data/_status.json`（取得の成否と応答時間）。
-- 端末の保存 (localStorage。読み書きは `safeParse` / `safeSet`): `boatrace_history`（予想の履歴）、`_learned` `_learn_applied`（学習済みの控え・印）、
+- 端末の保存 (localStorage。読み書きは `safeParse` / `safeSet`): `boatrace_history`（予想の履歴）、`_daily`（日の合計）、`_learned` `_learn_applied`（学習済みの控え・印）、
   `_racerDB` `_stadiumDB`、`_settings`、`_fav_racers` `_fav_notified` `_push`、`_platt` `_isotonic`、`_errors` `_diag`（ロゴ 5 回で診断の画面）。
 
 ## 7. 残っていること・確かめられていないこと
 
 - GitHub のアカウント制限（11/29）は再発しうる（RUNBOOK §17）。
-- 「配信元が止まっても控えで開く」・版の切り替え・閉じていた間の記録は、iPhone (WebKit) で確かめていない。
+- 「配信元が止まっても控えで開く」・閉じていた間の記録は、iPhone (WebKit) で確かめていない。
 - 重みの当てはめ直しは手作業。的中率は上限に近い（◎ は人気順と同じ水準）。残る余地は ◎ +0.1〜0.2（木の層）。
   場ごとの 1 コースのずれは年で動き、半分ほど残る。
 - 集計の毎晩の更新が足されない日は、1 日遅れの集計で予想する（◎ −0.1 ポイント）。
@@ -200,11 +201,10 @@ GitHub:
   展示の前の直前情報の欠場の印は実ページで未確認。Web Push は番組表の印だけを見る。欠場を含む舟券の返還は回収率に
   入れていない。`updateDBFromResults` は欠場（着順コード 16）も 1 走に数える。
 - 公式サイトへ `scrape_previews.py` は 5 本、Worker は 12 本まで同時に取りに行く（「1 件ずつ」の決まりと合わない）。
-- 履歴に残る前の版の予想（`model_v` 6 以下）と買い目は、成績・検証の数字に混ざる。
 - 米国の拠点 (IAD) を通る Worker の取得は 403 になりうる（デプロイの確認はそこを通る）。
 - 取ってあった展示・結果・払戻が減ったことを外から検知する仕組みが無い。
 - 朝の窓の作業（今節成績・自前の番組表）は 14 時ごろに走る（schedule の遅れ。sentinel に `GH_TOKEN` を登録すれば
-  定時。任意・未登録）。
+  定時。未登録）。
 - 朝、上流が切り替わる前に GitHub が止まると Worker は前の晩の番組表（raw）を読めない。
 - レース詳細の選手写真の `onerror`（属性のハンドラ）は CSP で動かず、写真の無い選手は灰色の枠が残る。
 - 安定板・進入固定の表示と、結果ページの気象は読んでいない。レース名は、通知の文面と選手ページに出していない。

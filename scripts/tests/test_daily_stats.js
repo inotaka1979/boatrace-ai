@@ -11,6 +11,9 @@ const vm = require('vm');
 
 const src = fs.readFileSync(
   path.join(__dirname, '..', '..', 'src', 'reporting', 'daily_stats_page.js'), 'utf8');
+// 2026-12-13: 日ごとの数え方は safe_storage.js の _historyDayTotals（calcDailyStats が使う）
+const storageSrc = fs.readFileSync(
+  path.join(__dirname, '..', '..', 'src', 'utils', 'safe_storage.js'), 'utf8');
 
 const ctx = {
   console,
@@ -19,6 +22,7 @@ const ctx = {
 };
 ctx.globalThis = ctx;
 vm.createContext(ctx);
+vm.runInContext(storageSrc, ctx);
 vm.runInContext(src, ctx);
 const calcDailyStats = ctx.calcDailyStats;
 
