@@ -57,8 +57,8 @@
 <!-- PI-fix: critical + rest の両方を preload して起動を確実にする
      （rest 内に renderStats / predictRace / openRace / calcTodayStats 等
       ユーザ操作で即必要な関数があり、lazy load では race condition の温床） -->
-<link rel="preload" href="assets/app-critical.min.js?v=21954d3b" as="script">
-<link rel="preload" href="assets/app-rest.min.js?v=21954d3b" as="script">
+<link rel="preload" href="assets/app-critical.min.js?v=462e42a6" as="script">
+<link rel="preload" href="assets/app-rest.min.js?v=462e42a6" as="script">
 <!-- PG-8: critical data fetch を preload で先行（HTML parse と並列化） -->
 <link rel="preload" href="https://boatraceopenapi.github.io/programs/v2/today.json" as="fetch" crossorigin>
 <link rel="preload" href="https://boatraceopenapi.github.io/previews/v2/today.json" as="fetch" crossorigin>
@@ -506,6 +506,8 @@ table.lg td{white-space:nowrap}table.lg .lg-v{text-align:left}table.lg .pl{margi
 .stat-num{font-size:28px;font-weight:800}
 .stat-label{font-size:11px;color:var(--text-dim);margin-top:2px}
 .stat-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:8px}
+/* 2026-12-13: 幅の狭い画面（320px など）で 4 けたの数（日別の直近 7 日 判定R など）が枠からはみ出さないように */
+@media (max-width:360px){.stat-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.stat-card{padding:12px 4px}.stat-num{font-size:22px}}
 .chart-box{background:var(--card-bg);border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:8px;height:200px;position:relative}
 
 /* Recovery rate table */
@@ -964,9 +966,9 @@ button.action-btn:active{background:#F0F0F0}
      旧 lazy 方式は code split 境界で race condition を起こし、ユーザ操作で
      ReferenceError が頻発するため撤廃。?v=N は HTTP cache bypass の
      cache-bust（SW は normalizeRequest で query を剥がす）。 -->
-<script src="assets/app-critical.min.js?v=21954d3b" defer></script>
-<script src="assets/app-rest.min.js?v=21954d3b" defer></script>
+<script src="assets/app-critical.min.js?v=462e42a6" defer></script>
+<script src="assets/app-rest.min.js?v=462e42a6" defer></script>
 <!-- 2026-12-08: 新しい版を公開した後、前の版の JS が動いていたら 1 回だけ読み直す見張り役（assets/app-guard.min.js） -->
-<script src="assets/app-guard.min.js?v=21954d3b" defer></script>
+<script src="assets/app-guard.min.js?v=462e42a6" defer></script>
 </body>
 </html>

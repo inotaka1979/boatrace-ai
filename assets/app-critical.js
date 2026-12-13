@@ -392,6 +392,8 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
     PLATT: "boatrace_platt",
     // PB-6: Platt 校正
     HISTORY: "boatrace_history",
+    DAILY: "boatrace_daily",
+    // 2026-12-13: 日ごとの合計（履歴を消す前に足し込む。_rollupDaily）
     ERRORS: "boatrace_errors",
     // PC-6: エラーログ
     DIAG: "boatrace_diag",
@@ -469,6 +471,15 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
       case "boatrace_history":
         if (!Array.isArray(value)) return null;
         return value.length > 5e4 ? value.slice(-1e3) : value;
+      case "boatrace_daily":
+        if (typeof value !== "object" || Array.isArray(value)) return null;
+        if (!value.days || typeof value.days !== "object" || Array.isArray(value.days)) return null;
+        if (Object.keys(value.days).length > 400) return null;
+        for (const d in value.days) {
+          const t = value.days[d];
+          if (!/^\d{8}$/.test(d) || !t || typeof t !== "object" || !_isFiniteNum(t.total)) return null;
+        }
+        return value;
       case "boatrace_learned":
         if (typeof value !== "object" || Array.isArray(value)) return null;
         if (Object.keys(value).length > 5e4) return null;
@@ -601,6 +612,7 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
           const hist = JSON.parse(localStorage.getItem("boatrace_history") || "[]");
           if (hist.length > 1e3) {
             localStorage.setItem("boatrace_history", JSON.stringify(hist.slice(-1e3)));
+            _rollupDaily(hist);
           }
           const keys = [];
           for (let i = 0; i < localStorage.length; i++) {
@@ -628,6 +640,78 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
       } catch (_) {
       }
       return false;
+    }
+  }
+  var DAILY_KEY = "boatrace_daily";
+  var DAILY_KEEP_DAYS = 60;
+  function _historyDayTotals(history, betCount3, betCount2) {
+    const unitBet = 100;
+    const byDate = {};
+    (Array.isArray(history) ? history : []).forEach(function(h) {
+      if (!h || !h.date || !h.actual || !h.actual.length) return;
+      let d = byDate[h.date];
+      if (!d) {
+        d = byDate[h.date] = { total: 0, hit3: 0, hit2: 0, races2: 0, anaRaces: 0, anaHits: 0, invest: 0, payout: 0 };
+      }
+      d.total++;
+      const n3 = Array.isArray(h.trifecta_bets) ? h.trifecta_bets.length : betCount3;
+      const n2 = Array.isArray(h.exacta_bets) ? h.exacta_bets.length : betCount2;
+      d.invest += (n3 + n2) * unitBet;
+      if (n2 > 0) d.races2++;
+      if (h.trifecta_hit) {
+        d.hit3++;
+        d.payout += h.payout3 || 0;
+      }
+      if (h.exacta_hit) {
+        d.hit2++;
+        d.payout += h.payout2 || 0;
+      }
+      if (Array.isArray(h.ana_bets) && h.ana_bets.length > 0) {
+        d.anaRaces++;
+        d.invest += h.ana_bets.length * unitBet;
+        if (h.ana_hit) {
+          d.anaHits++;
+          d.payout += h.ana_payout || 0;
+        }
+      }
+    });
+    return byDate;
+  }
+  function _readDaily() {
+    try {
+      const ok = _validateLS(DAILY_KEY, JSON.parse(localStorage.getItem(DAILY_KEY) || "null"));
+      return ok ? Object.assign({}, ok.days) : {};
+    } catch (_) {
+      return {};
+    }
+  }
+  function _rollupDaily(history) {
+    try {
+      if (!Array.isArray(history) || !history.length) return;
+      const g = (
+        /** @type {any} */
+        globalThis
+      );
+      const st = g.settings || {};
+      const pb = typeof g._parseBetCount === "function" ? g._parseBetCount : null;
+      const add = _historyDayTotals(history, pb ? pb(st.betCount3, 10) : 10, pb ? pb(st.betCount2, 5) : 5);
+      const days = _readDaily();
+      let changed = false;
+      for (const d in add) {
+        const cur = days[d];
+        if (cur && cur.total > add[d].total) continue;
+        if (!cur || JSON.stringify(cur) !== JSON.stringify(add[d])) {
+          days[d] = add[d];
+          changed = true;
+        }
+      }
+      const keys = Object.keys(days).sort();
+      for (let i = 0; i < keys.length - DAILY_KEEP_DAYS; i++) {
+        delete days[keys[i]];
+        changed = true;
+      }
+      if (changed) localStorage.setItem(DAILY_KEY, JSON.stringify({ v: 1, days }));
+    } catch (_) {
     }
   }
   function reportError(payload) {
@@ -803,6 +887,8 @@ var L2_KEY_LIMIT = 10000;    // learnedKeys 保持上限（古いキー切り捨
   globalThis._bootParseLS = _bootParseLS;
   globalThis.safeParse = safeParse;
   globalThis.safeSet = safeSet;
+  globalThis._historyDayTotals = _historyDayTotals;
+  globalThis._rollupDaily = _rollupDaily;
   globalThis.reportError = reportError;
   globalThis.ERROR_BUF_MAX = ERROR_BUF_MAX;
   globalThis._runMigrations = _runMigrations;
@@ -917,6 +1003,8 @@ try {
           if(_h.length > 500){
             _trimmed.history = _h.length - 500;
             localStorage.setItem('boatrace_history', JSON.stringify(_h.slice(-500)));
+            // 2026-12-13: 消した日の合計は残す（日別成績の 30 日分。消した後に、手元の全件 _h から足し込む）
+            if(typeof _rollupDaily === 'function') _rollupDaily(_h);
             _trimReason = 'trimmed';
           } else {
             _trimReason = 'len_under_500';

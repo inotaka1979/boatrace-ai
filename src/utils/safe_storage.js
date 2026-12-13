@@ -35,6 +35,7 @@ const STORAGE_KEYS = Object.freeze({
   FEATURE_STATS: 'boatrace_featurestats', // PB-7: rolling stats
   PLATT: 'boatrace_platt', // PB-6: Platt 校正
   HISTORY: 'boatrace_history',
+  DAILY: 'boatrace_daily', // 2026-12-13: 日ごとの合計（履歴を消す前に足し込む。_rollupDaily）
   ERRORS: 'boatrace_errors', // PC-6: エラーログ
   DIAG: 'boatrace_diag', // PI 診断オーバーレイ
   NAV: 'boatrace_nav', // P0-5: PWA 状態復元（sessionStorage 側）
@@ -116,6 +117,16 @@ function _validateLS(key, value) {
     case 'boatrace_history':
       if (!Array.isArray(value)) return null;
       return value.length > 50000 ? value.slice(-1000) : value;
+    case 'boatrace_daily':
+      // 2026-12-13: { v: 1, days: { YYYYMMDD: { total, hit3, hit2, races2, anaRaces, anaHits, invest, payout } } }
+      if (typeof value !== 'object' || Array.isArray(value)) return null;
+      if (!value.days || typeof value.days !== 'object' || Array.isArray(value.days)) return null;
+      if (Object.keys(value.days).length > 400) return null;
+      for (const d in value.days) {
+        const t = value.days[d];
+        if (!/^\d{8}$/.test(d) || !t || typeof t !== 'object' || !_isFiniteNum(t.total)) return null;
+      }
+      return value;
     case 'boatrace_learned':
       if (typeof value !== 'object' || Array.isArray(value)) return null;
       if (Object.keys(value).length > 50000) return null;
@@ -253,6 +264,8 @@ function safeSet(key, value) {
         const hist = JSON.parse(localStorage.getItem('boatrace_history') || '[]');
         if (hist.length > 1000) {
           localStorage.setItem('boatrace_history', JSON.stringify(hist.slice(-1000)));
+          // 2026-12-13: 消した日の合計は残す（消した後に足し込む = 先に容量を空ける。手元の hist は全件のまま）
+          _rollupDaily(hist);
         }
         const keys = [];
         for (let i = 0; i < localStorage.length; i++) {
@@ -279,6 +292,103 @@ function safeSet(key, value) {
     } catch (_) {}
     return false;
   }
+}
+
+// 2026-12-13: 日ごとの合計（日別成績の 30 日分）。予想の記録 (boatrace_history) は、容量のために古い分を消す
+//   （起動時に保存データが 2.5MB を超えたら新しい 500 件・保存の時に 2,000 件・容量があふれたら 1,000 件）。
+//   1 日 150 レースほど記録するので、記録だけでは 4 日ほどしか残らない。消す前に、日ごとの合計をこの小さな記録
+//   (boatrace_daily。30 日で数 KB) に足し込み、日別成績は「記録から数えた日」と「記録が消えた日の合計」を合わせて出す
+//   （daily_stats_page.js の calcDailyStats）。
+const DAILY_KEY = 'boatrace_daily';
+const DAILY_KEEP_DAYS = 60;
+
+/**
+ * 予想の記録を日ごとに数える（日別成績の数え方。calcDailyStats と _rollupDaily がこれを使う）。
+ * 結果の付いた行だけ（結果の後に作った予想も数える）。投資額は記録した買い目の点数 × ¥100（FA-8）。
+ * betCount3 / betCount2 は、買い目を記録していない古い行だけに使う。races2 = 2連単を買ったレースの数。
+ * @param {Array<any>} history
+ * @param {number} betCount3
+ * @param {number} betCount2
+ * @returns {Record<string, {total:number,hit3:number,hit2:number,races2:number,anaRaces:number,anaHits:number,invest:number,payout:number}>}
+ */
+function _historyDayTotals(history, betCount3, betCount2) {
+  const unitBet = 100;
+  /** @type {Record<string, any>} */
+  const byDate = {};
+  (Array.isArray(history) ? history : []).forEach(function (h) {
+    if (!h || !h.date || !h.actual || !h.actual.length) return;
+    let d = byDate[h.date];
+    if (!d) {
+      d = byDate[h.date] = { total: 0, hit3: 0, hit2: 0, races2: 0, anaRaces: 0, anaHits: 0, invest: 0, payout: 0 };
+    }
+    d.total++;
+    const n3 = Array.isArray(h.trifecta_bets) ? h.trifecta_bets.length : betCount3;
+    const n2 = Array.isArray(h.exacta_bets) ? h.exacta_bets.length : betCount2;
+    d.invest += (n3 + n2) * unitBet;
+    if (n2 > 0) d.races2++;
+    if (h.trifecta_hit) {
+      d.hit3++;
+      d.payout += h.payout3 || 0;
+    }
+    if (h.exacta_hit) {
+      d.hit2++;
+      d.payout += h.payout2 || 0;
+    }
+    if (Array.isArray(h.ana_bets) && h.ana_bets.length > 0) {
+      d.anaRaces++;
+      d.invest += h.ana_bets.length * unitBet;
+      if (h.ana_hit) {
+        d.anaHits++;
+        d.payout += h.ana_payout || 0;
+      }
+    }
+  });
+  return byDate;
+}
+
+/**
+ * 保存してある日ごとの合計（{ YYYYMMDD: 合計 }）。無い・壊れている時は {}。
+ * @returns {Record<string, any>}
+ */
+function _readDaily() {
+  try {
+    const ok = _validateLS(DAILY_KEY, JSON.parse(localStorage.getItem(DAILY_KEY) || 'null'));
+    return ok ? Object.assign({}, ok.days) : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+/**
+ * 予想の記録（消す前の全件）から日ごとの合計を作り、boatrace_daily に足し込む（新しい 60 日分を残す）。
+ * その日のレース数が、前に足し込んだ時より少ない（もう一部が消えている）日は、前の合計を残す。
+ * 失敗しても例外は出さない（記録を消す処理を止めない）。
+ * @param {Array<any>} history
+ */
+function _rollupDaily(history) {
+  try {
+    if (!Array.isArray(history) || !history.length) return;
+    const g = /** @type {any} */ (globalThis);
+    const st = g.settings || {};
+    const pb = typeof g._parseBetCount === 'function' ? g._parseBetCount : null;
+    const add = _historyDayTotals(history, pb ? pb(st.betCount3, 10) : 10, pb ? pb(st.betCount2, 5) : 5);
+    const days = _readDaily();
+    let changed = false;
+    for (const d in add) {
+      const cur = days[d];
+      if (cur && cur.total > add[d].total) continue;
+      if (!cur || JSON.stringify(cur) !== JSON.stringify(add[d])) {
+        days[d] = add[d];
+        changed = true;
+      }
+    }
+    const keys = Object.keys(days).sort();
+    for (let i = 0; i < keys.length - DAILY_KEEP_DAYS; i++) {
+      delete days[keys[i]];
+      changed = true;
+    }
+    if (changed) localStorage.setItem(DAILY_KEY, JSON.stringify({ v: 1, days: days }));
+  } catch (_) {}
 }
 
 function reportError(payload) {
@@ -459,6 +569,8 @@ globalThis._validateLS = _validateLS;
 globalThis._bootParseLS = _bootParseLS;
 globalThis.safeParse = safeParse;
 globalThis.safeSet = safeSet;
+globalThis._historyDayTotals = _historyDayTotals;
+globalThis._rollupDaily = _rollupDaily;
 globalThis.reportError = reportError;
 globalThis.ERROR_BUF_MAX = ERROR_BUF_MAX;
 globalThis._runMigrations = _runMigrations;

@@ -517,6 +517,38 @@ t('完走が 2 艇のレース（3 連単は返還）は、払戻が出たら、
   assert.strictEqual(c._resultReady(null), false);
 });
 
+// 2026-12-13: 記録が 2,000 件を超えて古い分を消す時、消す日の合計を boatrace_daily に残す（日別成績の 30 日分）
+t('記録が 2,000 件を超えたら、消す前の全件で日ごとの合計を残してから古い分を消す（日別成績）', async () => {
+  const OLD = '20251101';
+  const old = () => {
+    const rows = [];
+    for (let i = 0; i < 2000; i++) {
+      const date = String(Number(OLD) + Math.floor(i / 288)); // 20251101〜07（1 日 24 場 × 12 R）
+      rows.push({
+        date,
+        stadium: (i % 24) + 1,
+        race: (Math.floor(i / 24) % 12) + 1,
+        actual: [1, 2, 3, 4, 5, 6],
+        trifecta_bets: ['1-2-3'],
+        exacta_bets: [],
+        ana_bets: [],
+        trifecta_hit: i % 4 === 0,
+        payout3: i % 4 === 0 ? 1000 : undefined,
+      });
+    }
+    return rows;
+  };
+  const c = setup({ history: () => old() });
+  const n = await c._lockDeadlinePredictions();
+  assert.strictEqual(n, 3);
+  const all = JSON.parse(c.localStorage.getItem('boatrace_history'));
+  assert.strictEqual(all.length, 2000);
+  assert.strictEqual(all.filter((e) => e.date === OLD).length, 285, 'いちばん古い日の 3 件が消える');
+  const days = JSON.parse(c.localStorage.getItem('boatrace_daily')).days;
+  assert.strictEqual(days[OLD].total, 288, '消える前の 288 レースで合計を残す');
+  assert.strictEqual(days[OLD].hit3, 72);
+});
+
 (async () => {
   for (const [name, fn] of tests) {
     try {

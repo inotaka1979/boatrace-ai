@@ -78,7 +78,28 @@ function formByClass(ctx, asof, boats) {
 }
 
 function makeCtx(opts) {
-  const localStore = {};
+  // 2026-12-13: opts.localStorage = 起動の前に入れておく保存データ（{ key: 文字列 }。起動時の処理を見るテスト用）。
+  //   渡した時は、本物と同じく `for (k in localStorage)` で保存したキーが並ぶ（起動時に保存量を数える処理が動く）。
+  const localStore = Object.assign({}, (opts && opts.localStorage) || {});
+  const lsApi = {
+    getItem: (k) => (k in localStore ? localStore[k] : null),
+    setItem: (k, v) => { localStore[k] = String(v); },
+    removeItem: (k) => { delete localStore[k]; },
+    key: (i) => Object.keys(localStore)[i] || null,
+    get length() { return Object.keys(localStore).length; },
+  };
+  const ls = !(opts && opts.localStorage) ? lsApi : new Proxy({}, {
+    get: (_, p) => (p in lsApi ? lsApi[p] : localStore[p]),
+    set: (_, p, v) => {
+      if (p in lsApi) Object.defineProperty(lsApi, p, { value: v, writable: true, configurable: true, enumerable: true });
+      else localStore[p] = String(v);
+      return true;
+    },
+    has: (_, p) => p in lsApi || p in localStore,
+    ownKeys: () => Object.keys(localStore),
+    getOwnPropertyDescriptor: (_, p) =>
+      p in localStore ? { value: localStore[p], writable: true, enumerable: true, configurable: true } : undefined,
+  });
   const stub = {
     console, Date, Math, Number, Array, Object, JSON, String, Boolean,
     Map, Set, WeakMap, WeakSet, Promise, Error, TypeError, RangeError,
@@ -89,13 +110,7 @@ function makeCtx(opts) {
       constructor() { this.port1 = { onmessage: null }; this.port2 = { postMessage: () => {} }; }
     },
     fetch: () => Promise.reject(new Error('no network in vm harness')),
-    localStorage: {
-      getItem: (k) => (k in localStore ? localStore[k] : null),
-      setItem: (k, v) => { localStore[k] = String(v); },
-      removeItem: (k) => { delete localStore[k]; },
-      key: (i) => Object.keys(localStore)[i] || null,
-      get length() { return Object.keys(localStore).length; },
-    },
+    localStorage: ls,
     sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {}, clear: () => {} },
     window: { addEventListener: () => {}, removeEventListener: () => {} },
     document: {

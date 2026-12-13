@@ -11227,7 +11227,8 @@ async function _lockDeadlinePredictionsImpl(){
     n++;
   });
   if(n){
-    if(history.length > 2000) history.splice(0, history.length - 2000);
+    // 2026-12-13: 消す日の合計は残す（日別成績の 30 日分。_rollupDaily）
+    if(history.length > 2000){ if(typeof _rollupDaily === 'function') _rollupDaily(history); history.splice(0, history.length - 2000); }
     safeSet('boatrace_history', history);
     console.log('[lock] ' + n + ' races: recorded the prediction made from information available at the deadline');
     if(typeof _refreshTopSummary === 'function') _refreshTopSummary();
@@ -11449,7 +11450,8 @@ function savePrediction(date,sid,rn,pred,result,batch){
     entry.actual=null; entry.trifecta_hit=false; entry.exacta_hit=false; entry.quinella_hit=false; entry.ana_hit=false;
     if(out) _judgeEntry(entry, out);
     history.push(entry);
-    if(history.length>2000) history.splice(0, history.length-2000);   // P3 L-15
+    // P3 L-15。2026-12-13: 消す日の合計は残す（日別成績の 30 日分。_rollupDaily）
+    if(history.length>2000){ if(typeof _rollupDaily==='function') _rollupDaily(history); history.splice(0, history.length-2000); }
     _commit();   // P3 L-05
   }catch(e){console.warn('savePrediction error:',e)}
 }
@@ -12736,7 +12738,8 @@ function clearHistory(){
   //   完全クリーン状態から再起動する。
   if(_confirmDestructive('成績履歴を全て削除しますか?')){
     try { localStorage.removeItem('boatrace_history'); } catch(_){}
-    // 関連 key も掃除
+    // 関連 key も掃除（2026-12-13: 日ごとの合計 boatrace_daily も。残すと日別に消したはずの日が出る）
+    try { localStorage.removeItem('boatrace_daily'); } catch(_){}
     try { localStorage.removeItem('boatrace_history_migrated_v21'); } catch(_){}
     try {
       // corrupt backup の掃除

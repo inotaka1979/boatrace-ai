@@ -11,6 +11,7 @@
 //
 // 依存 (canonical assets/app.js の top-level):
 //   safeParse / settings / _rateColor / capabilities / _loadChartLib / Chart (動的 import 後)
+//   _historyDayTotals（safe_storage.js。日ごとの数え方。2026-12-13）
 //
 // Public (globalThis に export):
 //   calcDailyStats / renderDailyStats
@@ -28,63 +29,46 @@ const _g = /** @type {any} */ (globalThis);
  * ana_bets.length × ¥100)。betCount3/betCount2 は、買い目を記録していない古い行だけに使う。
  * 2026-12-10: races2 = 2連単を買ったレースの数。2連単の的中率 rate2 の分母（🔥穴と同じ。設定で 2連単を
  * 0 点 = 買わない日は 0 で、表の 2連単の欄は「—」。どの日も 0 なら表に 2連単の列を出さない）。
+ * 2026-12-13: 日ごとの数え方は safe_storage.js の _historyDayTotals（記録を消す前の足し込み _rollupDaily と同じ）。
+ *   stored = 記録を消す前に足し込んだ日ごとの合計（boatrace_daily の days）。記録に無い日・記録の方が
+ *   レース数の少ない日（一部がもう消えた日）は、stored の合計を使う。
  *
  * @param {Array<any>} history - boatrace_history の配列
  * @param {number} betCount3 - 3連単の購入点数（買い目を記録していない古い行の分）
  * @param {number} betCount2 - 2連単の購入点数（同上）
  * @param {number} [maxDays] - 直近何日分を返すか (既定 30)
+ * @param {Record<string, any> | null} [stored] - 日ごとの合計 { YYYYMMDD: { total, hit3, … } }
  * @returns {Array<{date:string,total:number,hit3:number,hit2:number,races2:number,anaRaces:number,anaHits:number,
  *           invest:number,payout:number,rate3:number,rate2:number,recovery:number}>} 日付昇順
  */
-function calcDailyStats(history, betCount3, betCount2, maxDays) {
-  var unitBet = 100;
-  var byDate = {};
-  (history || []).forEach(function (h) {
-    // 2026-12-10: 結果の後に作った予想 (backfilled) も数える（成績タブと同じ。calcTodayStats）
-    if (!h || !h.date || !h.actual || !h.actual.length) return;
-    var d = byDate[h.date];
-    if (!d) {
-      d = byDate[h.date] = {
-        date: h.date,
-        total: 0,
-        hit3: 0,
-        hit2: 0,
-        races2: 0,
-        anaRaces: 0,
-        anaHits: 0,
-        invest: 0,
-        payout: 0,
-      };
-    }
-    d.total++;
-    // FA-8: 投資額は実際に推奨した点数で数える（詳細は calcTodayStats のコメント）。
-    //   引数の betCount3/2 は bets 未保存の旧エントリ向けフォールバック。
-    var n3 = Array.isArray(h.trifecta_bets) ? h.trifecta_bets.length : betCount3;
-    var n2 = Array.isArray(h.exacta_bets) ? h.exacta_bets.length : betCount2;
-    d.invest += (n3 + n2) * unitBet;
-    if (n2 > 0) d.races2++;
-    if (h.trifecta_hit) {
-      d.hit3++;
-      d.payout += h.payout3 || 0;
-    }
-    if (h.exacta_hit) {
-      d.hit2++;
-      d.payout += h.payout2 || 0;
-    }
-    if (Array.isArray(h.ana_bets) && h.ana_bets.length > 0) {
-      d.anaRaces++;
-      d.invest += h.ana_bets.length * unitBet;
-      if (h.ana_hit) {
-        d.anaHits++;
-        d.payout += h.ana_payout || 0;
-      }
-    }
-  });
-  var days = Object.keys(byDate)
+function calcDailyStats(history, betCount3, betCount2, maxDays, stored) {
+  /** @type {Record<string, any>} */
+  var tot = _g._historyDayTotals(history || [], betCount3, betCount2);
+  if (stored && typeof stored === 'object') {
+    Object.keys(stored).forEach(function (k) {
+      var s = stored[k];
+      if (s && s.total > 0 && (!tot[k] || s.total > tot[k].total)) tot[k] = s;
+    });
+  }
+  var days = Object.keys(tot)
     .sort()
     .slice(-(maxDays || 30));
   return days.map(function (k) {
-    var d = byDate[k];
+    var t = tot[k];
+    var d = {
+      date: k,
+      total: t.total,
+      hit3: t.hit3 || 0,
+      hit2: t.hit2 || 0,
+      races2: t.races2 || 0,
+      anaRaces: t.anaRaces || 0,
+      anaHits: t.anaHits || 0,
+      invest: t.invest || 0,
+      payout: t.payout || 0,
+      rate3: 0,
+      rate2: 0,
+      recovery: 0,
+    };
     d.rate3 = d.total > 0 ? (d.hit3 / d.total) * 100 : 0;
     d.rate2 = d.races2 > 0 ? (d.hit2 / d.races2) * 100 : 0;
     d.recovery = d.invest > 0 ? (d.payout / d.invest) * 100 : 0;
@@ -104,7 +88,9 @@ function renderDailyStats() {
   var st = _g.settings || {};
   var b3 = _g._parseBetCount(st.betCount3, 10);
   var b2 = _g._parseBetCount(st.betCount2, 5);
-  var daily = calcDailyStats(history, b3, b2, 30);
+  // 2026-12-13: 記録が消えた日は、消す前に足し込んだ日ごとの合計で出す（_rollupDaily）
+  var saved = _g.safeParse('boatrace_daily', null);
+  var daily = calcDailyStats(history, b3, b2, 30, saved && saved.days);
 
   // サマリ: 直近 7 日の合算
   var last7 = daily.slice(-7);
