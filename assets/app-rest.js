@@ -8712,6 +8712,455 @@
 /* BUILD:REPORTING_FAV_PUSH:END */
 
 
+/* BUILD:REPORTING_LAB_PICKS:START */
+"use strict";
+(() => {
+  // ../src/reporting/lab_picks.js
+  var LAB_PICKS_KEY = "boatrace_lab_picks";
+  var LAB_ALLOC_BUDGET = 1e3;
+  var LAB_STRATEGIES = [
+    ["W_top", "win", "\u5358\u52DD \u25CE 1\u70B9", false],
+    ["W_top2", "win", "\u5358\u52DD \u25CE\u25CB 2\u70B9", false],
+    ["W_b1", "win", "\u5358\u52DD 1\u53F7\u8247 1\u70B9\uFF08\u6BD4\u8F03\u7528\uFF09", false],
+    ["W_fav", "win", "\u5358\u52DD 1\u756A\u4EBA\u6C17 1\u70B9\uFF08\u6BD4\u8F03\u7528\uFF09", true],
+    ["W_ev12", "win", "\u5358\u52DD \u671F\u5F85\u50241.2\u4EE5\u4E0A\u3092\u5168\u90E8", true],
+    ["X_p1", "ex", "2\u9023\u5358 \u78BA\u7387\u9806 1\u70B9", false],
+    ["X_p3", "ex", "2\u9023\u5358 \u78BA\u7387\u9806 3\u70B9", false],
+    ["X_p5", "ex", "2\u9023\u5358 \u78BA\u7387\u9806 5\u70B9\uFF08\u30A2\u30D7\u30EA\u306E\u65E2\u5B9A\uFF09", false],
+    ["X_p8", "ex", "2\u9023\u5358 \u78BA\u7387\u9806 8\u70B9", false],
+    ["X_nag", "ex", "2\u9023\u5358 \u25CE1\u7740\u6D41\u3057 5\u70B9", false],
+    ["X_box3", "ex", "2\u9023\u5358 \u4E0A\u4F4D3\u8247\u30DC\u30C3\u30AF\u30B9 6\u70B9", false],
+    ["X_fav5", "ex", "2\u9023\u5358 \u4EBA\u6C17\u9806 5\u70B9\uFF08\u6BD4\u8F03\u7528\uFF09", true],
+    ["X_ev12", "ex", "2\u9023\u5358 \u671F\u5F85\u50241.2\u4EE5\u4E0A\u3092\u5168\u90E8", true],
+    ["Q_p1", "qu", "2\u9023\u8907 \u78BA\u7387\u9806 1\u70B9", false],
+    ["Q_p3", "qu", "2\u9023\u8907 \u78BA\u7387\u9806 3\u70B9", false],
+    ["Q_p5", "qu", "2\u9023\u8907 \u78BA\u7387\u9806 5\u70B9", false],
+    ["Q_ev12", "qu", "2\u9023\u8907 \u671F\u5F85\u50241.2\u4EE5\u4E0A\u3092\u5168\u90E8", true],
+    ["T_p1", "tri", "3\u9023\u5358 \u78BA\u7387\u9806 1\u70B9", false],
+    ["T_p5", "tri", "3\u9023\u5358 \u78BA\u7387\u9806 5\u70B9", false],
+    ["T_p10", "tri", "3\u9023\u5358 \u78BA\u7387\u9806 10\u70B9\uFF08\u30A2\u30D7\u30EA\u306E\u65E2\u5B9A\uFF09", false],
+    ["T_p20", "tri", "3\u9023\u5358 \u78BA\u7387\u9806 20\u70B9", false],
+    ["T_f4", "tri", "3\u9023\u5358 \u25CE-\u25CB\u25B2-\u25CB\u25B2\u25B3 4\u70B9", false],
+    ["T_f6", "tri", "3\u9023\u5358 \u25CE1\u7740\u56FA\u5B9A 2\u30FB3\u7740\u25CB\u25B2\u25B3 6\u70B9", false],
+    ["T_nag", "tri", "3\u9023\u5358 \u25CE1\u7740\u6D41\u3057 20\u70B9", false],
+    ["T_box3", "tri", "3\u9023\u5358 \u4E0A\u4F4D3\u8247\u30DC\u30C3\u30AF\u30B9 6\u70B9", false],
+    ["T_box4", "tri", "3\u9023\u5358 \u4E0A\u4F4D4\u8247\u30DC\u30C3\u30AF\u30B9 24\u70B9", false],
+    ["T_fav10", "tri", "3\u9023\u5358 \u4EBA\u6C17\u9806 10\u70B9\uFF08\u6BD4\u8F03\u7528\uFF09", true],
+    ["T_mix10", "tri", "3\u9023\u5358 \u4E88\u60F3\u3068\u4EBA\u6C17\u3092\u6DF7\u305C\u305F\u9806 10\u70B9", true],
+    ["T_ev10", "tri", "3\u9023\u5358 \u671F\u5F85\u50241.0\u4EE5\u4E0A\u3092\u5168\u90E8", true],
+    ["T_ev12", "tri", "3\u9023\u5358 \u671F\u5F85\u50241.2\u4EE5\u4E0A\u3092\u5168\u90E8", true],
+    ["T_ev15", "tri", "3\u9023\u5358 \u671F\u5F85\u50241.5\u4EE5\u4E0A\u3092\u5168\u90E8", true],
+    ["R_p1", "trio", "3\u9023\u8907 \u78BA\u7387\u9806 1\u70B9", false],
+    ["R_p3", "trio", "3\u9023\u8907 \u78BA\u7387\u9806 3\u70B9", false],
+    ["R_p5", "trio", "3\u9023\u8907 \u78BA\u7387\u9806 5\u70B9", false],
+    ["R_box4", "trio", "3\u9023\u8907 \u4E0A\u4F4D4\u8247\u30DC\u30C3\u30AF\u30B9 4\u70B9", false],
+    ["R_ev12", "trio", "3\u9023\u8907 \u671F\u5F85\u50241.2\u4EE5\u4E0A\u3092\u5168\u90E8", true]
+  ];
+  var LAB_ALLOC_IDS = [
+    "W_top2",
+    "X_p3",
+    "X_p5",
+    "X_p8",
+    "X_box3",
+    "Q_p3",
+    "Q_p5",
+    "T_p5",
+    "T_f6",
+    "T_box3",
+    "R_p3",
+    "R_p5"
+  ];
+  var LAB_KIND_LABEL = { win: "\u5358\u52DD", ex: "2\u9023\u5358", qu: "2\u9023\u8907", tri: "3\u9023\u5358", trio: "3\u9023\u8907" };
+  var LAB_MIX_A = 0.4;
+  function _labStrategy(id) {
+    var base = String(id || "");
+    var alloc = /_a$/.test(base);
+    if (alloc) base = base.slice(0, -2);
+    if (alloc && LAB_ALLOC_IDS.indexOf(base) < 0) return null;
+    for (var i = 0; i < LAB_STRATEGIES.length; i++) {
+      var s = LAB_STRATEGIES[i];
+      if (s[0] === base) {
+        return {
+          id: String(id),
+          base,
+          kind: s[1],
+          label: s[2] + (alloc ? " 1000\u5186\u3092\u78BA\u7387\u306B\u6BD4\u4F8B" : ""),
+          odds: s[3],
+          alloc
+        };
+      }
+    }
+    return null;
+  }
+  function _labCombos() {
+    var tri = [], ex = [], qu = [], trio = [];
+    for (var a = 1; a <= 6; a++) {
+      for (var b = 1; b <= 6; b++) {
+        if (b === a) continue;
+        ex.push([a, b]);
+        if (b > a) qu.push([a, b]);
+        for (var c = 1; c <= 6; c++) {
+          if (c === a || c === b) continue;
+          tri.push([a, b, c]);
+          if (b > a && c > b) trio.push([a, b, c]);
+        }
+      }
+    }
+    return { tri, ex, qu, trio };
+  }
+  function _labOrder(arr, desc) {
+    var ix = arr.map(function(_, i) {
+      return i;
+    });
+    ix.sort(function(i, j) {
+      var d = desc ? arr[j] - arr[i] : arr[i] - arr[j];
+      return d !== 0 && !isNaN(d) ? d : i - j;
+    });
+    return ix;
+  }
+  function labPicks(triDist, odds) {
+    var C = _labCombos();
+    var P = C.tri.map(function(t) {
+      var v = +triDist[t.join("-")];
+      return v > 0 ? v : 0;
+    });
+    var tot = P.reduce(function(a, b2) {
+      return a + b2;
+    }, 0);
+    if (!(tot > 0)) return {};
+    P = P.map(function(v) {
+      return v / tot;
+    });
+    var win = [0, 0, 0, 0, 0, 0], ex = C.ex.map(function() {
+      return 0;
+    }), qu = C.qu.map(function() {
+      return 0;
+    }), trio = C.trio.map(function() {
+      return 0;
+    });
+    var exIx = {}, quIx = {}, trioIx = {};
+    C.ex.forEach(function(t, i) {
+      exIx[t.join("-")] = i;
+    });
+    C.qu.forEach(function(t, i) {
+      quIx[t.join("-")] = i;
+    });
+    C.trio.forEach(function(t, i) {
+      trioIx[t.join("-")] = i;
+    });
+    C.tri.forEach(function(t, i) {
+      win[t[0] - 1] += P[i];
+      ex[exIx[t[0] + "-" + t[1]]] += P[i];
+      qu[quIx[Math.min(t[0], t[1]) + "-" + Math.max(t[0], t[1])]] += P[i];
+      trio[trioIx[t.slice().sort().join("-")]] += P[i];
+    });
+    var probs = { win, ex, qu, tri: P, trio };
+    var names = {
+      win: [1, 2, 3, 4, 5, 6].map(String),
+      ex: C.ex.map(function(t) {
+        return t.join("-");
+      }),
+      qu: C.qu.map(function(t) {
+        return t.join("=");
+      }),
+      tri: C.tri.map(function(t) {
+        return t.join("-");
+      }),
+      trio: C.trio.map(function(t) {
+        return t.join("=");
+      })
+    };
+    var rank = _labOrder(win, true).map(function(i) {
+      return i + 1;
+    });
+    var m1 = rank[0], m2 = rank[1], m3 = rank[2], m4 = rank[3];
+    var top = function(arr2, n) {
+      return _labOrder(arr2, true).slice(0, n);
+    };
+    var triIdx = function(a, b2, c) {
+      return names.tri.indexOf(a + "-" + b2 + "-" + c);
+    };
+    var o = {};
+    o.W_top = [m1 - 1];
+    o.W_top2 = [m1 - 1, m2 - 1];
+    o.W_b1 = [0];
+    [1, 3, 5, 8].forEach(function(n) {
+      o["X_p" + n] = top(ex, n);
+    });
+    o.X_nag = [];
+    for (var b = 1; b <= 6; b++) if (b !== m1) o.X_nag.push(exIx[m1 + "-" + b]);
+    o.X_box3 = [];
+    [m1, m2, m3].forEach(function(a) {
+      [m1, m2, m3].forEach(function(b2) {
+        if (a !== b2) o.X_box3.push(exIx[a + "-" + b2]);
+      });
+    });
+    [1, 3, 5].forEach(function(n) {
+      o["Q_p" + n] = top(qu, n);
+      o["R_p" + n] = top(trio, n);
+    });
+    [1, 5, 10, 20].forEach(function(n) {
+      o["T_p" + n] = top(P, n);
+    });
+    o.T_f4 = [];
+    [m2, m3].forEach(function(b2) {
+      [m2, m3, m4].forEach(function(c) {
+        if (c !== b2) o.T_f4.push(triIdx(m1, b2, c));
+      });
+    });
+    o.T_f6 = [];
+    [m2, m3, m4].forEach(function(b2) {
+      [m2, m3, m4].forEach(function(c) {
+        if (c !== b2) o.T_f6.push(triIdx(m1, b2, c));
+      });
+    });
+    var in3 = [m1, m2, m3], in4 = [m1, m2, m3, m4];
+    o.T_nag = [];
+    o.T_box3 = [];
+    o.T_box4 = [];
+    C.tri.forEach(function(t, i) {
+      if (t[0] === m1) o.T_nag.push(i);
+      if (t.every(function(x) {
+        return in3.indexOf(x) >= 0;
+      }))
+        o.T_box3.push(i);
+      if (t.every(function(x) {
+        return in4.indexOf(x) >= 0;
+      }))
+        o.T_box4.push(i);
+    });
+    o.R_box4 = [];
+    C.trio.forEach(function(t, i) {
+      if (t.every(function(x) {
+        return in4.indexOf(x) >= 0;
+      }))
+        o.R_box4.push(i);
+    });
+    var od = odds || {};
+    var arr = function(src, list) {
+      return list.map(function(nm) {
+        var v = src ? +src[nm.replace(/=/g, "-")] || +src[nm] : NaN;
+        return v > 0 && isFinite(v) ? v : NaN;
+      });
+    };
+    var ow = od.win ? arr(od.win, names.win) : null, ox = od.exacta ? arr(od.exacta, names.ex) : null, oq = od.quinella ? arr(od.quinella, names.qu) : null, ot = od.trifecta ? arr(od.trifecta, names.tri) : null, oc = od.trio ? arr(od.trio, names.trio) : null;
+    var finOrder = function(a, n) {
+      var f = a.map(function(v) {
+        return isNaN(v) ? Infinity : v;
+      });
+      return _labOrder(f, false).filter(function(i) {
+        return f[i] !== Infinity;
+      }).slice(0, n);
+    };
+    var ev = function(p, a, th) {
+      var out2 = [];
+      for (var i = 0; i < p.length; i++) if (!isNaN(a[i]) && p[i] * a[i] >= th) out2.push(i);
+      return out2;
+    };
+    if (ow) {
+      o.W_fav = finOrder(ow, 1);
+      o.W_ev12 = ev(win, ow, 1.2);
+    }
+    if (ox) {
+      o.X_fav5 = finOrder(ox, 5);
+      o.X_ev12 = ev(ex, ox, 1.2);
+    }
+    if (oq) o.Q_ev12 = ev(qu, oq, 1.2);
+    if (ot) {
+      o.T_fav10 = finOrder(ot, 10);
+      var mix = P.map(function(p, i) {
+        return !isNaN(ot[i]) && p > 0 ? LAB_MIX_A * Math.log(Math.max(p, 1e-12)) - (1 - LAB_MIX_A) * Math.log(ot[i]) : -Infinity;
+      });
+      o.T_mix10 = _labOrder(mix, true).filter(function(i) {
+        return mix[i] !== -Infinity;
+      }).slice(0, 10);
+      o.T_ev10 = ev(P, ot, 1);
+      o.T_ev12 = ev(P, ot, 1.2);
+      o.T_ev15 = ev(P, ot, 1.5);
+    }
+    if (oc) o.R_ev12 = ev(trio, oc, 1.2);
+    var out = {};
+    LAB_STRATEGIES.forEach(function(s) {
+      var id = s[0], kind = s[1];
+      if (!o[id]) {
+        out[id] = { kind, tickets: [], noOdds: true };
+        return;
+      }
+      out[id] = {
+        kind,
+        tickets: o[id].map(function(i) {
+          return { combo: names[kind][i], prob: probs[kind][i] };
+        })
+      };
+    });
+    return out;
+  }
+  function labAllocate(probs, units) {
+    var n = probs.length;
+    var out = probs.map(function() {
+      return 0;
+    });
+    units = Math.floor(units);
+    if (!(n > 0) || !(units > 0)) return out;
+    if (units <= n) {
+      _labOrder(probs, true).slice(0, units).forEach(function(i) {
+        out[i] = 1;
+      });
+      return out;
+    }
+    var rest = units - n;
+    var sum = probs.reduce(function(a, b) {
+      return a + (b > 0 ? b : 0);
+    }, 0);
+    var share = probs.map(function(p) {
+      return sum > 0 ? rest * (p > 0 ? p : 0) / sum : rest / n;
+    });
+    var used = 0;
+    share.forEach(function(s, i) {
+      out[i] = 1 + Math.floor(s + 1e-9);
+      used += Math.floor(s + 1e-9);
+    });
+    var frac = share.map(function(s) {
+      return s - Math.floor(s + 1e-9);
+    });
+    _labOrder(frac, true).slice(0, rest - used).forEach(function(i) {
+      out[i] += 1;
+    });
+    return out;
+  }
+  function labLoadPicks() {
+    try {
+      var raw = typeof localStorage !== "undefined" ? localStorage.getItem(LAB_PICKS_KEY) : null;
+      if (!raw) return null;
+      var v = JSON.parse(raw);
+      if (!v || !Array.isArray(v.ids)) return null;
+      var ids = v.ids.filter(function(id) {
+        return !!_labStrategy(id);
+      });
+      if (!ids.length) return null;
+      var budget = Math.floor(+v.budget / 100) * 100;
+      return { ids: ids.slice(0, 50), budget: budget > 0 ? Math.min(budget, 1e6) : 0 };
+    } catch (_) {
+      return null;
+    }
+  }
+  function labPlan(ids, picks, budget) {
+    var rows = [];
+    ids.forEach(function(id) {
+      var s = _labStrategy(id);
+      if (!s) return;
+      var p = picks[s.base] || { tickets: [], noOdds: true };
+      rows.push({ s, src: p, tickets: [], note: "" });
+    });
+    var active = rows.filter(function(r) {
+      return r.src.tickets.length > 0;
+    });
+    var units = budget > 0 ? Math.floor(budget / 100) : 0;
+    active.forEach(function(r, k) {
+      var u;
+      if (units > 0) u = Math.floor(units / active.length) + (k < units % active.length ? 1 : 0);
+      else u = r.s.alloc ? LAB_ALLOC_BUDGET / 100 : r.src.tickets.length;
+      var probs = r.src.tickets.map(function(t) {
+        return t.prob;
+      });
+      var a = r.s.alloc || units > 0 ? labAllocate(probs, u) : probs.map(function() {
+        return 1;
+      });
+      r.src.tickets.forEach(function(t, i) {
+        if (a[i] > 0) r.tickets.push({ combo: t.combo, prob: t.prob, yen: a[i] * 100 });
+      });
+      if (r.tickets.length < r.src.tickets.length)
+        r.note = "\u4E88\u7B97\u304C\u8DB3\u308A\u306A\u3044\u306E\u3067\u3001\u78BA\u7387\u306E\u9AD8\u3044\u9806\u306B " + r.tickets.length + " \u70B9\uFF08\u5168\u90E8\u3067 " + r.src.tickets.length + " \u70B9\uFF09";
+    });
+    rows.forEach(function(r) {
+      if (r.src.tickets.length) return;
+      r.note = r.src.noOdds ? "\u3053\u306E\u5238\u7A2E\u306E\u30AA\u30C3\u30BA\u304C\u7121\u3044\uFF08\u307E\u305F\u306F\u53E4\u3044\uFF09\u306E\u3067\u51FA\u305B\u307E\u305B\u3093" : "\u3053\u306E\u30EC\u30FC\u30B9\u306F\u8A72\u5F53\u306A\u3057";
+    });
+    var total = 0;
+    rows.forEach(function(r) {
+      r.tickets.forEach(function(t) {
+        total += t.yen;
+      });
+    });
+    return { rows, total };
+  }
+  function _labPlanFor(pred, raceOdds) {
+    var sel = labLoadPicks();
+    if (!sel || !pred || !Array.isArray(pred.marks) || typeof buildTrifectaProbDist !== "function") return null;
+    var dist;
+    try {
+      dist = buildTrifectaProbDist(pred.marks);
+    } catch (_) {
+      return null;
+    }
+    var age = raceOdds && typeof _raceOddsAgeMin === "function" ? _raceOddsAgeMin(raceOdds) : null;
+    var limit = typeof ODDS_STALE_EV_MIN !== "undefined" ? ODDS_STALE_EV_MIN : 10;
+    var fresh = raceOdds && age != null && age <= limit ? raceOdds : null;
+    var plan = labPlan(sel.ids, labPicks(dist, fresh), sel.budget);
+    plan.sel = sel;
+    return plan;
+  }
+  function _labNormCombo(kind, combo) {
+    var d = String(combo).match(/[1-6]/g) || [];
+    if (kind === "qu" || kind === "trio") return d.sort().join("=");
+    return d.join("-");
+  }
+  function _labBetsFor(pred, sid, rn) {
+    var odds = typeof getOddsForRace === "function" ? getOddsForRace(sid, rn) : null;
+    var plan = _labPlanFor(pred, odds);
+    if (!plan) return null;
+    var out = {}, n = 0;
+    plan.rows.forEach(function(r) {
+      if (!r.tickets.length) return;
+      out[r.s.id] = {
+        k: r.s.kind,
+        t: r.tickets.map(function(t) {
+          return [_labNormCombo(r.s.kind, t.combo), t.yen];
+        })
+      };
+      n++;
+    });
+    return n ? out : null;
+  }
+  function labStrategyLabel(id) {
+    var s = _labStrategy(id);
+    return s ? s.label : String(id);
+  }
+  function _renderLabPicks(pred, raceOdds) {
+    var plan = _labPlanFor(pred, raceOdds);
+    if (!plan) return "";
+    var sel = plan.sel;
+    if (!plan.rows.length) return "";
+    var esc = typeof escText === "function" ? escText : function(x) {
+      return String(x).replace(/[&<>"']/g, "");
+    };
+    var h = '<div style="margin-top:12px;padding:8px;background:rgba(25,118,210,0.06);border-left:3px solid var(--accent);border-radius:6px"><div class="bet-label" style="color:var(--accent)">\u{1F9EA} \u88CF\u30DA\u30FC\u30B8\u3067\u9078\u3093\u3060\u8CB7\u3044\u65B9 <span style="font-size:11px;color:var(--text-dim);font-weight:400">' + (sel.budget > 0 ? "\u4E88\u7B97 \xA5" + sel.budget.toLocaleString() + " \u3092\u5272\u308A\u632F\u308A" : "\u4E88\u7B97\u306A\u3057\uFF081\u70B9100\u5186\uFF09") + "</span></div>";
+    plan.rows.forEach(function(r) {
+      h += '<div style="font-size:12px;font-weight:700;margin-top:6px">' + esc(r.s.label) + "</div>";
+      if (r.tickets.length) {
+        h += '<div class="bet-combos">';
+        r.tickets.forEach(function(t) {
+          h += '<span class="bet-chip">' + esc(LAB_KIND_LABEL[r.s.kind] === "\u5358\u52DD" ? t.combo + "\u53F7\u8247" : t.combo) + ' <span class="fs-9 c-dim">' + (t.prob * 100).toFixed(1) + '%</span><span style="font-size:11px;color:var(--accent);font-weight:700;margin-left:4px">\xA5' + t.yen.toLocaleString() + "</span></span>";
+        });
+        h += "</div>";
+      }
+      if (r.note) h += '<div style="font-size:11px;color:var(--text-dim)">' + esc(r.note) + "</div>";
+    });
+    h += '<div style="font-size:11px;color:var(--text-dim);margin-top:6px">\u5408\u8A08 \xA5' + plan.total.toLocaleString() + "\u3002\u7D50\u679C\u304C\u51FA\u305F\u3089\u6210\u7E3E\u30BF\u30D6\u3067\u6570\u3048\u307E\u3059\u3002\u3069\u308C\u3082\u904E\u53BB\u306E\u691C\u8A3C\u3067\u56DE\u53CE\u7387\u306F 1 \u672A\u6E80\u3067\u3059\uFF08\u88CF\u30DA\u30FC\u30B8\u306E\u8868\uFF09\u3002\u53C2\u8003\u3068\u3057\u3066\u304A\u4F7F\u3044\u304F\u3060\u3055\u3044\u3002</div></div>";
+    return h;
+  }
+  globalThis._renderLabPicks = _renderLabPicks;
+  globalThis.labPicks = labPicks;
+  globalThis.labAllocate = labAllocate;
+  globalThis.labPlan = labPlan;
+  globalThis._labBetsFor = _labBetsFor;
+  globalThis._labNormCombo = _labNormCombo;
+  globalThis.labStrategyLabel = labStrategyLabel;
+})();
+
+/* BUILD:REPORTING_LAB_PICKS:END */
+
+
 /* BUILD:REPORTING_RACER_FAV:START */
 "use strict";
 (() => {
@@ -11207,7 +11656,7 @@ async function _lockDeadlinePredictionsImpl(){
     var sid = parseInt(x.c.sid), rn = parseInt(x.c.rn), k = sid + '-' + rn;
     if(!still[k]) return;                                        // 待つ間に記録された・結果が集計に入った
     var e = _pickHistoryEntry(history, today, sid, rn);
-    var nf = _predFields(x.pred);
+    var nf = _predFields(x.pred, sid, rn);
     if(!e){
       e = { date: today, stadium: sid, race: rn, actual: null, trifecta_hit: false, exacta_hit: false, quinella_hit: false, ana_hit: false };
       history.push(e);
@@ -11334,7 +11783,7 @@ function _snapshotFromEntry(e){
   }catch(_){ return null; }
 }
 
-function _predFields(pred){
+function _predFields(pred, sid, rn){
   // 2026-11-29: 欠場の艇（pred.absent）の確率は 0 で残す。予想は出走する艇だけで作るので marks に欠場の艇は無い。
   //   それまでの「marks に無い艇は 1/6」のままだと、出走しない艇に 17% の確率が付き、校正前の確率 (raw_probs) は
   //   「1 艇でも欠けたら無し」でレースごと捨てられる。0 の艇は、校正の当てはめも検証の集計も数えない（0 < p < 1 だけを使う）。
@@ -11372,7 +11821,9 @@ function _predFields(pred){
     // B14 (2026-05-17): 🔥穴予想 (高EV chip) を履歴追跡。
     ana_bets: Array.isArray(pred.ana) ? pred.ana.slice() : [],
     raceType: pred.raceType,
-    pred_snapshot: _buildPredSnapshot(pred)
+    pred_snapshot: _buildPredSnapshot(pred),
+    // 2026-12-15: 裏ページで選んだ買い方の組と金額（選びが無ければ null。lab_picks.js。結果で _labJudge が判定）
+    lab_bets: typeof _labBetsFor === 'function' ? _labBetsFor(pred, sid, rn) : null
   };
 }
 
@@ -11427,12 +11878,13 @@ function savePrediction(date,sid,rn,pred,result,batch){
       }
       if(existing.actual && existing.actual.length > 0) return;
       if(!pred || _isRaceClosedNow(sid, rn)) return;
-      var nf = _predFields(pred);
+      var nf = _predFields(pred, sid, rn);
       // 2026-12-08: 予想に使った展示の艇数（締切の後に展示込みで作り直すかの判断に使う。_lockDeadlinePredictions）
       var pvN = _pvExhibitionCount(sid, rn);
       // 無変化（🔥穴の組も比べる。穴だけが変わった時に保存しないと、締切の時に出ていた穴の組と記録がずれる）
       if(existing.pred_snapshot && JSON.stringify(existing.pred_snapshot)===JSON.stringify(nf.pred_snapshot) &&
-         JSON.stringify(existing.ana_bets||[])===JSON.stringify(nf.ana_bets)){
+         JSON.stringify(existing.ana_bets||[])===JSON.stringify(nf.ana_bets) &&
+         JSON.stringify(existing.lab_bets||null)===JSON.stringify(nf.lab_bets||null)){
         if(existing.pv !== pvN){ existing.pv = pvN; _commit(); }
         return;
       }
@@ -11442,7 +11894,7 @@ function savePrediction(date,sid,rn,pred,result,batch){
       return;
     }
     if(!pred) return;
-    var entry = _predFields(pred);
+    var entry = _predFields(pred, sid, rn);
     entry.date=date; entry.stadium=sid; entry.race=rn;
     entry.pv = _pvExhibitionCount(sid, rn);
     // FIX (2026-08-11): 結果が既に出ている時点で初めて生成された予想は「事後予想」。
@@ -11503,7 +11955,35 @@ function _raceOutcome(result){
   seqs(3).forEach(function(c){ tri[c] = p3[c] || 0; });
   seqs(2).forEach(function(c){ exa[c] = p2[c] || 0; });
   var actual = fin.map(function(r){ return r.racer_boat_number; });
-  return { actual: actual, tri: tri, exa: exa, sig: actual.join(',') + '|' + JSON.stringify(tri) + '|' + JSON.stringify(exa) };
+  // 2026-12-15: 単勝・2連複・3連複の払戻（裏ページで選んだ買い方の判定 _labJudge 用）。組は lab_picks.js の _labNormCombo と同じ形
+  var nz = function(list, srt){
+    var m = {};
+    (Array.isArray(list) ? list : []).forEach(function(x){
+      var d = String(x && x.combination != null ? x.combination : '').match(/[1-6]/g);
+      if(!d) return;
+      var c = srt ? d.sort().join('=') : d.join('-');
+      m[c] = (m[c] || 0) + (Number(x.payout || x.amount || 0) || 0);
+    });
+    return m;
+  };
+  var oth = { win: nz(rf.win), qu: nz(rf.quinella, 1), trio: nz(rf.trio, 1) };
+  return { actual: actual, tri: tri, exa: exa, oth: oth,
+           sig: actual.join(',') + '|' + JSON.stringify(tri) + '|' + JSON.stringify(exa) + '|' + JSON.stringify(oth) };
+}
+
+function _labJudge(lb, out){
+  var r = {};
+  Object.keys(lb || {}).forEach(function(id){
+    var b = lb[id], m = b && (b.k === 'tri' ? out.tri : b.k === 'ex' ? out.exa : out.oth && out.oth[b.k]);
+    if(!m || !Object.keys(m).length || !Array.isArray(b.t)) return;
+    var inv = 0, pay = 0, hit = 0;
+    b.t.forEach(function(t){
+      inv += t[1];
+      if(Object.prototype.hasOwnProperty.call(m, t[0])){ hit = 1; pay += Math.round((m[t[0]] || 0) * t[1] / 100); }
+    });
+    r[id] = [inv, pay, hit];
+  });
+  return r;
 }
 
 function _betsHit(bets, map){
@@ -11522,6 +12002,7 @@ function _judgeEntry(e, out){
   if(t.hit && t.pay) e.payout3 = t.pay;
   if(x.hit && x.pay) e.payout2 = x.pay;
   if(a.hit && a.pay) e.ana_payout = a.pay;
+  if(e.lab_bets) e.lab_res = _labJudge(e.lab_bets, out); else delete e.lab_res;
   e.res_sig = out.sig;
 }
 

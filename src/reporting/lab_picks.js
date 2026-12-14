@@ -3,7 +3,9 @@
 //   買い方ごとの組を、scripts/bet_compare.py の picks() と同じ決め方で選ぶ（test_lab_picks.js が突き合わせる）。
 //   予算（1 レースの金額）があれば、100 円単位で割り振る（labAllocate）。無ければ 1 点 100 円。
 //   アプリの賭け金の提案（ENABLE_STAKE_SUGGESTION。既定 OFF）とは別の表示で、そちらの値は変えない。
-// REST_ONLY（レース詳細の chunk）。呼出: html = _renderLabPicks(pred, raceOdds)
+// 2026-12-15: 予想を履歴に残す時に、選んだ買い方の組と金額も残す（_labBetsFor → 履歴の lab_bets）。
+//   結果が出たら critical の _labJudge が lab_res = {id: [投資, 払戻, 的中]} を付け、成績タブ（stats_page.js）が数える。
+// REST_ONLY（app-rest。予想を作る chunk と同じ）。呼出: html = _renderLabPicks(pred, raceOdds) / bets = _labBetsFor(pred, sid, rn)
 
 'use strict';
 
@@ -448,22 +450,67 @@ function labPlan(ids, picks, budget) {
   return { rows: rows, total: total };
 }
 
-/** レース詳細の買い目の下に出す欄。選びが無ければ ''。 */
-function _renderLabPicks(pred, raceOdds) {
+// 予想 + オッズ → 選んだ買い方の組と金額（labPlan の形）。選びが無い・予想が使えない時は null。
+//   オッズは 10 分以内に取ったものだけ使う（古いと期待値が大きく出る。race_detail_bets の EV と同じ線）
+function _labPlanFor(pred, raceOdds) {
   var sel = labLoadPicks();
-  if (!sel || !pred || !Array.isArray(pred.marks) || typeof buildTrifectaProbDist !== 'function') return '';
+  if (!sel || !pred || !Array.isArray(pred.marks) || typeof buildTrifectaProbDist !== 'function') return null;
   var dist;
   try {
     dist = buildTrifectaProbDist(pred.marks);
   } catch (_) {
-    return '';
+    return null;
   }
-  // オッズは 10 分以内に取ったものだけ使う（古いと期待値が大きく出る。race_detail_bets の EV と同じ線）
   var age = raceOdds && typeof _raceOddsAgeMin === 'function' ? _raceOddsAgeMin(raceOdds) : null;
   var limit = typeof ODDS_STALE_EV_MIN !== 'undefined' ? ODDS_STALE_EV_MIN : 10;
   var fresh = raceOdds && age != null && age <= limit ? raceOdds : null;
-  var picks = labPicks(dist, fresh);
-  var plan = labPlan(sel.ids, picks, sel.budget);
+  var plan = labPlan(sel.ids, labPicks(dist, fresh), sel.budget);
+  plan.sel = sel;
+  return plan;
+}
+
+// 組の書き方を払戻の書き方にそろえる（単勝 '1'、2連単・3連単 '1-2-3'、2連複・3連複は小さい順に '1=2=3'）。
+//   critical の _raceOutcome が払戻をこの形で持つ（_labJudge が突き合わせる）
+function _labNormCombo(kind, combo) {
+  var d = String(combo).match(/[1-6]/g) || [];
+  if (kind === 'qu' || kind === 'trio') return d.sort().join('=');
+  return d.join('-');
+}
+
+/**
+ * 履歴に残す、選んだ買い方の組と金額。{id: {k: 券種, t: [[組, 円], …]}}。組の無い買い方は入れない。無ければ null。
+ * savePrediction（critical の _predFields）が予想を残す時に呼ぶ。締切までは予想と一緒に書き換わり、締切の後は変わらない。
+ */
+function _labBetsFor(pred, sid, rn) {
+  var odds = typeof getOddsForRace === 'function' ? getOddsForRace(sid, rn) : null;
+  var plan = _labPlanFor(pred, odds);
+  if (!plan) return null;
+  var out = {},
+    n = 0;
+  plan.rows.forEach(function (r) {
+    if (!r.tickets.length) return;
+    out[r.s.id] = {
+      k: r.s.kind,
+      t: r.tickets.map(function (t) {
+        return [_labNormCombo(r.s.kind, t.combo), t.yen];
+      }),
+    };
+    n++;
+  });
+  return n ? out : null;
+}
+
+/** 買い方の名前（成績タブが使う）。知らない id はそのまま。 */
+function labStrategyLabel(id) {
+  var s = _labStrategy(id);
+  return s ? s.label : String(id);
+}
+
+/** レース詳細の買い目の下に出す欄。選びが無ければ ''。 */
+function _renderLabPicks(pred, raceOdds) {
+  var plan = _labPlanFor(pred, raceOdds);
+  if (!plan) return '';
+  var sel = plan.sel;
   if (!plan.rows.length) return '';
   var esc =
     typeof escText === 'function'
@@ -497,7 +544,7 @@ function _renderLabPicks(pred, raceOdds) {
   h +=
     '<div style="font-size:11px;color:var(--text-dim);margin-top:6px">合計 ¥' +
     plan.total.toLocaleString() +
-    '。どれも過去の検証で回収率は 1 未満です（裏ページの表）。参考としてお使いください。</div></div>';
+    '。結果が出たら成績タブで数えます。どれも過去の検証で回収率は 1 未満です（裏ページの表）。参考としてお使いください。</div></div>';
   return h;
 }
 
@@ -505,3 +552,6 @@ globalThis._renderLabPicks = _renderLabPicks;
 globalThis.labPicks = labPicks;
 globalThis.labAllocate = labAllocate;
 globalThis.labPlan = labPlan;
+globalThis._labBetsFor = _labBetsFor;
+globalThis._labNormCombo = _labNormCombo;
+globalThis.labStrategyLabel = labStrategyLabel;

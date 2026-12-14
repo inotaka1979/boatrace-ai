@@ -12,9 +12,10 @@
 // 依存 (canonical assets/app.js の top-level):
 //   calcTodayStats / _rateColor / escText / _runLazyBackfillOnce / safeParse / _loadChartLib
 //   resultData / statsChart / capabilities / Chart (動的 import 後)
+//   todayStr / labStrategyLabel（app-rest の lab_picks.js。無ければ id のまま）
 //
 // Public (globalThis に export):
-//   renderStats / renderStatsChart
+//   renderStats / renderStatsChart / _labStatsHtml（2026-12-15: 裏ページで選んだ買い方の成績）
 
 'use strict';
 
@@ -173,6 +174,9 @@ function renderStats() {
     totRate +
     '%</td></tr>';
   recHtml += '</tbody></table></div>';
+
+  // 2026-12-15: 裏ページで選んだ買い方（本日 + 記録が残っている日すべて）。上の券種別・合計には入れない
+  recHtml += _labStatsHtml();
 
   // レースタイプ別 (本日)
   recHtml += '<div class="card" class="p-overflow-hidden">';
@@ -348,5 +352,116 @@ function renderStatsChart() {
 }
 
 // globalThis export (REST_ONLY)
+/**
+ * 裏ページで選んだ買い方ごとの成績（履歴の lab_res = {id: [投資, 払戻, 的中]}。critical の _labJudge が付ける）。
+ * 選びも記録も無ければ ''。数えるのは、選んだ後に予想を残し、結果が出たレースだけ。
+ * @param {Array<any>=} history - 省略時は端末の履歴
+ * @param {string=} today - 省略時は今日
+ */
+function _labStatsHtml(history, today) {
+  if (!history) history = typeof safeParse === 'function' ? safeParse('boatrace_history', []) : [];
+  if (!today) today = typeof todayStr === 'function' ? todayStr() : '';
+  var hasSel = false;
+  try {
+    hasSel = !!(typeof localStorage !== 'undefined' && localStorage.getItem('boatrace_lab_picks'));
+  } catch (_) {}
+  var day = {},
+    all = {},
+    order = [],
+    days = {};
+  var add = function (/** @type {any} */ box, /** @type {string} */ id, /** @type {Array<number>} */ v) {
+    var a = box[id] || (box[id] = { races: 0, hits: 0, inv: 0, pay: 0 });
+    a.races++;
+    a.hits += v[2] ? 1 : 0;
+    a.inv += +v[0] || 0;
+    a.pay += +v[1] || 0;
+  };
+  (Array.isArray(history) ? history : []).forEach(function (h) {
+    if (!h || !h.lab_res || !h.actual || !h.actual.length) return;
+    var any = false;
+    Object.keys(h.lab_res).forEach(function (id) {
+      var v = h.lab_res[id];
+      if (!Array.isArray(v)) return;
+      if (order.indexOf(id) < 0) order.push(id);
+      add(all, id, v);
+      if (h.date === today) add(day, id, v);
+      any = true;
+    });
+    if (any) days[h.date] = 1;
+  });
+  if (!order.length && !hasSel) return '';
+  var label = function (/** @type {string} */ id) {
+    var t = typeof labStrategyLabel === 'function' ? labStrategyLabel(id) : id;
+    return typeof escText === 'function' ? escText(t) : String(t).replace(/[&<>"\']/g, '');
+  };
+  var rateCls = function (/** @type {number} */ r) {
+    return typeof _rateColor === 'function' ? _rateColor(r) : '';
+  };
+  var table = function (/** @type {any} */ box) {
+    var ids = order.filter(function (id) {
+      return box[id];
+    });
+    var t =
+      '<table class="recovery-table"><thead><tr><th>買い方</th><th>的中</th><th>投資</th><th>回収</th><th>回収率</th></tr></thead><tbody>';
+    var tot = { hits: 0, inv: 0, pay: 0 };
+    ids.forEach(function (id) {
+      var a = box[id];
+      var r = a.inv > 0 ? Math.round((a.pay / a.inv) * 100) : 0;
+      tot.hits += a.hits;
+      tot.inv += a.inv;
+      tot.pay += a.pay;
+      t +=
+        '<tr><td style="text-align:left"><b>' +
+        label(id) +
+        '</b><br><span style="font-size:11px;color:var(--text-dim)">' +
+        a.races +
+        'R</span></td><td>' +
+        a.hits +
+        ' (' +
+        Math.round((a.hits / a.races) * 100) +
+        '%)</td><td>¥' +
+        a.inv.toLocaleString() +
+        '</td><td>¥' +
+        a.pay.toLocaleString() +
+        '</td><td class="' +
+        rateCls(r) +
+        '">' +
+        r +
+        '%</td></tr>';
+    });
+    if (ids.length > 1) {
+      var tr = tot.inv > 0 ? Math.round((tot.pay / tot.inv) * 100) : 0;
+      t +=
+        '<tr style="background:#F8F8F8;font-weight:700"><td>合計</td><td>' +
+        tot.hits +
+        '</td><td>¥' +
+        tot.inv.toLocaleString() +
+        '</td><td>¥' +
+        tot.pay.toLocaleString() +
+        '</td><td class="' +
+        rateCls(tr) +
+        '">' +
+        tr +
+        '%</td></tr>';
+    }
+    return t + '</tbody></table>';
+  };
+  var nDays = Object.keys(days).length;
+  var h = '<div class="card p-overflow-hidden">';
+  h += '<div class="card-header-row">🧪 本日 裏ページで選んだ買い方</div>';
+  if (Object.keys(day).length) h += table(day);
+  else
+    h +=
+      '<div style="font-size:12px;color:var(--text-dim);padding:8px">本日はまだ数えたレースがありません。選んだ後に予想を残したレースを、結果が出たら数えます。</div>';
+  if (nDays > 1 || (nDays === 1 && !days[today])) {
+    h += '<div class="card-header-row" style="margin-top:8px">🧪 記録が残っている ' + nDays + ' 日分</div>';
+    h += table(all);
+  }
+  h +=
+    '<div style="font-size:11px;color:var(--text-dim);padding:6px 8px">上の券種別・合計とは別に数えています。的中率の分母は、その買い方で組があったレースの数。払戻は賭けた金額に比例。</div>';
+  return h + '</div>';
+}
+
 globalThis.renderStats = renderStats;
+globalThis._labStatsHtml = _labStatsHtml;
 globalThis.renderStatsChart = renderStatsChart;
