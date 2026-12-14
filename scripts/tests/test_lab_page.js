@@ -193,6 +193,16 @@ t('lab.html: assets/lab.js を読む・検索に載せない・アプリへ戻�
   assert.ok(/href="\.\/"/.test(html));
   assert.ok(!/<script>[\s\S]*?<\/script>/.test(html), 'インラインの script は CSP で止まる');
 });
+t('index.html: 入口は設定の画面にだけある（下のナビには出さない）', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const links = html.match(/href="lab\.html"/g) || [];
+  assert.strictEqual(links.length, 1, '入口は 1 つ');
+  const start = html.indexOf('id="pageSettings"');
+  const settings = html.slice(start, html.indexOf('<div class="footer-note">', start));
+  assert.ok(settings.indexOf('href="lab.html"') > 0, '設定の画面の中');
+  const nav = html.slice(html.indexOf('<nav class="nav"'), html.indexOf('</nav>'));
+  assert.ok(nav.indexOf('lab.html') < 0, 'ナビには出さない');
+});
 t('lab.js: データは data/lab/bet_compare.json から読む', () => {
   const code = fs.readFileSync(path.join(ROOT, 'assets', 'lab.js'), 'utf8');
   assert.ok(code.indexOf("'data/lab/bet_compare.json'") >= 0);
