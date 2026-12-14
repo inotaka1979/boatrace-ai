@@ -401,6 +401,12 @@ step "L2 weights (12 blocks x 95 features) / blend / no statistics -> L1 only / 
 #   アプリのソースにする emit → 記録からの集計 eval）
 step "Weight fitting tool (features / fit-model / emit / eval)" \
      "node scripts/tests/test_fit_l2_weights.mjs"
+#   裏ページ（lab.html）: 買い方の比べの集計（条件で絞る・回収率の幅・月ごと）
+step "Bet comparison lab page (assets/lab.js)" \
+     "node scripts/tests/test_lab_page.js"
+#   買い方の比べの買い目・払戻の読み方（scripts/bet_compare.py。numpy が無ければ飛ばす）
+step "Bet comparison picks / payouts (scripts/bet_compare.py)" \
+     "python3 -m unittest scripts.tests.test_bet_compare -v"
 #   当てはめの解き方（scripts/clogit_bc.mjs: L-BFGS・コースごとの重み・まれな印は重み 0）
 step "Conditional logit with per-course weights (scripts/clogit_bc.mjs)" \
      "node scripts/tests/test_clogit_bc.mjs"

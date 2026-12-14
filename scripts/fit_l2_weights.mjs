@@ -29,6 +29,8 @@
  *      （アプリの重みと 2 着・3 着の表だけを差し替える。買い目はアプリの実物が作る）。
  *      --no-order は 2 着・3 着の計算を使わない（Plackett–Luce）。--bet-method prob|formation|box|auto は買い目方式（既定は prob）。
  *      --form-lag <日数> は、集計 (formDB) を何日か遅らせて流す（本番で毎晩の更新が遅れた時の影響を測る）。
+ *      --dist <file.f32> は、1 レースごとに 3 連単 120 組の確率（アプリの buildTrifectaProbDist。並びは TRIFECTA_ORDER）を
+ *      Float32 で書く（記録と同じ順）。買い方ごとの的中率・回収率の比べ (scripts/bet_compare.py) の入力。
  *
  * 入力:
  *   <dir> = 上流 (openapi) の過去日のファイルを置いた所。<dir>/{programs,previews,results}/YYYYMMDD.json
@@ -69,6 +71,9 @@ const COURSE_WIN_RATE = [0.55, 0.14, 0.12, 0.11, 0.06, 0.02]; // assets/app.js �
 const BET_METHODS = ['prob', 'formation', 'box', 'auto']; // features --bet-method（アプリの設定「買い目方式」。EV は使わない）
 const STADIUM_WINDOW_DAYS = 45;
 const RECENT_KEEP = 20;
+// 3 連単の 120 組の並び（features --dist の 1 レースぶんの並び。1-2-3, 1-2-4, …, 6-5-4）
+const TRIFECTA_ORDER = [];
+for (let a = 1; a <= 6; a++) for (let b = 1; b <= 6; b++) for (let c = 1; c <= 6; c++) if (a !== b && a !== c && b !== c) TRIFECTA_ORDER.push(a + '-' + b + '-' + c);
 
 // 記録（features の出力）から、アプリの最終の予想の成績を集計する
 function evalRows(file, from, to) {
@@ -543,6 +548,9 @@ function runFeatures(a) {
   const window = [];
   const out = a.out ? fs.openSync(a.out, 'w') : null;
   const bin = a.bin ? fs.openSync(a.bin, 'w') : null;
+  // --dist: 3 連単の確率の全体（アプリの buildTrifectaProbDist。120 組 = TRIFECTA_ORDER の順）。買い方の比べ (scripts/bet_compare.py) が使う
+  const dist = a.dist ? fs.openSync(a.dist, 'w') : null;
+  const distBuf = new Float32Array(TRIFECTA_ORDER.length);
   const NB = ctx.L2_NB;
   const formQueue = [];
   const binBuf = new Float32Array(6 * NB);
@@ -599,6 +607,11 @@ function runFeatures(a) {
         bases.forEach((bs, i) => { if (i < 6) binBuf.set(bs.x, i * NB); });
         fs.writeSync(bin, Buffer.from(binBuf.buffer, binBuf.byteOffset, binBuf.byteLength));
       }
+      if (dist != null) {
+        const dd = ctx.buildTrifectaProbDist(bets.marks) || {};
+        TRIFECTA_ORDER.forEach((k, q) => { distBuf[q] = dd[k] || 0; }); // 出ない艇を含む組は 0
+        fs.writeSync(dist, Buffer.from(distBuf.buffer, distBuf.byteOffset, distBuf.byteLength));
+      }
       const row = {
         d: ymd, s: sid, r: rno, b: order, win: fin[0].racer_boat_number, m: bases.length ? bases[0].mode : 0,
         fc: bases.map((bs) => bs.course), fo: bets.formOk ? 1 : 0,
@@ -628,6 +641,7 @@ function runFeatures(a) {
   }
   if (out != null) fs.closeSync(out);
   if (bin != null) fs.closeSync(bin);
+  if (dist != null) fs.closeSync(dist);
   if (a.formOut) fs.writeFileSync(a.formOut, JSON.stringify(FU.formSerialize(ctx.formDB)));
   return { days, races, rows, features: Array.from(ctx.FEATURE_PIPELINE).map((f) => f.name), courseWinRate: [1, 2, 3, 4, 5, 6].map((c) => ctx.COURSE_WIN_RATE[c]) };
 }
@@ -652,6 +666,7 @@ function parseArgs(argv) {
     else if (t === '--form-out') a.formOut = argv[++i];
     else if (t === '--form-lag') a.formLag = +argv[++i];
     else if (t === '--bin') a.bin = argv[++i];
+    else if (t === '--dist') a.dist = argv[++i];
     else if (t === '--no-order') a.noOrder = true;
     else if (t === '--bet-method') a.betMethod = argv[++i];
     else if (t === '--save') a.save = argv[++i];
@@ -738,7 +753,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 }
 
 export {
-  COURSE_WIN_RATE, FIT_L2, BET_METHODS, STADIUM_WINDOW_DAYS, RECENT_KEEP,
+  COURSE_WIN_RATE, FIT_L2, BET_METHODS, STADIUM_WINDOW_DAYS, RECENT_KEEP, TRIFECTA_ORDER,
   evalRows, isOrderModel, emitWeightsModule, eachLine, readModelRows, dayNumber, recencyWeights, stageData, refitTables, blockWeights, runFitModel,
   datesInRange, mergeHandbook, stadiumCountsOfDay, stadiumDbFromWindow, pushRecentResults, runFeatures, parseArgs, main,
 };
