@@ -383,6 +383,32 @@ t('--bin: 特徴量を Float32 のファイルに書く（記録と同じ順・1
   assert.ok(worst < 1e-4, '記録の特徴量との差 ' + worst);
   assert.deepStrictEqual(r.rows.map((row) => [row.d, row.r, row.p]), RUN.rows.map((row) => [row.d, row.r, row.p]));
 });
+t('--dist: 3 連単 120 組の確率を書く（記録と同じ順・合計 1・1 着の確率と一致・アプリの買い目は上位の組）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fit-l2-dist-'));
+  const file = path.join(dir, 'x.dist.f32');
+  const r = features({ dist: file });
+  assert.strictEqual(tool.TRIFECTA_ORDER.length, 120);
+  assert.strictEqual(tool.TRIFECTA_ORDER[0], '1-2-3');
+  assert.strictEqual(new Set(tool.TRIFECTA_ORDER).size, 120);
+  const buf = fs.readFileSync(file);
+  assert.strictEqual(buf.length, r.rows.length * 120 * 4);
+  const x = new Float32Array(buf.buffer, buf.byteOffset, r.rows.length * 120);
+  r.rows.forEach((row, i) => {
+    const P = Array.from(x.subarray(i * 120, (i + 1) * 120));
+    near(P.reduce((a, v) => a + v, 0), 1, 'レース ' + i + ' の合計', 1e-4);
+    row.b.forEach((bn, k) => {
+      const w = tool.TRIFECTA_ORDER.reduce((a, key, q) => a + (key.split('-')[0] === String(bn) ? P[q] : 0), 0);
+      near(w, row.p[k], 'レース ' + i + ' の ' + bn + ' 号艇の 1 着', 2e-4);
+    });
+    // アプリの 3 連単の買い目（確率順）に結果がある時、その組は確率の上位 ntri 組の中にある
+    if (row.tri >= 0) {
+      const key = row.o3.join('-');
+      const rank = P.filter((v) => v > P[tool.TRIFECTA_ORDER.indexOf(key)] + 1e-6).length;
+      assert.ok(rank < row.ntri, 'レース ' + i + ' の ' + key + ' が上位 ' + row.ntri + ' 組に無い（' + rank + ' 位）');
+    }
+  });
+  assert.strictEqual(tool.parseArgs(['features', '--dist', 'd.f32']).dist, 'd.f32');
+});
 t('重みを差し替えると、確率は変わるが特徴量は変わらない', () => {
   const alt = features({ weights: new Array(DIM).fill(0) });
   assert.deepStrictEqual(alt.rows.map((r) => r.f), RUN.rows.map((r) => r.f));

@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>買い方の比べ（検証用）| BoatRace Oracle</title>
+    <!-- 裏ページ（2026-12-15）: アプリのナビからは辿れない検証用のページ。データは data/lab/bet_compare.json
+     （scripts/bet_compare.py）。CSP は index.html と同じ考え方（スクリプトは自オリジンのファイルだけ）。 -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="
+  default-src 'self';
+  connect-src 'self';
+  script-src 'self';
+  style-src 'self' 'unsafe-inline';
+  img-src 'self' data:;
+  object-src 'none';
+  base-uri 'self';
+  form-action 'self';
+  upgrade-insecure-requests;"
+    />
+    <meta http-equiv="Referrer-Policy" content="strict-origin-when-cross-origin" />
+    <meta http-equiv="X-Content-Type-Options" content="nosniff" />
+    <link rel="icon" type="image/png" href="icon-192.png" />
+    <style>
+      :root {
+        --bg: #f5f5f5;
+        --card: #fff;
+        --head: #1a3a5c;
+        --text: #333;
+        --sub: #595959;
+        --border: #e0e0e0;
+        --accent: #1976d2;
+        --plus: #2e7d32;
+        --minus: #c62828;
+        --mid: #a56a00;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', Meiryo,
+          sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        padding: 0 env(safe-area-inset-right) 40px env(safe-area-inset-left);
+        -webkit-tap-highlight-color: transparent;
+      }
+      header {
+        background: var(--head);
+        color: #fff;
+        padding: 12px 16px;
+        padding-top: calc(12px + env(safe-area-inset-top));
+        position: sticky;
+        top: 0;
+        z-index: 5;
+      }
+      header h1 {
+        font-size: 16px;
+        line-height: 22px;
+      }
+      header a {
+        color: #fff;
+        font-size: 12px;
+        line-height: 18px;
+      }
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 12px;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 12px;
+        margin-bottom: 12px;
+      }
+      .card h2 {
+        font-size: 14px;
+        line-height: 20px;
+        margin-bottom: 8px;
+      }
+      .meta,
+      .sub,
+      #status {
+        font-size: 12px;
+        line-height: 18px;
+        color: var(--sub);
+      }
+      .filters {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .filters label {
+        font-size: 12px;
+        line-height: 18px;
+        color: var(--sub);
+        display: block;
+      }
+      .filters select {
+        width: 100%;
+        font-size: 15px;
+        line-height: 20px;
+        padding: 6px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: #fff;
+        color: var(--text);
+      }
+      .types {
+        grid-column: 1 / -1;
+        display: flex;
+        gap: 14px;
+        font-size: 14px;
+        line-height: 20px;
+        align-items: center;
+      }
+      .types input {
+        width: 18px;
+        height: 18px;
+        vertical-align: middle;
+        margin-right: 4px;
+      }
+      #summary {
+        font-size: 13px;
+        line-height: 18px;
+        font-weight: 600;
+        margin-bottom: 6px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+        line-height: 18px;
+      }
+      th {
+        font-size: 11px;
+        line-height: 16px;
+        color: var(--sub);
+        font-weight: 500;
+        text-align: right;
+        padding: 4px;
+        border-bottom: 1px solid var(--border);
+      }
+      th:first-child {
+        text-align: left;
+      }
+      td {
+        padding: 6px 4px;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+      td.num {
+        text-align: right;
+        white-space: nowrap;
+      }
+      tr.row {
+        cursor: pointer;
+      }
+      tr.sel {
+        background: #e3f2fd;
+      }
+      .tag {
+        font-size: 10px;
+        line-height: 14px;
+        color: var(--mid);
+      }
+      .roi div:first-child {
+        font-weight: 700;
+      }
+      .ci {
+        font-size: 10px;
+        line-height: 14px;
+        color: var(--sub);
+      }
+      .plus {
+        color: var(--plus);
+      }
+      .minus {
+        color: var(--minus);
+      }
+      .mid {
+        color: var(--mid);
+      }
+      svg text {
+        font-size: 10px;
+        fill: var(--text);
+      }
+      svg .axis {
+        fill: var(--sub);
+      }
+      svg .bar {
+        fill: #90a4ae;
+        cursor: pointer;
+      }
+      svg .bar.plus {
+        fill: #66bb6a;
+      }
+      svg .bar.sel {
+        fill: var(--accent);
+      }
+      svg .blabel {
+        pointer-events: none;
+      }
+      svg .err {
+        stroke: #37474f;
+        stroke-width: 1;
+      }
+      svg .ref {
+        stroke: #bdbdbd;
+        stroke-dasharray: 3 3;
+      }
+      svg .ref1 {
+        stroke: var(--minus);
+        stroke-width: 1;
+      }
+      svg .line {
+        fill: none;
+        stroke: var(--accent);
+        stroke-width: 1.5;
+      }
+      svg .dot {
+        fill: var(--accent);
+      }
+      svg .dot.plus {
+        fill: var(--plus);
+      }
+      #detail h3 {
+        font-size: 14px;
+        line-height: 20px;
+        margin-bottom: 6px;
+      }
+      dl.facts {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 2px 10px;
+        font-size: 13px;
+        line-height: 18px;
+        margin-bottom: 8px;
+      }
+      dl.facts dt {
+        color: var(--sub);
+      }
+      .notes {
+        font-size: 13px;
+        line-height: 20px;
+      }
+      .notes li {
+        margin-left: 18px;
+        margin-bottom: 4px;
+      }
+      #note {
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>買い方の比べ（検証用）</h1>
+      <a href="./">← アプリに戻る</a>
+    </header>
+    <main>
+      <div class="card">
+        <div class="meta" id="meta"></div>
+        <div id="status"></div>
+        <div class="filters">
+          <div>
+            <label for="fFrom">期間（から）</label
+            ><select id="fFrom"></select>
+          </div>
+          <div>
+            <label for="fTo">期間（まで）</label
+            ><select id="fTo"></select>
+          </div>
+          <div>
+            <label for="fStadium">場</label
+            ><select id="fStadium">
+              <option value="0">全場</option>
+            </select>
+          </div>
+          <div>
+            <label for="fGroup">券種</label
+            ><select id="fGroup">
+              <option value="">全部</option>
+            </select>
+          </div>
+          <div>
+            <label for="fSort">並び</label
+            ><select id="fSort">
+              <option value="roi">回収率の高い順</option>
+              <option value="hit">的中率の高い順</option>
+              <option value="order">券種の順</option>
+            </select>
+          </div>
+          <div class="types">
+            <label><input type="checkbox" id="ty_honmei" checked />本命</label>
+            <label><input type="checkbox" id="ty_middle" checked />混戦</label>
+            <label><input type="checkbox" id="ty_ana" checked />穴</label>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div id="summary"></div>
+        <table>
+          <thead>
+            <tr>
+              <th>買い方（行を押すと詳しく）</th>
+              <th>的中率</th>
+              <th>回収率<br />（95% の目安）</th>
+              <th>点数</th>
+            </tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="card" id="detail" hidden></div>
+
+      <div class="card">
+        <h2>回収率のグラフ（赤い線 = 1.0、点線 = 0.75。横線は 95% の目安）</h2>
+        <div id="chart"></div>
+      </div>
+
+      <div class="card" id="preclose" hidden>
+        <h2>締切前のオッズで確かめた分</h2>
+        <div class="sub" id="preNote"></div>
+        <table>
+          <thead>
+            <tr>
+              <th>買い方</th>
+              <th>レース</th>
+              <th>的中率</th>
+              <th>回収率</th>
+            </tr>
+          </thead>
+          <tbody id="preBody"></tbody>
+        </table>
+      </div>
+
+      <div class="card notes">
+        <h2>見方と注意</h2>
+        <ul>
+          <li>1 点 100 円で、表のどの買い方も同じレースを買ったとして数えています。返還（欠場）は数えていません。</li>
+          <li>
+            回収率 = 払戻 ÷ 賭け金。1.0 を超えればプラスです。舟券は控除があるので、でたらめに買うと 0.75
+            前後になります。
+          </li>
+          <li>
+            「95% の目安」は、レースごとの当たり外れのばらつきから出した幅です。幅が 1.0
+            をまたぐ時は、プラスとは言えません。条件を絞るほど幅は広がります。
+          </li>
+          <li>
+            「締切後の確定オッズで選択」と出る買い方（人気順・期待値）は、締切後に決まった最終のオッズで選んでいます。実際に買う時に見えるのは締切前のオッズなので、特に期待値の買い方は、実際より良く出ます。
+          </li>
+          <li>◎○▲△ は、アプリの 1 着の確率の高い順です。「本命・混戦・穴」はアプリのレースの判定です。</li>
+        </ul>
+        <p class="sub" id="note"></p>
+      </div>
+    </main>
+    <script src="assets/lab.js" defer></script>
+  </body>
+</html>
