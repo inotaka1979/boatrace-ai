@@ -70,6 +70,19 @@ class PicksTest(unittest.TestCase):
         self.odds["tri"][:] = np.nan
         self.assertEqual(bc.picks(0, self.P, self.odds)["T_ev10"], [])
 
+    def test_allocate(self):
+        # 1 組に最低 1 口、残りを確率に比例（端数は小数部の大きい順）。足りない時は確率の高い順に 1 口ずつ
+        self.assertEqual(bc.allocate([0.5, 0.3, 0.2], 10), [5, 3, 2])
+        self.assertEqual(bc.allocate([0.1, 0.5, 0.4], 2), [0, 1, 1])
+        self.assertEqual(bc.allocate([0.3, 0.3], 0), [0, 0])
+        o = bc.picks(0, self.P, self.odds)
+        for b in bc.ALLOC_IDS:
+            ixs, units = o[b + "_a"]
+            self.assertEqual(ixs, o[b], b)
+            self.assertEqual(sum(units), bc.ALLOC_BUDGET // 100, b)
+            self.assertTrue(all(u >= 1 for u in units), b)
+            self.assertLess(len(ixs), bc.ALLOC_BUDGET // 100, b + " は 10 点未満の買い方だけ")
+
     def test_derived_probs_sum_to_one(self):
         for M in (bc.M_WIN, bc.M_EX, bc.M_QU, bc.M_TRIO):
             self.assertAlmostEqual(float((self.P @ M).sum()), 1.0, places=9)

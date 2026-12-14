@@ -89,6 +89,13 @@ STRATEGIES = [
     ('R_box4', 'trio', '3連複 上位4艇ボックス 4点', '3連複', False),
     ('R_ev12', 'trio', '3連複 期待値1.2以上を全部', '3連複', True),
 ]
+# 2026-12-15: 「1 レース 1000 円を確率に比例して割り振る」買い方（id = 元の id + '_a'）。元の買い方の組に、
+#   最低 100 円 + 残りを確率に比例（allocate）。組が 10 未満の買い方だけ（10 点以上だと 100 円ずつで割り振りにならない）。
+#   アプリのレース詳細（src/reporting/lab_picks.js の labAllocate）と同じ割り振り。
+ALLOC_BUDGET = 1000
+ALLOC_IDS = ['W_top2', 'X_p3', 'X_p5', 'X_p8', 'X_box3', 'Q_p3', 'Q_p5', 'T_p5', 'T_f6', 'T_box3', 'R_p3', 'R_p5']
+_BASE = {s[0]: s for s in STRATEGIES}
+STRATEGIES = STRATEGIES + [(b + '_a', _BASE[b][1], _BASE[b][2] + ' 1000円を確率に比例', _BASE[b][3], False) for b in ALLOC_IDS]
 TYPES = ['honmei', 'middle', 'ana']  # レースの判定（本命 / 混戦 / 穴）
 MIX_A = 0.4  # 予想と人気を混ぜる時の、予想の重み（予想^a × (1/オッズ)^(1-a) の順。12-14 の調べで、選ぶ用の期間で決めた値）
 
@@ -135,7 +142,42 @@ def picks(sid, P, odds):
     o['T_ev12'] = ev(P, ot, 1.2)
     o['T_ev15'] = ev(P, ot, 1.5)
     o['R_ev12'] = ev(trio, oc, 1.2)
+    # 金額を割り振る買い方（元の買い方の組 + 口数）
+    probs = {'win': win, 'ex': ex, 'qu': qu, 'tri': P, 'trio': trio}
+    kinds = {s[0]: s[1] for s in STRATEGIES}
+    for b in ALLOC_IDS:
+        ixs = o[b]
+        o[b + '_a'] = (ixs, allocate([probs[kinds[b]][i] for i in ixs], ALLOC_BUDGET // 100))
     return o
+
+
+def allocate(probs, units):
+    """100 円の口数を組に割り振る。1 組に最低 1 口、残りを確率に比例（端数は小数部の大きい順、同じなら前の組）。
+    口数が組の数以下なら、確率の高い順に 1 口ずつ（残りは 0 口）。src/reporting/lab_picks.js の labAllocate と同じ。"""
+    p = [float(x) for x in probs]
+    n = len(p)
+    out = [0] * n
+    units = int(units)
+    if n == 0 or units <= 0:
+        return out
+    if units <= n:
+        for i in sorted(range(n), key=lambda i: -p[i])[:units]:
+            out[i] = 1
+        return out
+    rest = units - n
+    tot = 0.0
+    for x in p:
+        tot += x if x > 0 else 0.0
+    share = [(rest * (x if x > 0 else 0.0)) / tot if tot > 0 else rest / n for x in p]
+    used = 0
+    for i, x in enumerate(share):
+        f = math.floor(x + 1e-9)
+        out[i] = 1 + f
+        used += f
+    frac = [x - math.floor(x + 1e-9) for x in share]
+    for i in sorted(range(n), key=lambda i: -frac[i])[:rest - used]:
+        out[i] += 1
+    return out
 
 
 def winners(res):
@@ -312,11 +354,16 @@ def run(a):
         dy = daily.setdefault(r['d'], np.zeros((S, 2), np.int64))
         for j, sid in enumerate(sids):
             ixs = pk.get(sid) or []
-            n = len(ixs)
+            w = win[kinds[sid]]
+            if isinstance(ixs, tuple):  # 金額を割り振る買い方: 点数の代わりに 100 円の口数、払戻は口数倍
+                ixs, units = ixs
+                n = sum(units)
+                pay = sum(w.get(i, 0) * u for i, u in zip(ixs, units))
+            else:
+                n = len(ixs)
+                pay = sum(w.get(i, 0) for i in ixs)
             if n == 0:
                 continue
-            w = win[kinds[sid]]
-            pay = sum(w.get(i, 0) for i in ixs)
             c[j, 0] += 1
             c[j, 1] += n
             c[j, 2] += 1 if pay > 0 else 0
@@ -360,7 +407,8 @@ def run(a):
         'from': days[0] if days else None, 'to': days[-1] if days else None, 'races': seen,
         'note': a.note or '',
         'stake': 100,
-        'strategies': [{'id': s[0], 'kind': s[1], 'label': s[2], 'group': s[3], 'odds': s[4]} for s in STRATEGIES],
+        'strategies': [dict({'id': s[0], 'kind': s[1], 'label': s[2], 'group': s[3], 'odds': s[4]},
+                            **({'budget': ALLOC_BUDGET} if s[0].endswith('_a') else {})) for s in STRATEGIES],
         'types': TYPES, 'stadiums': stadiums, 'months': months,
         # rows: [場の番号, 月の番号, 判定の番号, 買い方ごとの [買ったレース, 点数, 的中レース, 払戻, 払戻²÷1万(, 点数², 払戻×点数)]]
         'rows': rows,

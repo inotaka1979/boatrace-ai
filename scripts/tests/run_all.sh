@@ -407,6 +407,9 @@ step "Bet comparison lab page (assets/lab.js)" \
 #   買い方の比べの買い目・払戻の読み方（scripts/bet_compare.py。numpy が無ければ飛ばす）
 step "Bet comparison picks / payouts (scripts/bet_compare.py)" \
      "python3 -m unittest scripts.tests.test_bet_compare -v"
+#   裏ページで選んだ買い方をレース詳細に出す（src/reporting/lab_picks.js。組の選び方と金額の割り振りが bet_compare.py と同じ）
+step "Lab picks in race detail (src/reporting/lab_picks.js)" \
+     "node scripts/tests/test_lab_picks.js"
 #   当てはめの解き方（scripts/clogit_bc.mjs: L-BFGS・コースごとの重み・まれな印は重み 0）
 step "Conditional logit with per-course weights (scripts/clogit_bc.mjs)" \
      "node scripts/tests/test_clogit_bc.mjs"
