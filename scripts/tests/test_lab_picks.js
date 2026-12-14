@@ -291,20 +291,35 @@ t('裏ページの保存の形（assets/lab.js の labPicksValue）', () => {
   assert.ok(js.includes("'boatrace_lab_picks'") && SRC.includes("'boatrace_lab_picks'"), '同じキー');
 });
 
-t('ビルドに組み込まれている（レース詳細の chunk）', () => {
+t('ビルドに組み込まれている（app-rest。予想を残す時にも使う）', () => {
   const bets = fs.readFileSync(path.join(ROOT, 'src', 'reporting', 'race_detail_bets.js'), 'utf8');
   assert.ok(/_renderLabPicks\(activePred \|\| progPred, raceOdds\)/.test(bets), 'race_detail_bets.js から呼ぶ');
   const b = fs.readFileSync(path.join(ROOT, 'build', 'build.mjs'), 'utf8');
   assert.ok(/marker: 'REPORTING_LAB_PICKS', src: 'reporting\/lab_picks\.js'/.test(b), 'build.mjs');
   const sp = fs.readFileSync(path.join(ROOT, 'scripts', 'split_app.py'), 'utf8');
-  assert.strictEqual((sp.match(/'REPORTING_LAB_PICKS'/g) || []).length, 2, 'split_app.py (rest only + detail)');
+  assert.strictEqual(
+    (sp.match(/'REPORTING_LAB_PICKS'/g) || []).length,
+    1,
+    'split_app.py (rest only。detail chunk ではない)'
+  );
   const app = fs.readFileSync(path.join(ROOT, 'assets', 'app.js'), 'utf8');
   assert.ok(
     app.includes('/* BUILD:REPORTING_LAB_PICKS:START */') && app.includes('function _renderLabPicks('),
     'app.js'
   );
+  const rest = fs.readFileSync(path.join(ROOT, 'assets', 'app-rest.js'), 'utf8');
+  assert.ok(rest.includes('function _renderLabPicks(') && rest.includes('function _labBetsFor('), 'app-rest.js');
   const det = fs.readFileSync(path.join(ROOT, 'assets', 'app-rest-detail.js'), 'utf8');
-  assert.ok(det.includes('function _renderLabPicks('), 'app-rest-detail.js');
+  assert.ok(!det.includes('function _renderLabPicks('), 'app-rest-detail.js には置かない（二重定義しない）');
+});
+
+t('組の書き方を払戻の形にそろえる（_labNormCombo）', () => {
+  const ctx = load();
+  assert.strictEqual(ctx._labNormCombo('win', '3'), '3');
+  assert.strictEqual(ctx._labNormCombo('ex', '2-1'), '2-1');
+  assert.strictEqual(ctx._labNormCombo('qu', '3=1'), '1=3');
+  assert.strictEqual(ctx._labNormCombo('tri', '3-1-2'), '3-1-2');
+  assert.strictEqual(ctx._labNormCombo('trio', '3=1=2'), '1=2=3');
 });
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');

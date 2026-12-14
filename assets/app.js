@@ -13012,7 +13012,7 @@ async function _lockDeadlinePredictionsImpl(){
     var sid = parseInt(x.c.sid), rn = parseInt(x.c.rn), k = sid + '-' + rn;
     if(!still[k]) return;                                        // 待つ間に記録された・結果が集計に入った
     var e = _pickHistoryEntry(history, today, sid, rn);
-    var nf = _predFields(x.pred);
+    var nf = _predFields(x.pred, sid, rn);
     if(!e){
       e = { date: today, stadium: sid, race: rn, actual: null, trifecta_hit: false, exacta_hit: false, quinella_hit: false, ana_hit: false };
       history.push(e);
@@ -13146,7 +13146,7 @@ function _snapshotFromEntry(e){
              restored: true };
   }catch(_){ return null; }
 }
-function _predFields(pred){
+function _predFields(pred, sid, rn){
   // 2026-11-29: 欠場の艇（pred.absent）の確率は 0 で残す。予想は出走する艇だけで作るので marks に欠場の艇は無い。
   //   それまでの「marks に無い艇は 1/6」のままだと、出走しない艇に 17% の確率が付き、校正前の確率 (raw_probs) は
   //   「1 艇でも欠けたら無し」でレースごと捨てられる。0 の艇は、校正の当てはめも検証の集計も数えない（0 < p < 1 だけを使う）。
@@ -13184,7 +13184,9 @@ function _predFields(pred){
     // B14 (2026-05-17): 🔥穴予想 (高EV chip) を履歴追跡。
     ana_bets: Array.isArray(pred.ana) ? pred.ana.slice() : [],
     raceType: pred.raceType,
-    pred_snapshot: _buildPredSnapshot(pred)
+    pred_snapshot: _buildPredSnapshot(pred),
+    // 2026-12-15: 裏ページで選んだ買い方の組と金額（選びが無ければ null。lab_picks.js。結果で _labJudge が判定）
+    lab_bets: typeof _labBetsFor === 'function' ? _labBetsFor(pred, sid, rn) : null
   };
 }
 // batch (任意): {history: 配列, dirty: bool}。渡すと localStorage を読み書きせず、その配列を
@@ -13240,12 +13242,13 @@ function savePrediction(date,sid,rn,pred,result,batch){
       }
       if(existing.actual && existing.actual.length > 0) return;
       if(!pred || _isRaceClosedNow(sid, rn)) return;
-      var nf = _predFields(pred);
+      var nf = _predFields(pred, sid, rn);
       // 2026-12-08: 予想に使った展示の艇数（締切の後に展示込みで作り直すかの判断に使う。_lockDeadlinePredictions）
       var pvN = _pvExhibitionCount(sid, rn);
       // 無変化（🔥穴の組も比べる。穴だけが変わった時に保存しないと、締切の時に出ていた穴の組と記録がずれる）
       if(existing.pred_snapshot && JSON.stringify(existing.pred_snapshot)===JSON.stringify(nf.pred_snapshot) &&
-         JSON.stringify(existing.ana_bets||[])===JSON.stringify(nf.ana_bets)){
+         JSON.stringify(existing.ana_bets||[])===JSON.stringify(nf.ana_bets) &&
+         JSON.stringify(existing.lab_bets||null)===JSON.stringify(nf.lab_bets||null)){
         if(existing.pv !== pvN){ existing.pv = pvN; _commit(); }
         return;
       }
@@ -13255,7 +13258,7 @@ function savePrediction(date,sid,rn,pred,result,batch){
       return;
     }
     if(!pred) return;
-    var entry = _predFields(pred);
+    var entry = _predFields(pred, sid, rn);
     entry.date=date; entry.stadium=sid; entry.race=rn;
     entry.pv = _pvExhibitionCount(sid, rn);
     // FIX (2026-08-11): 結果が既に出ている時点で初めて生成された予想は「事後予想」。
@@ -13323,7 +13326,36 @@ function _raceOutcome(result){
   seqs(3).forEach(function(c){ tri[c] = p3[c] || 0; });
   seqs(2).forEach(function(c){ exa[c] = p2[c] || 0; });
   var actual = fin.map(function(r){ return r.racer_boat_number; });
-  return { actual: actual, tri: tri, exa: exa, sig: actual.join(',') + '|' + JSON.stringify(tri) + '|' + JSON.stringify(exa) };
+  // 2026-12-15: 単勝・2連複・3連複の払戻（裏ページで選んだ買い方の判定 _labJudge 用）。組は lab_picks.js の _labNormCombo と同じ形
+  var nz = function(list, srt){
+    var m = {};
+    (Array.isArray(list) ? list : []).forEach(function(x){
+      var d = String(x && x.combination != null ? x.combination : '').match(/[1-6]/g);
+      if(!d) return;
+      var c = srt ? d.sort().join('=') : d.join('-');
+      m[c] = (m[c] || 0) + (Number(x.payout || x.amount || 0) || 0);
+    });
+    return m;
+  };
+  var oth = { win: nz(rf.win), qu: nz(rf.quinella, 1), trio: nz(rf.trio, 1) };
+  return { actual: actual, tri: tri, exa: exa, oth: oth,
+           sig: actual.join(',') + '|' + JSON.stringify(tri) + '|' + JSON.stringify(exa) + '|' + JSON.stringify(oth) };
+}
+// 2026-12-15: 裏ページで選んだ買い方 (e.lab_bets = {id: {k: 券種, t: [[組, 円], …]}}) の判定。{id: [投資, 払戻, 的中 1/0]}。
+//   払戻はその組に賭けた額に比例（100 円あたりの払戻 × 円 / 100）。その券種の払戻がまだ無い買い方は入れない（届いたら sig が変わる）
+function _labJudge(lb, out){
+  var r = {};
+  Object.keys(lb || {}).forEach(function(id){
+    var b = lb[id], m = b && (b.k === 'tri' ? out.tri : b.k === 'ex' ? out.exa : out.oth && out.oth[b.k]);
+    if(!m || !Object.keys(m).length || !Array.isArray(b.t)) return;
+    var inv = 0, pay = 0, hit = 0;
+    b.t.forEach(function(t){
+      inv += t[1];
+      if(Object.prototype.hasOwnProperty.call(m, t[0])){ hit = 1; pay += Math.round((m[t[0]] || 0) * t[1] / 100); }
+    });
+    r[id] = [inv, pay, hit];
+  });
+  return r;
 }
 // 買い目 (組の配列) が当たりか。同着で 2 つの組を買っていれば、払戻は両方の和
 function _betsHit(bets, map){
@@ -13343,6 +13375,7 @@ function _judgeEntry(e, out){
   if(t.hit && t.pay) e.payout3 = t.pay;
   if(x.hit && x.pay) e.payout2 = x.pay;
   if(a.hit && a.pay) e.ana_payout = a.pay;
+  if(e.lab_bets) e.lab_res = _labJudge(e.lab_bets, out); else delete e.lab_res;
   e.res_sig = out.sig;
 }
 function _attachActual(e, result){
@@ -18734,20 +18767,52 @@ async function _loadNextOpen(){
     });
     return { rows, total };
   }
-  function _renderLabPicks(pred, raceOdds) {
+  function _labPlanFor(pred, raceOdds) {
     var sel = labLoadPicks();
-    if (!sel || !pred || !Array.isArray(pred.marks) || typeof buildTrifectaProbDist !== "function") return "";
+    if (!sel || !pred || !Array.isArray(pred.marks) || typeof buildTrifectaProbDist !== "function") return null;
     var dist;
     try {
       dist = buildTrifectaProbDist(pred.marks);
     } catch (_) {
-      return "";
+      return null;
     }
     var age = raceOdds && typeof _raceOddsAgeMin === "function" ? _raceOddsAgeMin(raceOdds) : null;
     var limit = typeof ODDS_STALE_EV_MIN !== "undefined" ? ODDS_STALE_EV_MIN : 10;
     var fresh = raceOdds && age != null && age <= limit ? raceOdds : null;
-    var picks = labPicks(dist, fresh);
-    var plan = labPlan(sel.ids, picks, sel.budget);
+    var plan = labPlan(sel.ids, labPicks(dist, fresh), sel.budget);
+    plan.sel = sel;
+    return plan;
+  }
+  function _labNormCombo(kind, combo) {
+    var d = String(combo).match(/[1-6]/g) || [];
+    if (kind === "qu" || kind === "trio") return d.sort().join("=");
+    return d.join("-");
+  }
+  function _labBetsFor(pred, sid, rn) {
+    var odds = typeof getOddsForRace === "function" ? getOddsForRace(sid, rn) : null;
+    var plan = _labPlanFor(pred, odds);
+    if (!plan) return null;
+    var out = {}, n = 0;
+    plan.rows.forEach(function(r) {
+      if (!r.tickets.length) return;
+      out[r.s.id] = {
+        k: r.s.kind,
+        t: r.tickets.map(function(t) {
+          return [_labNormCombo(r.s.kind, t.combo), t.yen];
+        })
+      };
+      n++;
+    });
+    return n ? out : null;
+  }
+  function labStrategyLabel(id) {
+    var s = _labStrategy(id);
+    return s ? s.label : String(id);
+  }
+  function _renderLabPicks(pred, raceOdds) {
+    var plan = _labPlanFor(pred, raceOdds);
+    if (!plan) return "";
+    var sel = plan.sel;
     if (!plan.rows.length) return "";
     var esc = typeof escText === "function" ? escText : function(x) {
       return String(x).replace(/[&<>"']/g, "");
@@ -18764,13 +18829,16 @@ async function _loadNextOpen(){
       }
       if (r.note) h += '<div style="font-size:11px;color:var(--text-dim)">' + esc(r.note) + "</div>";
     });
-    h += '<div style="font-size:11px;color:var(--text-dim);margin-top:6px">\u5408\u8A08 \xA5' + plan.total.toLocaleString() + "\u3002\u3069\u308C\u3082\u904E\u53BB\u306E\u691C\u8A3C\u3067\u56DE\u53CE\u7387\u306F 1 \u672A\u6E80\u3067\u3059\uFF08\u88CF\u30DA\u30FC\u30B8\u306E\u8868\uFF09\u3002\u53C2\u8003\u3068\u3057\u3066\u304A\u4F7F\u3044\u304F\u3060\u3055\u3044\u3002</div></div>";
+    h += '<div style="font-size:11px;color:var(--text-dim);margin-top:6px">\u5408\u8A08 \xA5' + plan.total.toLocaleString() + "\u3002\u7D50\u679C\u304C\u51FA\u305F\u3089\u6210\u7E3E\u30BF\u30D6\u3067\u6570\u3048\u307E\u3059\u3002\u3069\u308C\u3082\u904E\u53BB\u306E\u691C\u8A3C\u3067\u56DE\u53CE\u7387\u306F 1 \u672A\u6E80\u3067\u3059\uFF08\u88CF\u30DA\u30FC\u30B8\u306E\u8868\uFF09\u3002\u53C2\u8003\u3068\u3057\u3066\u304A\u4F7F\u3044\u304F\u3060\u3055\u3044\u3002</div></div>";
     return h;
   }
   globalThis._renderLabPicks = _renderLabPicks;
   globalThis.labPicks = labPicks;
   globalThis.labAllocate = labAllocate;
   globalThis.labPlan = labPlan;
+  globalThis._labBetsFor = _labBetsFor;
+  globalThis._labNormCombo = _labNormCombo;
+  globalThis.labStrategyLabel = labStrategyLabel;
 })();
 
 /* BUILD:REPORTING_LAB_PICKS:END */
@@ -20149,6 +20217,7 @@ function _rateColor(rate){
     var net = totPay - totInv;
     recHtml += '<tr style="background:#F8F8F8;font-weight:700"><td>\u5408\u8A08</td><td>' + (s.tri.hits + s.exa.hits + anaHits) + "</td><td>\xA5" + totInv.toLocaleString() + "</td><td>\xA5" + totPay.toLocaleString() + '<br><span style="font-size:11px;color:' + (net >= 0 ? "var(--success)" : "var(--danger)") + '">(' + (net >= 0 ? "+" : "") + "\xA5" + net.toLocaleString() + ')</span></td><td class="' + _rateColor(totRate) + '">' + totRate + "%</td></tr>";
     recHtml += "</tbody></table></div>";
+    recHtml += _labStatsHtml();
     recHtml += '<div class="card" class="p-overflow-hidden">';
     recHtml += '<div class="card-header-row">\u672C\u65E5 \u30EC\u30FC\u30B9\u30BF\u30A4\u30D7\u5225 (3\u9023\u5358)</div>';
     recHtml += '<table class="recovery-table">';
@@ -20271,7 +20340,78 @@ function _rateColor(rate){
       }
     });
   }
+  function _labStatsHtml(history, today) {
+    if (!history) history = typeof safeParse === "function" ? safeParse("boatrace_history", []) : [];
+    if (!today) today = typeof todayStr === "function" ? todayStr() : "";
+    var hasSel = false;
+    try {
+      hasSel = !!(typeof localStorage !== "undefined" && localStorage.getItem("boatrace_lab_picks"));
+    } catch (_) {
+    }
+    var day = {}, all = {}, order = [], days = {};
+    var add = function(box, id, v) {
+      var a = box[id] || (box[id] = { races: 0, hits: 0, inv: 0, pay: 0 });
+      a.races++;
+      a.hits += v[2] ? 1 : 0;
+      a.inv += +v[0] || 0;
+      a.pay += +v[1] || 0;
+    };
+    (Array.isArray(history) ? history : []).forEach(function(h2) {
+      if (!h2 || !h2.lab_res || !h2.actual || !h2.actual.length) return;
+      var any = false;
+      Object.keys(h2.lab_res).forEach(function(id) {
+        var v = h2.lab_res[id];
+        if (!Array.isArray(v)) return;
+        if (order.indexOf(id) < 0) order.push(id);
+        add(all, id, v);
+        if (h2.date === today) add(day, id, v);
+        any = true;
+      });
+      if (any) days[h2.date] = 1;
+    });
+    if (!order.length && !hasSel) return "";
+    var label = function(id) {
+      var t = typeof labStrategyLabel === "function" ? labStrategyLabel(id) : id;
+      return typeof escText === "function" ? escText(t) : String(t).replace(/[&<>"\']/g, "");
+    };
+    var rateCls = function(r) {
+      return typeof _rateColor === "function" ? _rateColor(r) : "";
+    };
+    var table = function(box) {
+      var ids = order.filter(function(id) {
+        return box[id];
+      });
+      var t = '<table class="recovery-table"><thead><tr><th>\u8CB7\u3044\u65B9</th><th>\u7684\u4E2D</th><th>\u6295\u8CC7</th><th>\u56DE\u53CE</th><th>\u56DE\u53CE\u7387</th></tr></thead><tbody>';
+      var tot = { hits: 0, inv: 0, pay: 0 };
+      ids.forEach(function(id) {
+        var a = box[id];
+        var r = a.inv > 0 ? Math.round(a.pay / a.inv * 100) : 0;
+        tot.hits += a.hits;
+        tot.inv += a.inv;
+        tot.pay += a.pay;
+        t += '<tr><td style="text-align:left"><b>' + label(id) + '</b><br><span style="font-size:11px;color:var(--text-dim)">' + a.races + "R</span></td><td>" + a.hits + " (" + Math.round(a.hits / a.races * 100) + "%)</td><td>\xA5" + a.inv.toLocaleString() + "</td><td>\xA5" + a.pay.toLocaleString() + '</td><td class="' + rateCls(r) + '">' + r + "%</td></tr>";
+      });
+      if (ids.length > 1) {
+        var tr = tot.inv > 0 ? Math.round(tot.pay / tot.inv * 100) : 0;
+        t += '<tr style="background:#F8F8F8;font-weight:700"><td>\u5408\u8A08</td><td>' + tot.hits + "</td><td>\xA5" + tot.inv.toLocaleString() + "</td><td>\xA5" + tot.pay.toLocaleString() + '</td><td class="' + rateCls(tr) + '">' + tr + "%</td></tr>";
+      }
+      return t + "</tbody></table>";
+    };
+    var nDays = Object.keys(days).length;
+    var h = '<div class="card p-overflow-hidden">';
+    h += '<div class="card-header-row">\u{1F9EA} \u672C\u65E5 \u88CF\u30DA\u30FC\u30B8\u3067\u9078\u3093\u3060\u8CB7\u3044\u65B9</div>';
+    if (Object.keys(day).length) h += table(day);
+    else
+      h += '<div style="font-size:12px;color:var(--text-dim);padding:8px">\u672C\u65E5\u306F\u307E\u3060\u6570\u3048\u305F\u30EC\u30FC\u30B9\u304C\u3042\u308A\u307E\u305B\u3093\u3002\u9078\u3093\u3060\u5F8C\u306B\u4E88\u60F3\u3092\u6B8B\u3057\u305F\u30EC\u30FC\u30B9\u3092\u3001\u7D50\u679C\u304C\u51FA\u305F\u3089\u6570\u3048\u307E\u3059\u3002</div>';
+    if (nDays > 1 || nDays === 1 && !days[today]) {
+      h += '<div class="card-header-row" style="margin-top:8px">\u{1F9EA} \u8A18\u9332\u304C\u6B8B\u3063\u3066\u3044\u308B ' + nDays + " \u65E5\u5206</div>";
+      h += table(all);
+    }
+    h += '<div style="font-size:11px;color:var(--text-dim);padding:6px 8px">\u4E0A\u306E\u5238\u7A2E\u5225\u30FB\u5408\u8A08\u3068\u306F\u5225\u306B\u6570\u3048\u3066\u3044\u307E\u3059\u3002\u7684\u4E2D\u7387\u306E\u5206\u6BCD\u306F\u3001\u305D\u306E\u8CB7\u3044\u65B9\u3067\u7D44\u304C\u3042\u3063\u305F\u30EC\u30FC\u30B9\u306E\u6570\u3002\u6255\u623B\u306F\u8CED\u3051\u305F\u91D1\u984D\u306B\u6BD4\u4F8B\u3002</div>';
+    return h + "</div>";
+  }
   globalThis.renderStats = renderStats;
+  globalThis._labStatsHtml = _labStatsHtml;
   globalThis.renderStatsChart = renderStatsChart;
 })();
 

@@ -283,7 +283,9 @@ REST_ONLY_BUILD_MARKERS = {
     'REPORTING_VENUE_TRAITS',
     'REPORTING_RACE_DETAIL_PREDICTION',
     'REPORTING_RACE_DETAIL_BETS',
-    'REPORTING_LAB_PICKS',  # 2026-12-15: 裏ページで選んだ買い方（レース詳細の買い目の下）
+    # 2026-12-15: 裏ページで選んだ買い方（レース詳細の買い目の下・履歴の lab_bets）。予想を履歴に残す時にも呼ぶので
+    #   detail chunk ではなく app-rest に置く（savePrediction が _labBetsFor を typeof で呼ぶ）
+    'REPORTING_LAB_PICKS',
     # データ縮退バナー (PR-6) — DB fetch 完了後に描画。critical 起動には不要。
     'REPORTING_DEGRADED_BANNER',
     # 2026-11-25: お気に入り選手（保存・TOP の出走帯・★）。critical からは typeof guard で呼ぶ。
@@ -327,7 +329,6 @@ REST_DETAIL_BUILD_MARKERS = {
     'REPORTING_VENUE_TRAITS',            # 2026-11-29: 場の特徴の表示（レース一覧の見出しの下）
     'REPORTING_RACE_DETAIL_PREDICTION',  # 番組予想 + 直前予想
     'REPORTING_RACE_DETAIL_BETS',        # 買い目 + 穴予想
-    'REPORTING_LAB_PICKS',               # 2026-12-15: 裏ページで選んだ買い方
 }
 # rest_parts から detail chunk へ移す関数 (現状なし、必要に応じて追加)
 REST_DETAIL_FUNCTION_NAMES: set[str] = set()
