@@ -246,6 +246,9 @@ function _renderRaceDetailBets(ctx) {
       }
     }
 
+    // 2026-12-15: 裏ページ（lab.html）で選んだ買い方の組（予算があれば金額つき）。選んでいなければ何も出さない
+    if (typeof _renderLabPicks === 'function') predHtml += _renderLabPicks(activePred || progPred, raceOdds);
+
     predHtml += '</div>';
   }
 

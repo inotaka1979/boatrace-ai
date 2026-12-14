@@ -117,13 +117,98 @@
     return out;
   }
 
+  // 2026-12-15: 選んだ買い方を、アプリのレース詳細に出す（同じオリジンの localStorage。src/reporting/lab_picks.js が読む）
+  var PICKS_KEY = 'boatrace_lab_picks';
+
+  /** 保存する形に整える。ids は data の買い方にあるものだけ、予算は 100 円単位（0 = 決めない）。 */
+  function labPicksValue(ids, budgetText, validIds) {
+    var ok = (ids || []).filter(function (id, i, a) {
+      return validIds.indexOf(id) >= 0 && a.indexOf(id) === i;
+    });
+    var b = Math.floor((parseInt(String(budgetText || '').replace(/[^0-9]/g, ''), 10) || 0) / 100) * 100;
+    return { ids: ok, budget: Math.min(Math.max(b, 0), 1000000), ts: Date.now() };
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { labAggregate: labAggregate, labRoiCI: labRoiCI, labMonthly: labMonthly, STADIUMS: STADIUMS };
+    module.exports = {
+      labAggregate: labAggregate,
+      labRoiCI: labRoiCI,
+      labMonthly: labMonthly,
+      labPicksValue: labPicksValue,
+      STADIUMS: STADIUMS,
+    };
   }
   if (typeof document === 'undefined') return;
 
   // ───────── 画面 ─────────
-  var state = { data: null, pre: null, open: null };
+  var state = { data: null, pre: null, open: null, sel: [] };
+
+  function loadSaved() {
+    try {
+      var v = JSON.parse(localStorage.getItem(PICKS_KEY) || 'null');
+      return v && Array.isArray(v.ids) ? v : null;
+    } catch (_) {
+      return null;
+    }
+  }
+  function labelOf(id) {
+    var d = state.data;
+    for (var i = 0; i < d.strategies.length; i++) if (d.strategies[i].id === id) return d.strategies[i].label;
+    return id;
+  }
+  function renderPicks(msg) {
+    var saved = loadSaved();
+    var n = state.sel.length;
+    $('pkCount').textContent = n
+      ? n + ' 通りを選んでいます: ' + state.sel.map(labelOf).join('、')
+      : 'まだ選んでいません（表の左の □ で選びます）';
+    var cur =
+      saved && saved.ids.length
+        ? '予想に出しているもの: ' +
+          saved.ids.length +
+          ' 通り' +
+          (saved.budget > 0 ? '・予算 ' + yen(saved.budget) + '（1 レース）' : '・予算なし（1 点 100 円）')
+        : '予想にはまだ出していません';
+    $('pkSaved').textContent = (msg ? msg + ' ' : '') + cur;
+  }
+  function onPickChange(e) {
+    var t = e.target;
+    if (!t || t.type !== 'checkbox' || !t.getAttribute('data-id')) return;
+    var id = t.getAttribute('data-id');
+    var i = state.sel.indexOf(id);
+    if (t.checked && i < 0) state.sel.push(id);
+    if (!t.checked && i >= 0) state.sel.splice(i, 1);
+    renderPicks();
+  }
+  function savePicks() {
+    var v = labPicksValue(
+      state.sel,
+      $('pkBudget').value,
+      state.data.strategies.map(function (s) {
+        return s.id;
+      })
+    );
+    if (!v.ids.length) {
+      renderPicks('買い方を 1 つ以上選んでください。');
+      return;
+    }
+    try {
+      localStorage.setItem(PICKS_KEY, JSON.stringify(v));
+      $('pkBudget').value = v.budget ? String(v.budget) : '';
+      renderPicks('予想に追加しました。');
+    } catch (err) {
+      renderPicks('保存できませんでした（' + (err && err.message ? err.message : err) + '）。');
+    }
+  }
+  function clearPicks() {
+    try {
+      localStorage.removeItem(PICKS_KEY);
+    } catch (_) {}
+    state.sel = [];
+    $('pkBudget').value = '';
+    render();
+    renderPicks('予想から外しました。');
+  }
 
   function $(id) {
     return document.getElementById(id);
@@ -258,7 +343,15 @@
       tr.setAttribute('data-j', x.j);
       if (state.open === x.j) tr.className += ' sel';
       var name = el('td', 'name');
-      name.appendChild(el('div', null, x.s.label));
+      var lab = el('label', 'pick');
+      var cb = el('input');
+      cb.type = 'checkbox';
+      cb.setAttribute('data-id', x.s.id);
+      cb.setAttribute('aria-label', x.s.label + ' を予想に出す');
+      cb.checked = state.sel.indexOf(x.s.id) >= 0;
+      lab.appendChild(cb);
+      lab.appendChild(el('span', null, x.s.label));
+      name.appendChild(lab);
       if (x.s.odds) name.appendChild(el('div', 'tag', '締切後の確定オッズで選択（実際より良く出る）'));
       tr.appendChild(name);
       tr.appendChild(el('td', 'num', pct(x.hit)));
@@ -267,7 +360,7 @@
       r.appendChild(big);
       r.appendChild(el('div', 'ci', x.ci.lo.toFixed(2) + '〜' + x.ci.hi.toFixed(2)));
       tr.appendChild(r);
-      tr.appendChild(el('td', 'num', (x.t.pts / x.t.races).toFixed(1)));
+      tr.appendChild(el('td', 'num', x.s.budget ? x.s.budget + '円' : (x.t.pts / x.t.races).toFixed(1)));
       tb.appendChild(tr);
     });
   }
@@ -340,7 +433,13 @@
       dl.appendChild(el('dd', null, v));
     };
     if (tot.races) {
-      add('買ったレース', tot.races.toLocaleString('ja-JP') + ' レース（' + tot.pts.toLocaleString('ja-JP') + ' 点）');
+      add(
+        '買ったレース',
+        tot.races.toLocaleString('ja-JP') +
+          (s.budget
+            ? ' レース（1 レース ' + yen(s.budget) + '。最低 100 円 + 残りを確率に比例）'
+            : ' レース（' + tot.pts.toLocaleString('ja-JP') + ' 点）')
+      );
       add('的中', tot.hits.toLocaleString('ja-JP') + ' レース（' + pct(tot.hits / tot.races) + '）');
       add('賭け金と払戻', yen(tot.pts * d.stake) + ' → ' + yen(tot.pay));
       add('収支', (tot.pay - tot.pts * d.stake >= 0 ? '+' : '') + yen(tot.pay - tot.pts * d.stake));
@@ -436,6 +535,8 @@
 
   function onClick(e) {
     var t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'LABEL' || (t.parentNode && t.parentNode.tagName === 'LABEL')))
+      return;
     while (t && t !== document && !(t.getAttribute && t.getAttribute('data-j') != null)) t = t.parentNode;
     if (!t || t === document) return;
     var j = +t.getAttribute('data-j');
@@ -478,6 +579,21 @@
           $(id).addEventListener('change', render);
         });
         $('tbody').addEventListener('click', onClick);
+        $('tbody').addEventListener('change', onPickChange);
+        var saved = loadSaved();
+        if (saved) {
+          state.sel = labPicksValue(
+            saved.ids,
+            String(saved.budget || ''),
+            d.strategies.map(function (s) {
+              return s.id;
+            })
+          ).ids;
+          if (saved.budget > 0) $('pkBudget').value = String(saved.budget);
+        }
+        $('pkSave').addEventListener('click', savePicks);
+        $('pkClear').addEventListener('click', clearPicks);
+        renderPicks();
         $('chart').addEventListener('click', onClick);
         render();
         renderPreclose(d.preclose);

@@ -103,6 +103,55 @@
         color: var(--sub);
         display: block;
       }
+      .pick {
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+      }
+      .pick input {
+        width: 20px;
+        height: 20px;
+        margin-top: 1px;
+        flex: none;
+      }
+      .budget {
+        margin: 8px 0;
+      }
+      .budget label {
+        font-size: 12px;
+        line-height: 18px;
+        color: var(--sub);
+        display: block;
+      }
+      .budget input {
+        width: 100%;
+        font-size: 16px;
+        line-height: 22px;
+        padding: 8px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        color: var(--text);
+        background: #fff;
+      }
+      .btns {
+        display: flex;
+        gap: 8px;
+        margin: 8px 0;
+      }
+      .btns button {
+        flex: 1;
+        min-height: 44px;
+        font-size: 15px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: #fff;
+        color: var(--text);
+      }
+      .btns button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
       .filters select {
         width: 100%;
         font-size: 15px;
@@ -311,7 +360,7 @@
         <table>
           <thead>
             <tr>
-              <th>買い方（行を押すと詳しく）</th>
+              <th>□ で選ぶ・買い方（行を押すと詳しく）</th>
               <th>的中率</th>
               <th>回収率<br />（95% の目安）</th>
               <th>点数</th>
@@ -321,6 +370,27 @@
         </table>
       </div>
 
+      <div class="card" id="picks">
+        <h2>予想に出す買い方</h2>
+        <div class="sub">
+          表の左の □
+          で選んで「予想に追加」を押すと、レース詳細の買い目の下に、その買い方の組が出ます（いくつでも）。この端末だけに保存します。
+        </div>
+        <div class="budget">
+          <label for="pkBudget">1 レースの予算（円・空 = 1 点 100 円）</label
+          ><input id="pkBudget" type="number" inputmode="numeric" min="0" step="100" placeholder="例 1000" />
+        </div>
+        <div class="sub">
+          予算を入れると 100 円単位で割り振ります。選んだ買い方で均等に分け、買い方の中では 1 組に最低 100
+          円、残りを確率に比例。足りない時は確率の高い組から買える分だけ。
+        </div>
+        <div class="btns">
+          <button type="button" id="pkSave" class="primary">予想に追加</button>
+          <button type="button" id="pkClear">全部はずす</button>
+        </div>
+        <div class="sub" id="pkCount"></div>
+        <div class="sub" id="pkSaved" role="status"></div>
+      </div>
       <div class="card" id="detail" hidden></div>
 
       <div class="card">
@@ -348,6 +418,10 @@
         <h2>見方と注意</h2>
         <ul>
           <li>1 点 100 円で、表のどの買い方も同じレースを買ったとして数えています。返還（欠場）は数えていません。</li>
+          <li>
+            「1000円を確率に比例」は、元の買い方の組に 1 レース 1000 円を割り振った場合です（1 組に最低 100
+            円、残りを確率に比例）。予想に出す時の割り振りと同じです。
+          </li>
           <li>
             回収率 = 払戻 ÷ 賭け金。1.0 を超えればプラスです。舟券は控除があるので、でたらめに買うと 0.75
             前後になります。
