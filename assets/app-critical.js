@@ -3313,6 +3313,9 @@ var LOCK_NOT_READY = -1;
 // 2026-12-15: 裏ページで選んだ買い方 (e.lab_bets = {id: {k: 券種, t: [[組, 円], …]}}) の判定。{id: [投資, 払戻, 的中 1/0]}。
 //   払戻はその組に賭けた額に比例（100 円あたりの払戻 × 円 / 100）。その券種の払戻がまだ無い買い方は入れない（届いたら sig が変わる）
 /* MOVED: function _labJudge */
+// 2026-12-15: 全レースを同じ条件で比べた組 (e.lab_bets2) の判定。{id: [投資, 払戻, 的中 1/0]}。組の無い買い方は [0, 0, 0]。
+//   組のある買い方の券種の払戻が 1 つでもまだ無ければ null（どの買い方もまだ数えない。届いたら sig が変わって判定し直す）
+/* MOVED: function _labJudge2 */
 // 買い目 (組の配列) が当たりか。同着で 2 つの組を買っていれば、払戻は両方の和
 /* MOVED: function _betsHit */
 // 履歴の 1 件を、結果 (_raceOutcome) で判定する。予想（買い目）には触らない。払戻は前の値を消してから付ける
@@ -4322,6 +4325,8 @@ setManagedInterval(async function(){
       try {
         await _backfillTodayPredictions();
         if(typeof updateHistoryWithResults === 'function') updateHistoryWithResults();
+        // 2026-12-15: 締切を過ぎたレースを、サーバーの控えのオッズで、選んだ買い方の組にする（lab_picks.js。1 分に 1 回まで）
+        if(typeof _labArchivePass === 'function') await _labArchivePass();
         var statsPage = document.getElementById('pageStats');
         if(statsPage && statsPage.classList.contains('active') && typeof renderStats === 'function'){
           renderStats();

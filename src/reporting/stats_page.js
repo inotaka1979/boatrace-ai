@@ -272,6 +272,15 @@ function renderStats() {
   }
 
   document.getElementById('statRecovery').innerHTML = recHtml;
+  // 2026-12-15: 締切を過ぎたレースを、サーバーの控えのオッズで組にする。変わったら裏ページの欄だけ描き直す
+  if (typeof _labArchivePass === 'function') {
+    _labArchivePass()
+      .then(function (/** @type {number} */ n) {
+        var el = n > 0 ? document.getElementById('labStatsCard') : null;
+        if (el) el.outerHTML = _labStatsHtml();
+      })
+      .catch(function () {});
+  }
   // 旧 statDetail（重複情報）と statChart は空に
   var sd = document.getElementById('statDetail');
   if (sd) sd.innerHTML = '';
@@ -353,8 +362,10 @@ function renderStatsChart() {
 
 // globalThis export (REST_ONLY)
 /**
- * 裏ページで選んだ買い方ごとの成績（履歴の lab_res = {id: [投資, 払戻, 的中]}。critical の _labJudge が付ける）。
- * 選びも記録も無ければ ''。数えるのは、選んだ後に予想を残し、結果が出たレースだけ。
+ * 裏ページで選んだ買い方ごとの成績。2026-12-15: 全レースを同じ条件で比べる（利用者の依頼「それだといいのかの比較が
+ * できない」）。履歴の lab_res2 = {id: [投資, 払戻, 的中]}（締切の時点の予想と、サーバーが締切 1〜5 分前に取った
+ * オッズで組にした分。lab_picks.js の _labArchivePass → critical の _labJudge2）だけを数える。どの買い方も同じレースで
+ * 数え、組の無かったレースは「買わなかった」（投資 0）として入る。選びも記録も無ければ ''。
  * @param {Array<any>=} history - 省略時は端末の履歴
  * @param {string=} today - 省略時は今日
  */
@@ -369,25 +380,29 @@ function _labStatsHtml(history, today) {
     all = {},
     order = [],
     days = {},
-    why = { n: 0, before: 0, noOdds: 0 };
+    why = { n: 0, ok: 0, before: 0, na: 0, wait: 0 };
   var add = function (/** @type {any} */ box, /** @type {string} */ id, /** @type {Array<number>} */ v) {
-    var a = box[id] || (box[id] = { races: 0, hits: 0, inv: 0, pay: 0 });
+    var a = box[id] || (box[id] = { races: 0, buys: 0, hits: 0, inv: 0, pay: 0 });
     a.races++;
+    if (+v[0] > 0) a.buys++;
     a.hits += v[2] ? 1 : 0;
     a.inv += +v[0] || 0;
     a.pay += +v[1] || 0;
   };
   (Array.isArray(history) ? history : []).forEach(function (h) {
-    // 2026-12-15: 本日の結果の出たレースのうち、組が無かった理由（選ぶ前・更新前に残した予想 / オッズが無かった）
-    if (h && h.date === today && h.actual && h.actual.length) {
+    if (!h || !h.actual || !h.actual.length) return;
+    // 本日の結果の出たレースのうち、数えたもの・数えなかった理由
+    if (h.date === today) {
       why.n++;
-      if (!h.lab_bets && !h.lab_skip) why.before++;
-      else if (Array.isArray(h.lab_skip) && h.lab_skip.length) why.noOdds++;
+      if (h.lab_res2) why.ok++;
+      else if (h.lab_na) why.na++;
+      else if (h.lab_m || h.lab_bets2) why.wait++;
+      else why.before++;
     }
-    if (!h || !h.lab_res || !h.actual || !h.actual.length) return;
+    if (!h.lab_res2) return;
     var any = false;
-    Object.keys(h.lab_res).forEach(function (id) {
-      var v = h.lab_res[id];
+    Object.keys(h.lab_res2).forEach(function (id) {
+      var v = h.lab_res2[id];
       if (!Array.isArray(v)) return;
       if (order.indexOf(id) < 0) order.push(id);
       add(all, id, v);
@@ -405,27 +420,32 @@ function _labStatsHtml(history, today) {
     return typeof _rateColor === 'function' ? _rateColor(r) : '';
   };
   var table = function (/** @type {any} */ box) {
-    var ids = order.filter(function (id) {
-      return box[id];
-    });
+    // 回収率の高い順
+    var ids = order
+      .filter(function (id) {
+        return box[id];
+      })
+      .sort(function (a, b) {
+        var ra = box[a].inv > 0 ? box[a].pay / box[a].inv : -1,
+          rb = box[b].inv > 0 ? box[b].pay / box[b].inv : -1;
+        return rb - ra;
+      });
     var t =
       '<table class="recovery-table"><thead><tr><th>買い方</th><th>的中</th><th>投資</th><th>回収</th><th>回収率</th></tr></thead><tbody>';
-    var tot = { hits: 0, inv: 0, pay: 0 };
     ids.forEach(function (id) {
       var a = box[id];
       var r = a.inv > 0 ? Math.round((a.pay / a.inv) * 100) : 0;
-      tot.hits += a.hits;
-      tot.inv += a.inv;
-      tot.pay += a.pay;
       t +=
         '<tr><td style="text-align:left"><b>' +
         label(id) +
         '</b><br><span style="font-size:11px;color:var(--text-dim)">' +
         a.races +
-        'R</span></td><td>' +
+        'R中 ' +
+        a.buys +
+        'R買い</span></td><td>' +
         a.hits +
         ' (' +
-        Math.round((a.hits / a.races) * 100) +
+        (a.buys ? Math.round((a.hits / a.buys) * 100) : 0) +
         '%)</td><td>¥' +
         a.inv.toLocaleString() +
         '</td><td>¥' +
@@ -436,47 +456,36 @@ function _labStatsHtml(history, today) {
         r +
         '%</td></tr>';
     });
-    if (ids.length > 1) {
-      var tr = tot.inv > 0 ? Math.round((tot.pay / tot.inv) * 100) : 0;
-      t +=
-        '<tr style="background:#F8F8F8;font-weight:700"><td>合計</td><td>' +
-        tot.hits +
-        '</td><td>¥' +
-        tot.inv.toLocaleString() +
-        '</td><td>¥' +
-        tot.pay.toLocaleString() +
-        '</td><td class="' +
-        rateCls(tr) +
-        '">' +
-        tr +
-        '%</td></tr>';
-    }
     return t + '</tbody></table>';
   };
   var nDays = Object.keys(days).length;
-  var h = '<div class="card p-overflow-hidden">';
-  h += '<div class="card-header-row">🧪 本日 裏ページで選んだ買い方</div>';
+  var h = '<div class="card p-overflow-hidden" id="labStatsCard">';
+  h += '<div class="card-header-row">🧪 本日 裏ページで選んだ買い方（同じレースで比べた成績）</div>';
   if (Object.keys(day).length) h += table(day);
   else
     h +=
-      '<div style="font-size:12px;color:var(--text-dim);padding:8px">本日はまだ数えたレースがありません。選んだ後に予想を残したレースを、結果が出たら数えます。</div>';
-  if (hasSel && (why.before || why.noOdds)) {
+      '<div style="font-size:12px;color:var(--text-dim);padding:8px">本日はまだ数えたレースがありません。選んだ後のレースを、締切の後に数えます。</div>';
+  if (hasSel && why.n && why.ok < why.n) {
     var parts = [];
     if (why.before) parts.push('選ぶ前（またはアプリの更新前）に予想を残したレース ' + why.before);
-    if (why.noOdds) parts.push('オッズが取れず、期待値・人気の買い方の組を出せなかったレース ' + why.noOdds);
-    h +=
-      '<div style="font-size:11px;color:var(--text-dim);padding:6px 8px">本日結果の出た ' +
-      why.n +
-      ' レースのうち、' +
-      parts.join('、') +
-      '。オッズを使う買い方は、締切の 10 分前より後に取ったオッズがある時だけ組が出ます（アプリを開いている間に取ります）。</div>';
+    if (why.na) parts.push('サーバーが締切前のオッズを取れなかったレース ' + why.na);
+    if (why.wait) parts.push('数える途中のレース ' + why.wait);
+    if (parts.length)
+      h +=
+        '<div style="font-size:11px;color:var(--text-dim);padding:6px 8px">本日結果の出た ' +
+        why.n +
+        ' レースのうち ' +
+        why.ok +
+        ' レースを数えました。数えていないのは、' +
+        parts.join('、') +
+        '。</div>';
   }
   if (nDays > 1 || (nDays === 1 && !days[today])) {
     h += '<div class="card-header-row" style="margin-top:8px">🧪 記録が残っている ' + nDays + ' 日分</div>';
     h += table(all);
   }
   h +=
-    '<div style="font-size:11px;color:var(--text-dim);padding:6px 8px">上の券種別・合計とは別に数えています。的中率の分母は、その買い方で組があったレースの数。払戻は賭けた金額に比例。</div>';
+    '<div style="font-size:11px;color:var(--text-dim);padding:6px 8px">どの買い方も同じレースで数えます。組は締切の時点の予想と、サーバーが締切 1〜5 分前に取ったオッズで作ります（アプリを開いていなかった時間のレースも、その日のうちに一度アプリを開けば数えます）。的中率の分母は買ったレースの数。払戻は賭けた金額に比例。上の券種別・合計とは別に数えています。</div>';
   return h + '</div>';
 }
 

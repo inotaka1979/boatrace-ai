@@ -416,6 +416,9 @@ step "Odds of all bet types (assets/app.js _oddsTableRows / renderOddsSection)" 
 #   裏ページで選んだ買い方の成績（履歴の lab_bets → 結果で lab_res → 成績タブの表）
 step "Lab picks results in stats tab (lab_bets / _labJudge / _labStatsHtml)" \
      "node scripts/tests/test_lab_results.js"
+#   2026-12-15: 全レースを同じ条件で比べる（Worker が締切 1〜5 分前のオッズを 5 分ごとに控え、アプリがそのオッズで組にする）
+step "Lab fair compare: pre-close odds kept by the Worker (cloudflare-worker/lab_odds.js)" \
+     "node scripts/tests/test_worker_lab_odds.mjs"
 #   当てはめの解き方（scripts/clogit_bc.mjs: L-BFGS・コースごとの重み・まれな印は重み 0）
 step "Conditional logit with per-course weights (scripts/clogit_bc.mjs)" \
      "node scripts/tests/test_clogit_bc.mjs"
