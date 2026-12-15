@@ -166,7 +166,7 @@ Phase 2 の結果の補完（`mergeBoatraceJpResults`）が公式の結果のペ
 | `GET /health` | 疎通と KV 各キーの鮮度。`?strict=1&max_age_sec=N` は cron heartbeat が N 秒より古いと HTTP 500 |
 | `GET /api/previews` `/api/programs` `/api/results` | PWA 用の本日データ（KV）。previews の `boats` は艇番をキーにした形（`{"1": {...}, …, "6": {...}}`）、気象は `race_wind` などの欄（下の「展示と気象」） |
 | `GET /api/refresh-now` | `refreshAll()` を 1 回実行。未認証は 5 分に 1 回まで（超過は 429）。`TRIGGER_SECRET` を提示すれば無制限 |
-| `GET /odds-proxy?type=&sid=&rno=&hd=` | boatrace.jp オッズの CORS プロキシ（表示中レースの実時間オッズ） |
+| `GET /odds-proxy?type=&sid=&rno=&hd=` | boatrace.jp オッズの CORS プロキシ（表示中レースの実時間オッズ）。`type` = `win`（単勝・複勝）/ `exacta`（2連単・2連複）/ `trifecta`（3連単）/ `trio`（3連複）/ `wide`（拡連複） |
 | `GET /result-proxy?jcd=&race=&hd=` | 結果 1 レースのオンデマンド取得 |
 | `GET /beforeinfo-proxy?jcd=&race=&hd=[&close=HHMM]` | 直前情報 1 レースのオンデマンド取得。展示（艇番をキーにした `boats`）と、使える気象があれば `race_wind` などの欄を返す。`close` はそのレースの締切時刻（アプリが番組表から付ける）で、気象の計測時刻が締切前かを確かめるのに使う。展示前は `{"pending": true}`（欠場の艇がいれば `"absent": [艇番]` が付く）。展示の後の応答では、欠場の艇に `racer_absent: true`（進入は null） |
 | `GET /orig-exhibition-proxy` | 各場オリジナル展示のプロキシ（対応場のみ） |

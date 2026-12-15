@@ -82,7 +82,7 @@ data/**                        取得したデータ（workflow が commit す�
 - critical（起動時）のトップレベルから rest の関数を呼ばない。部品の読み込み時に、app.js の後ろで用意される状態を使う関数
   （`setManagedInterval` など）も呼ばない。例外が出ると、その後ろの部品がすべて読み込まれない。
   critical から rest を呼ぶ所は `typeof f === 'function'` で守る。
-- critical は 94,809B / 100,000B（2026-12-13）。足す時は、先に rest へ移せるものを探す。
+- critical は 94,872B / 100,000B（2026-12-15）。足す時は、先に rest へ移せるものを探す。
 - CSP に `unsafe-inline` が無いので、`onclick="…"` のような属性のハンドラは動かない。`data-action` と、入れ物の listener を使う。
 - 設定の 0 を既定値に化けさせない（`parseInt(v) || 既定` は不可。`_parseBetCount` など）。
 - 外から来た文字列は `escText` を通し、数値は数値にしてから画面に出す。

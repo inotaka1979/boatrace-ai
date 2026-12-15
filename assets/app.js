@@ -19898,6 +19898,106 @@ async function _loadNextOpen(){
 /* BUILD:REPORTING_RACER_DETAIL:END */
 
 // ===============================================
+// 2026-12-15: オッズの券種の切り替え（利用者の依頼: 3連単と2連単のほかも見たい）。
+//   オッズのタブの上に 6 つのボタンを並べ、選んだ券種の表だけを出す（既定は 3連単。選びはアプリを閉じるまで残る）。
+//   3連複・拡連複は詳細画面で開いたレースだけ取る（_kickOffLiveOddsRefresh の full）。
+// ===============================================
+//   critical の大きさを増やさないため、表とボタンの登録は関数の中に置く（関数は rest に移る）。
+function _oddsKindList(){
+  return [
+    ['trifecta', '3連単'], ['trio', '3連複'], ['exacta', '2連単'],
+    ['quinella', '2連複'], ['wide', '拡連複'], ['win', '単勝・複勝'],
+  ];
+}
+var _oddsKind = 'trifecta';
+function _setOddsKind(kind){
+  var ok = _oddsKindList().some(function(k){ return k[0] === kind; });
+  if(!ok) return;
+  _oddsKind = kind;
+  var box = document.getElementById('detailOdds');
+  if(!box || !currentStadium || !currentRace) return;
+  var race = programData && programData[currentStadium] && programData[currentStadium][currentRace] ? programData[currentStadium][currentRace] : null;
+  var ro = getOddsForRace(currentStadium, currentRace);
+  if(ro) box.innerHTML = renderOddsSection(currentStadium, currentRace, ro, null, race);
+}
+function _oddsKindTabsHtml(kind){
+  // ボタンを出す時に、押した時の処理を登録する（CSP のため data-action を使う）
+  if(typeof ACTION_HANDLERS === 'object' && ACTION_HANDLERS && !ACTION_HANDLERS.setOddsKind){
+    ACTION_HANDLERS.setOddsKind = function(el){ _setOddsKind(el.dataset.argKind); };
+  }
+  var h = '<div class="odds-kind-toggle" role="tablist" aria-label="券種">';
+  _oddsKindList().forEach(function(k){
+    var on = k[0] === kind;
+    h += '<button class="odds-kind-btn' + (on ? ' active' : '') + '" role="tab" aria-selected="' + on +
+      '" data-action="setOddsKind" data-arg-kind="' + k[0] + '">' + k[1] + '</button>';
+  });
+  return h + '</div>';
+}
+function _oddsCls(v){ return v ? (v <= 10 ? 'odds-low' : v >= 100 ? 'odds-high' : '') : ''; }
+function _oddsFmt(v){ return v > 0 && isFinite(v) ? Number(v).toFixed(1) : '-'; }
+function _oddsMiniBadge(n){
+  return '<span class="odds-mini-badge" style="background:'+BOAT_COLORS[n]+';color:'+BOAT_TEXT[n]+';border:1px solid '+(n===1?'#ccc':'transparent')+'">'+n+'</span>';
+}
+function _oddsSectionOpen(title, note){
+  return '<div class="odds-section"><div class="odds-section-header"><span class="odds-section-title">' + title + '</span>' +
+    (note ? '<span class="odds-section-note">' + note + '</span>' : '') + '</div>';
+}
+// 単勝・複勝: 艇・選手・人気・単勝・複勝（下限〜上限）
+function _renderWinPlaceOdds(raceOdds, boatNames){
+  var win = raceOdds.win || {}, place = raceOdds.place || {};
+  var pop = {};
+  (calcPopularity(raceOdds) || []).forEach(function(e){ pop[e.boat] = e.rank; });
+  var h = _oddsSectionOpen('単勝・複勝オッズ', '');
+  h += '<div class="detail-table-wrap"><table class="exacta-matrix odds-winplace"><thead><tr><th>艇</th><th>選手</th><th>人気</th><th>単勝</th><th>複勝</th></tr></thead><tbody>';
+  for(var b=1;b<=6;b++){
+    var w = +win[b] || 0, p = Array.isArray(place[b]) ? place[b] : null;
+    h += '<tr><td>' + boatBadge(b) + '</td><td class="odds-name">' + escText(boatNames[b] || '') + '</td>' +
+      '<td>' + (pop[b] || '-') + '</td>' +
+      '<td><span class="' + _oddsCls(w) + '">' + _oddsFmt(w) + '</span></td>' +
+      '<td>' + (p ? _oddsFmt(p[0]) + (p[1] !== p[0] ? '〜' + _oddsFmt(p[1]) : '') : '-') + '</td></tr>';
+  }
+  return h + '</tbody></table></div></div>';
+}
+// 2連複・拡連複: 行 = 小さい方の艇、列 = 大きい方の艇（右上の半分だけ）
+function _renderPairOdds(map, title, range){
+  var h = _oddsSectionOpen(title, '');
+  h += '<div class="detail-table-wrap"><table class="exacta-matrix' + (range ? ' odds-wide' : '') + '">';
+  h += '<thead><tr><th style="background:#F8F8F8">＼</th>';
+  for(var c=2;c<=6;c++){
+    h += '<th style="background:'+BOAT_COLORS[c]+';color:'+BOAT_TEXT[c]+';border:1px solid transparent">'+c+'</th>';
+  }
+  h += '</tr></thead><tbody>';
+  for(var r=1;r<=5;r++){
+    h += '<tr><td style="background:'+BOAT_COLORS[r]+';color:'+BOAT_TEXT[r]+';font-weight:700;border:1px solid '+(r===1?'#ccc':'transparent')+'">'+r+'</td>';
+    for(var col=2;col<=6;col++){
+      if(col <= r){ h += '<td class="diag"></td>'; continue; }
+      var v = map[r + '-' + col];
+      if(range){
+        var lo = Array.isArray(v) ? +v[0] : 0, hi = Array.isArray(v) ? +v[1] : 0;
+        h += '<td>' + (lo ? '<span class="' + _oddsCls(lo) + '">' + _oddsFmt(lo) + '</span>' +
+          (hi && hi !== lo ? '<span class="odds-hi">〜' + _oddsFmt(hi) + '</span>' : '') : '-') + '</td>';
+      } else {
+        var n = +v || 0;
+        h += '<td><span class="' + _oddsCls(n) + '">' + _oddsFmt(n) + '</span></td>';
+      }
+    }
+    h += '</tr>';
+  }
+  return h + '</tbody></table></div></div>';
+}
+// 3連複: 20 通りを番号の順に（1-2-3, 1-2-4, …）
+function _renderTrioOdds(map){
+  var h = _oddsSectionOpen('3連複オッズ', '');
+  h += '<div class="odds-trio-grid">';
+  for(var a=1;a<=4;a++) for(var b=a+1;b<=5;b++) for(var c=b+1;c<=6;c++){
+    var v = +map[a + '-' + b + '-' + c] || 0;
+    h += '<div class="odds-trio-cell"><div>' + _oddsMiniBadge(a) + _oddsMiniBadge(b) + _oddsMiniBadge(c) + '</div>' +
+      '<span class="odds ' + _oddsCls(v) + '">' + _oddsFmt(v) + '</span></div>';
+  }
+  return h + '</div></div>';
+}
+
+// ===============================================
 // Macour-style Odds Section (3d trifecta + 3e exacta + 3f controls)
 // ===============================================
 function renderOddsSection(sid,rn,raceOdds,pred,race){
@@ -19913,8 +20013,26 @@ function renderOddsSection(sid,rn,raceOdds,pred,race){
     });
   }
 
+  // 2026-12-15: 券種の切り替え。選んだ券種のオッズがまだ無い時は、その旨を出す
+  var kind = _oddsKind;
+  html += _oddsKindTabsHtml(kind);
+  var kindData = kind === 'win' ? (raceOdds.win || raceOdds.place) : raceOdds[kind];
+  if(!kindData){
+    var kl = (_oddsKindList().filter(function(k){ return k[0] === kind; })[0] || [0, ''])[1];
+    html += '<div class="odds-section odds-empty">' + kl + 'のオッズは、まだ取れていません。' +
+      '<br><span>このレースを開いている間に取りに行きます（下の「オッズ更新」でも取れます）</span></div>';
+  } else if(kind === 'win'){
+    html += _renderWinPlaceOdds(raceOdds, boatNames);
+  } else if(kind === 'quinella'){
+    html += _renderPairOdds(raceOdds.quinella, '2連複オッズ', false);
+  } else if(kind === 'wide'){
+    html += _renderPairOdds(raceOdds.wide, '拡連複オッズ', true);
+  } else if(kind === 'trio'){
+    html += _renderTrioOdds(raceOdds.trio);
+  }
+
   // 3d. 3連単オッズテーブル (Macour-exact)
-  if(raceOdds.trifecta){
+  if(kind === 'trifecta' && raceOdds.trifecta){
     html+='<div class="odds-section">';
     html+='<div class="odds-section-header"><span class="odds-section-title">3連単オッズ</span></div>';
     html+='<div class="detail-table-wrap"><table class="trifecta-macour">';
@@ -19986,7 +20104,7 @@ function renderOddsSection(sid,rn,raceOdds,pred,race){
   }
 
   // 3e. 2連単オッズ 6x6 matrix
-  if(raceOdds.exacta){
+  if(kind === 'exacta' && raceOdds.exacta){
     html+='<div class="odds-section">';
     html+='<div class="odds-section-header"><span class="odds-section-title">2連単オッズ</span></div>';
     html+='<div class="detail-table-wrap"><table class="exacta-matrix">';
@@ -21097,7 +21215,7 @@ async function refreshThisRace(){
 //
 // アーキテクチャ:
 //   PWA → Worker.workers.dev/odds-proxy?type=...&sid=...&rno=...&hd=...
-//   Worker → boatrace.jp/owpc/pc/race/{oddstf|odds2tf|odds3t} (CORS pass-through)
+//   Worker → boatrace.jp/owpc/pc/race/{oddstf|odds2tf|odds3t|odds3f|oddsk} (CORS pass-through)
 //   PWA で DOMParser でパース → oddsData にマージ → 詳細画面再描画
 // =============================================================================
 var _LIVE_ODDS_WORKER = 'https://boatrace-scrape-trigger.inotaka1979.workers.dev';
@@ -21196,38 +21314,197 @@ function _todayYyyymmddJST(){
   return d.getUTCFullYear() + ('0'+(d.getUTCMonth()+1)).slice(-2) + ('0'+d.getUTCDate()).slice(-2);
 }
 
-async function _fetchLiveOddsForRace(sid, rn){
+// -----------------------------------------------------------------------------
+// 2026-12-15: 3連単・2連単のほかの券種のオッズも読む（利用者の依頼）。
+//   複勝 = 単勝と同じページ (oddstf) の 2 つ目の表、2連複 = 2連単と同じページ (odds2tf) の 2 つ目の表、
+//   3連複 = odds3f、拡連複 = oddsk（この 2 つは詳細画面で開いているレースだけ取る。Worker の type=trio / wide）。
+//   表は「行ごとの td の並び {t: 文字, p: oddsPoint か, f: is-fs14 か}」にしてから読む（_oddsTableRows）。
+//   読む側 (_oddsQuinellaFromRows / _oddsTrioFromRows / _oddsPlaceFromRows) は DOM を使わない（テストは
+//   scripts/tests/test_odds_kinds.js）。公式ページの作りは 2連単・3連単と同じ「番号の欄 + オッズの欄」の組:
+//     2連複・拡連複: 列 = 小さい方の艇（1〜）、各組の番号の欄 = 大きい方の艇。行 = 大きい方の艇 2〜6
+//     3連複: 3連単と同じ。各グループの先頭行は列ごとに (2番目, 3番目, オッズ)、続く行は (3番目, オッズ)
+//   キーは小さい順に '1-2' / '1-2-3'（lab_picks.js の quinella / trio と同じ）。複勝・拡連複は [下限, 上限]。
+// -----------------------------------------------------------------------------
+function _oddsNum(t){
+  var v = parseFloat(String(t == null ? '' : t).replace(/,/g, ''));
+  return v > 0 && isFinite(v) ? v : null;
+}
+// '1.2-1.5' → [1.2, 1.5]。'1.0' → [1.0, 1.0]。読めなければ null
+function _oddsRange(t){
+  var s = String(t == null ? '' : t).replace(/[\s,]/g, '');
+  var m = s.match(/^(\d+(?:\.\d+)?)[-〜~](\d+(?:\.\d+)?)$/);
+  if(m){
+    var lo = _oddsNum(m[1]), hi = _oddsNum(m[2]);
+    return lo && hi && hi >= lo ? [lo, hi] : null;
+  }
+  if(!/^\d+(?:\.\d+)?$/.test(s)) return null;
+  var v = _oddsNum(s);
+  return v ? [v, v] : null;
+}
+function _oddsTableRows(table){
+  var rows = [];
+  if(!table) return rows;
+  table.querySelectorAll('tbody tr').forEach(function(row){
+    var cells = [];
+    for(var c=0;c<row.children.length;c++){
+      var td = row.children[c];
+      if(td.tagName !== 'TD') continue;
+      cells.push({ t: td.textContent.trim(), p: td.classList.contains('oddsPoint'), f: td.classList.contains('is-fs14') });
+    }
+    rows.push(cells);
+  });
+  return rows;
+}
+// オッズの欄か（oddsPoint の印、無ければ小数の文字）
+function _oddsIsPoint(cell){
+  return !!cell && (cell.p || /^\d+\.\d/.test(cell.t));
+}
+// 2連複 (range = false) / 拡連複 (range = true)。{ '1-2': 3.4 } / { '1-2': [1.2, 1.5] }。無ければ null
+function _oddsQuinellaFromRows(rows, range){
+  var odds = {};
+  (rows || []).forEach(function(cells, ri){
+    if(!cells.length || cells.length % 2) return;
+    for(var col=0; col*2+1 < cells.length; col++){
+      var a = col + 1;
+      var b = parseInt(cells[col*2].t, 10);
+      if(isNaN(b)) b = ri + 2;
+      var cv = cells[col*2+1];
+      if(!(a >= 1 && a < b && b <= 6) || !_oddsIsPoint(cv)) continue;
+      var v = range ? _oddsRange(cv.t) : _oddsNum(cv.t);
+      if(v) odds[a + '-' + b] = v;
+    }
+  });
+  return Object.keys(odds).length ? odds : null;
+}
+// 3連複。{ '1-2-3': 12.3 }。無ければ null
+function _oddsTrioFromRows(rows){
+  var odds = {};
+  var hasFs = (rows || []).some(function(cells){ return cells.some(function(c){ return c.f; }); });
+  var cur = [null,null,null,null,null,null];
+  (rows || []).forEach(function(cells){
+    var n = cells.length;
+    if(!n) return;
+    var start = hasFs ? cells[0].f : n === 18;
+    var stride = start ? 3 : 2;
+    if(!start && n % 2) return;
+    for(var col=0; col<6 && (col+1)*stride <= n; col++){
+      var base = col * stride;
+      if(start){ var b0 = parseInt(cells[base].t, 10); cur[col] = isNaN(b0) ? null : b0; }
+      var a = col + 1, b = cur[col];
+      var c = parseInt(cells[base + stride - 2].t, 10);
+      var cv = cells[base + stride - 1];
+      if(b == null || isNaN(c) || !(a < b && b < c && c <= 6) || !_oddsIsPoint(cv)) continue;
+      var v = _oddsNum(cv.t);
+      if(v) odds[a + '-' + b + '-' + c] = v;
+    }
+  });
+  return Object.keys(odds).length ? odds : null;
+}
+// 複勝。{ '1': [1.0, 1.2] }。各行の 1 つ目の欄 = 艇、3 つ目 = オッズ（単勝の表と同じ並び）。無ければ null
+function _oddsPlaceFromRows(rows){
+  var odds = {};
+  (rows || []).forEach(function(cells){
+    if(cells.length < 3) return;
+    var boat = parseInt(cells[0].t, 10);
+    var v = _oddsRange(cells[2].t);
+    if(boat >= 1 && boat <= 6 && v) odds[boat] = v;
+  });
+  return Object.keys(odds).length ? odds : null;
+}
+// ページの中のオッズの表（div.table1 の表。無ければ oddsPoint を含む表）
+function _oddsTables(doc){
+  var t = Array.prototype.slice.call(doc.querySelectorAll('div.table1 table'));
+  if(t.length) return t;
+  return Array.prototype.slice.call(doc.querySelectorAll('table')).filter(function(x){ return !!x.querySelector('td.oddsPoint'); });
+}
+function _parsePlaceHtml(html){
+  try {
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    var units = doc.querySelectorAll('div.grid_unit');
+    var tbl = units.length >= 2 ? units[1].querySelector('table') : doc.querySelectorAll('table.is-w495')[1];
+    return tbl ? _oddsPlaceFromRows(_oddsTableRows(tbl)) : null;
+  } catch(e){ return null; }
+}
+// 2連複（odds2tf の 2 つ目の表）
+function _parseQuinellaHtml(html){
+  try {
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    var t = _oddsTables(doc);
+    return t.length >= 2 ? _oddsQuinellaFromRows(_oddsTableRows(t[t.length-1]), false) : null;
+  } catch(e){ return null; }
+}
+// 拡連複（oddsk の最後の表）
+function _parseWideHtml(html){
+  try {
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    var t = _oddsTables(doc);
+    return t.length ? _oddsQuinellaFromRows(_oddsTableRows(t[t.length-1]), true) : null;
+  } catch(e){ return null; }
+}
+// 3連複（odds3f の最後の表）
+function _parseTrioHtml(html){
+  try {
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    var t = _oddsTables(doc);
+    return t.length ? _oddsTrioFromRows(_oddsTableRows(t[t.length-1])) : null;
+  } catch(e){ return null; }
+}
+
+// full = true の時は 3連複・拡連複も取る（詳細画面で開いているレース。boatrace.jp への取得を増やしすぎないため）
+async function _fetchLiveOddsForRace(sid, rn, full){
   var hd = _todayYyyymmddJST();
   var u = function(type){ return _LIVE_ODDS_WORKER+'/odds-proxy?type='+type+'&sid='+sid+'&rno='+rn+'&hd='+hd; };
+  var get = function(type){
+    return fetch(u(type)).then(function(r){ return r.ok ? r.text() : null; }).catch(function(){return null;});
+  };
   try {
-    var [winHtml, exaHtml, triHtml] = await Promise.all([
-      fetch(u('win')).then(function(r){ return r.ok ? r.text() : null; }).catch(function(){return null;}),
-      fetch(u('exacta')).then(function(r){ return r.ok ? r.text() : null; }).catch(function(){return null;}),
-      fetch(u('trifecta')).then(function(r){ return r.ok ? r.text() : null; }).catch(function(){return null;}),
+    var [winHtml, exaHtml, triHtml, trioHtml, wideHtml] = await Promise.all([
+      get('win'), get('exacta'), get('trifecta'),
+      full ? get('trio') : null, full ? get('wide') : null,
     ]);
     var result = { stadium: parseInt(sid), race: parseInt(rn) };
-    if(winHtml){ var w = _parseWinHtml(winHtml); if(w) result.win = w; }
-    if(exaHtml){ var e = _parseExactaHtml(exaHtml); if(e) result.exacta = e; }
+    if(winHtml){
+      var w = _parseWinHtml(winHtml); if(w) result.win = w;
+      var pl = _parsePlaceHtml(winHtml); if(pl) result.place = pl;
+    }
+    if(exaHtml){
+      var e = _parseExactaHtml(exaHtml); if(e) result.exacta = e;
+      var q = _parseQuinellaHtml(exaHtml); if(q) result.quinella = q;
+    }
     if(triHtml){ var t = _parseTrifectaHtml(triHtml); if(t) result.trifecta = t; }
-    if(!result.win && !result.exacta && !result.trifecta) return null;
+    if(trioHtml){ var r3 = _parseTrioHtml(trioHtml); if(r3) result.trio = r3; }
+    if(wideHtml){ var wd = _parseWideHtml(wideHtml); if(wd) result.wide = wd; }
+    if(!result.win && !result.exacta && !result.trifecta && !result.trio && !result.wide) return null;
     return result;
   } catch(err){
     return null;
   }
 }
 
+var _liveOddsLastFull = {};      // {"22-5": true} — 前回の取得で 3連複・拡連複も取ったか
+var _liveOddsWantFull = {};      // 取得中に詳細画面で開かれた → 終わったらもう 1 回 (full で) 取る
+
 function _kickOffLiveOddsRefresh(sid, rn){
   var key = sid + '-' + rn;
   var now = Date.now();
-  // throttle 30s 同レース
-  if(_liveOddsLastFetched[key] && now - _liveOddsLastFetched[key] < 30000) return;
-  if(_liveOddsInflight[key]) return;
-  _liveOddsInflight[key] = true;
+  // 2026-12-15: 詳細画面で開いているレースは、3連複・拡連複も取る
+  var full = currentStadium == sid && currentRace == rn;
+  // throttle 30s 同レース（3連複・拡連複を取っていなければ、開いた時は待たない）
+  if(_liveOddsLastFetched[key] && now - _liveOddsLastFetched[key] < 30000 && (!full || _liveOddsLastFull[key])) return;
+  if(_liveOddsInflight[key]){ if(full) _liveOddsWantFull[key] = true; return; }
+  _liveOddsInflight[key] = full ? 'full' : true;
 
-  _fetchLiveOddsForRace(sid, rn).then(function(live){
+  _fetchLiveOddsForRace(sid, rn, full).then(function(live){
+    var wasFull = _liveOddsInflight[key] === 'full';
     _liveOddsInflight[key] = false;
+    if(_liveOddsWantFull[key] && !wasFull){
+      _liveOddsWantFull[key] = false;
+      if(live) setTimeout(function(){ _kickOffLiveOddsRefresh(sid, rn); }, 0);
+    }
+    _liveOddsWantFull[key] = false;
     if(!live) return;
     _liveOddsLastFetched[key] = Date.now();
+    _liveOddsLastFull[key] = wasFull;
 
     // oddsData にマージ
     if(!oddsData) oddsData = { updated_at: new Date().toISOString(), odds: [] };
@@ -21315,7 +21592,7 @@ async function refreshOdds(){
     }
     if(currentStadium && currentRace && (staleMin == null || staleMin >= 5)){
       if(btn) btn.textContent='実時間取得中...';
-      var live = await _fetchLiveOddsForRace(currentStadium, currentRace);
+      var live = await _fetchLiveOddsForRace(currentStadium, currentRace, true);
       if(live){
         if(!oddsData) oddsData = { updated_at: new Date().toISOString(), odds: [] };
         if(!Array.isArray(oddsData.odds)) oddsData.odds = [];

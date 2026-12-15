@@ -3966,6 +3966,27 @@ var _nextOpenMap = {};
 
 
 // ===============================================
+// 2026-12-15: オッズの券種の切り替え（利用者の依頼: 3連単と2連単のほかも見たい）。
+//   オッズのタブの上に 6 つのボタンを並べ、選んだ券種の表だけを出す（既定は 3連単。選びはアプリを閉じるまで残る）。
+//   3連複・拡連複は詳細画面で開いたレースだけ取る（_kickOffLiveOddsRefresh の full）。
+// ===============================================
+//   critical の大きさを増やさないため、表とボタンの登録は関数の中に置く（関数は rest に移る）。
+/* MOVED: function _oddsKindList */
+var _oddsKind = 'trifecta';
+/* MOVED: function _setOddsKind */
+/* MOVED: function _oddsKindTabsHtml */
+/* MOVED: function _oddsCls */
+/* MOVED: function _oddsFmt */
+/* MOVED: function _oddsMiniBadge */
+/* MOVED: function _oddsSectionOpen */
+// 単勝・複勝: 艇・選手・人気・単勝・複勝（下限〜上限）
+/* MOVED: function _renderWinPlaceOdds */
+// 2連複・拡連複: 行 = 小さい方の艇、列 = 大きい方の艇（右上の半分だけ）
+/* MOVED: function _renderPairOdds */
+// 3連複: 20 通りを番号の順に（1-2-3, 1-2-4, …）
+/* MOVED: function _renderTrioOdds */
+
+// ===============================================
 // Macour-style Odds Section (3d trifecta + 3e exacta + 3f controls)
 // ===============================================
 /* MOVED: function renderOddsSection */
@@ -4054,7 +4075,7 @@ var _chartLoadingPromise = null;
 //
 // アーキテクチャ:
 //   PWA → Worker.workers.dev/odds-proxy?type=...&sid=...&rno=...&hd=...
-//   Worker → boatrace.jp/owpc/pc/race/{oddstf|odds2tf|odds3t} (CORS pass-through)
+//   Worker → boatrace.jp/owpc/pc/race/{oddstf|odds2tf|odds3t|odds3f|oddsk} (CORS pass-through)
 //   PWA で DOMParser でパース → oddsData にマージ → 詳細画面再描画
 // =============================================================================
 var _LIVE_ODDS_WORKER = 'https://boatrace-scrape-trigger.inotaka1979.workers.dev';
@@ -4069,7 +4090,44 @@ var _liveOddsInflight = {};      // 重複 fetch 抑止
 
 /* MOVED: function _todayYyyymmddJST */
 
+// -----------------------------------------------------------------------------
+// 2026-12-15: 3連単・2連単のほかの券種のオッズも読む（利用者の依頼）。
+//   複勝 = 単勝と同じページ (oddstf) の 2 つ目の表、2連複 = 2連単と同じページ (odds2tf) の 2 つ目の表、
+//   3連複 = odds3f、拡連複 = oddsk（この 2 つは詳細画面で開いているレースだけ取る。Worker の type=trio / wide）。
+//   表は「行ごとの td の並び {t: 文字, p: oddsPoint か, f: is-fs14 か}」にしてから読む（_oddsTableRows）。
+//   読む側 (_oddsQuinellaFromRows / _oddsTrioFromRows / _oddsPlaceFromRows) は DOM を使わない（テストは
+//   scripts/tests/test_odds_kinds.js）。公式ページの作りは 2連単・3連単と同じ「番号の欄 + オッズの欄」の組:
+//     2連複・拡連複: 列 = 小さい方の艇（1〜）、各組の番号の欄 = 大きい方の艇。行 = 大きい方の艇 2〜6
+//     3連複: 3連単と同じ。各グループの先頭行は列ごとに (2番目, 3番目, オッズ)、続く行は (3番目, オッズ)
+//   キーは小さい順に '1-2' / '1-2-3'（lab_picks.js の quinella / trio と同じ）。複勝・拡連複は [下限, 上限]。
+// -----------------------------------------------------------------------------
+/* MOVED: function _oddsNum */
+// '1.2-1.5' → [1.2, 1.5]。'1.0' → [1.0, 1.0]。読めなければ null
+/* MOVED: function _oddsRange */
+/* MOVED: function _oddsTableRows */
+// オッズの欄か（oddsPoint の印、無ければ小数の文字）
+/* MOVED: function _oddsIsPoint */
+// 2連複 (range = false) / 拡連複 (range = true)。{ '1-2': 3.4 } / { '1-2': [1.2, 1.5] }。無ければ null
+/* MOVED: function _oddsQuinellaFromRows */
+// 3連複。{ '1-2-3': 12.3 }。無ければ null
+/* MOVED: function _oddsTrioFromRows */
+// 複勝。{ '1': [1.0, 1.2] }。各行の 1 つ目の欄 = 艇、3 つ目 = オッズ（単勝の表と同じ並び）。無ければ null
+/* MOVED: function _oddsPlaceFromRows */
+// ページの中のオッズの表（div.table1 の表。無ければ oddsPoint を含む表）
+/* MOVED: function _oddsTables */
+/* MOVED: function _parsePlaceHtml */
+// 2連複（odds2tf の 2 つ目の表）
+/* MOVED: function _parseQuinellaHtml */
+// 拡連複（oddsk の最後の表）
+/* MOVED: function _parseWideHtml */
+// 3連複（odds3f の最後の表）
+/* MOVED: function _parseTrioHtml */
+
+// full = true の時は 3連複・拡連複も取る（詳細画面で開いているレース。boatrace.jp への取得を増やしすぎないため）
 /* MOVED: function _fetchLiveOddsForRace */
+
+var _liveOddsLastFull = {};      // {"22-5": true} — 前回の取得で 3連複・拡連複も取ったか
+var _liveOddsWantFull = {};      // 取得中に詳細画面で開かれた → 終わったらもう 1 回 (full で) 取る
 
 /* MOVED: function _kickOffLiveOddsRefresh */
 
