@@ -368,7 +368,8 @@ function _labStatsHtml(history, today) {
   var day = {},
     all = {},
     order = [],
-    days = {};
+    days = {},
+    why = { n: 0, before: 0, noOdds: 0 };
   var add = function (/** @type {any} */ box, /** @type {string} */ id, /** @type {Array<number>} */ v) {
     var a = box[id] || (box[id] = { races: 0, hits: 0, inv: 0, pay: 0 });
     a.races++;
@@ -377,6 +378,12 @@ function _labStatsHtml(history, today) {
     a.pay += +v[1] || 0;
   };
   (Array.isArray(history) ? history : []).forEach(function (h) {
+    // 2026-12-15: 本日の結果の出たレースのうち、組が無かった理由（選ぶ前・更新前に残した予想 / オッズが無かった）
+    if (h && h.date === today && h.actual && h.actual.length) {
+      why.n++;
+      if (!h.lab_bets && !h.lab_skip) why.before++;
+      else if (Array.isArray(h.lab_skip) && h.lab_skip.length) why.noOdds++;
+    }
     if (!h || !h.lab_res || !h.actual || !h.actual.length) return;
     var any = false;
     Object.keys(h.lab_res).forEach(function (id) {
@@ -453,6 +460,17 @@ function _labStatsHtml(history, today) {
   else
     h +=
       '<div style="font-size:12px;color:var(--text-dim);padding:8px">本日はまだ数えたレースがありません。選んだ後に予想を残したレースを、結果が出たら数えます。</div>';
+  if (hasSel && (why.before || why.noOdds)) {
+    var parts = [];
+    if (why.before) parts.push('選ぶ前（またはアプリの更新前）に予想を残したレース ' + why.before);
+    if (why.noOdds) parts.push('オッズが取れず、期待値・人気の買い方の組を出せなかったレース ' + why.noOdds);
+    h +=
+      '<div style="font-size:11px;color:var(--text-dim);padding:6px 8px">本日結果の出た ' +
+      why.n +
+      ' レースのうち、' +
+      parts.join('、') +
+      '。オッズを使う買い方は、締切の 10 分前より後に取ったオッズがある時だけ組が出ます（アプリを開いている間に取ります）。</div>';
+  }
   if (nDays > 1 || (nDays === 1 && !days[today])) {
     h += '<div class="card-header-row" style="margin-top:8px">🧪 記録が残っている ' + nDays + ' 日分</div>';
     h += table(all);

@@ -9084,7 +9084,20 @@
     });
     return { rows, total };
   }
-  function _labPlanFor(pred, raceOdds) {
+  function _labOddsFresh(raceOdds, sid, rn) {
+    if (!raceOdds || typeof _raceOddsAgeMin !== "function") return null;
+    var limit = typeof ODDS_STALE_EV_MIN !== "undefined" ? ODDS_STALE_EV_MIN : 10;
+    var now = Date.now(), ref = now;
+    if (sid != null && rn != null && typeof _closedAtMs === "function" && typeof programData !== "undefined") {
+      var pg = programData && programData[sid] && programData[sid][rn];
+      var close = pg ? _closedAtMs(pg.race_closed_at) : null;
+      if (close != null && close < now) ref = close;
+    }
+    var age = _raceOddsAgeMin(raceOdds, now);
+    if (age == null) return null;
+    return now - age * 6e4 >= ref - limit * 6e4 ? raceOdds : null;
+  }
+  function _labPlanFor(pred, raceOdds, sid, rn) {
     var sel = labLoadPicks();
     if (!sel || !pred || !Array.isArray(pred.marks) || typeof buildTrifectaProbDist !== "function") return null;
     var dist;
@@ -9093,25 +9106,36 @@
     } catch (_) {
       return null;
     }
-    var age = raceOdds && typeof _raceOddsAgeMin === "function" ? _raceOddsAgeMin(raceOdds) : null;
-    var limit = typeof ODDS_STALE_EV_MIN !== "undefined" ? ODDS_STALE_EV_MIN : 10;
-    var fresh = raceOdds && age != null && age <= limit ? raceOdds : null;
-    var plan = labPlan(sel.ids, labPicks(dist, fresh), sel.budget);
+    var plan = labPlan(sel.ids, labPicks(dist, _labOddsFresh(raceOdds, sid, rn)), sel.budget);
     plan.sel = sel;
     return plan;
+  }
+  function _labNeedOdds() {
+    var sel = labLoadPicks(), out = { any: false, full: false };
+    if (!sel) return out;
+    sel.ids.forEach(function(id) {
+      var s = _labStrategy(id);
+      if (!s || !s.odds) return;
+      out.any = true;
+      if (s.kind === "trio") out.full = true;
+    });
+    return out;
   }
   function _labNormCombo(kind, combo) {
     var d = String(combo).match(/[1-6]/g) || [];
     if (kind === "qu" || kind === "trio") return d.sort().join("=");
     return d.join("-");
   }
-  function _labBetsFor(pred, sid, rn) {
+  function _labRecordFor(pred, sid, rn) {
     var odds = typeof getOddsForRace === "function" ? getOddsForRace(sid, rn) : null;
-    var plan = _labPlanFor(pred, odds);
-    if (!plan) return null;
-    var out = {}, n = 0;
+    var plan = _labPlanFor(pred, odds, sid, rn);
+    if (!plan) return { bets: null, skip: null };
+    var out = {}, skip = [], n = 0;
     plan.rows.forEach(function(r) {
-      if (!r.tickets.length) return;
+      if (!r.tickets.length) {
+        if (r.src.noOdds) skip.push(r.s.id);
+        return;
+      }
       out[r.s.id] = {
         k: r.s.kind,
         t: r.tickets.map(function(t) {
@@ -9120,7 +9144,10 @@
       };
       n++;
     });
-    return n ? out : null;
+    return { bets: n ? out : null, skip: skip.length ? skip : null };
+  }
+  function _labBetsFor(pred, sid, rn) {
+    return _labRecordFor(pred, sid, rn).bets;
   }
   function labStrategyLabel(id) {
     var s = _labStrategy(id);
@@ -9154,6 +9181,9 @@
   globalThis.labAllocate = labAllocate;
   globalThis.labPlan = labPlan;
   globalThis._labBetsFor = _labBetsFor;
+  globalThis._labRecordFor = _labRecordFor;
+  globalThis._labNeedOdds = _labNeedOdds;
+  globalThis._labOddsFresh = _labOddsFresh;
   globalThis._labNormCombo = _labNormCombo;
   globalThis.labStrategyLabel = labStrategyLabel;
 })();
@@ -11547,6 +11577,7 @@ async function _autoSavePreClosePredictions(){
   _autoSaveBusy = true;
   try{
     var today = todayStr(), now = Date.now(), targets = [];
+    var labOdds = typeof _labNeedOdds === 'function' ? _labNeedOdds() : null;
     for(var sid in programData){
       for(var rn in programData[sid]){
         var p = programData[sid][rn];
@@ -11558,6 +11589,11 @@ async function _autoSavePreClosePredictions(){
         if(res && (res.isFinished || res.isCancelled)) continue;
         if(typeof _raceCancelled==='function' && _raceCancelled(sid, rn)) continue;   // 全日中止・順延
         targets.push([sid, rn]);
+        // 2026-12-15: 裏ページでオッズを使う買い方（期待値など）を選んでいれば、締切 5 分前からのレースのオッズを取る
+        //   （組はオッズが新しい時だけ出る。取ったオッズは次の poll の保存で使う）
+        if(ms - now <= 5 * 60000 && labOdds && labOdds.any && typeof _kickOffLiveOddsRefresh === 'function'){
+          try{ _kickOffLiveOddsRefresh(sid, rn, labOdds.full); }catch(e){}
+        }
       }
     }
     if(!targets.length) return 0;
@@ -11789,6 +11825,7 @@ function _predFields(pred, sid, rn){
   //   「1 艇でも欠けたら無し」でレースごと捨てられる。0 の艇は、校正の当てはめも検証の集計も数えない（0 < p < 1 だけを使う）。
   var absent = {};
   (pred.absent||[]).forEach(function(b){ absent[b] = true; });
+  var lab = typeof _labRecordFor === 'function' ? _labRecordFor(pred, sid, rn) : {bets: null, skip: null};
   return {
     predicted: pred.marks.map(function(m){return m.boat}),
     mark_probs: (function(){
@@ -11823,7 +11860,9 @@ function _predFields(pred, sid, rn){
     raceType: pred.raceType,
     pred_snapshot: _buildPredSnapshot(pred),
     // 2026-12-15: 裏ページで選んだ買い方の組と金額（選びが無ければ null。lab_picks.js。結果で _labJudge が判定）
-    lab_bets: typeof _labBetsFor === 'function' ? _labBetsFor(pred, sid, rn) : null
+    lab_bets: lab.bets,
+    // 2026-12-15: オッズが無くて組を出せなかった買い方（成績タブが、数えなかった理由を出す）
+    lab_skip: lab.skip
   };
 }
 
@@ -11884,7 +11923,8 @@ function savePrediction(date,sid,rn,pred,result,batch){
       // 無変化（🔥穴の組も比べる。穴だけが変わった時に保存しないと、締切の時に出ていた穴の組と記録がずれる）
       if(existing.pred_snapshot && JSON.stringify(existing.pred_snapshot)===JSON.stringify(nf.pred_snapshot) &&
          JSON.stringify(existing.ana_bets||[])===JSON.stringify(nf.ana_bets) &&
-         JSON.stringify(existing.lab_bets||null)===JSON.stringify(nf.lab_bets||null)){
+         JSON.stringify(existing.lab_bets||null)===JSON.stringify(nf.lab_bets||null) &&
+         JSON.stringify(existing.lab_skip||null)===JSON.stringify(nf.lab_skip||null)){
         if(existing.pv !== pvN){ existing.pv = pvN; _commit(); }
         return;
       }
@@ -13776,11 +13816,12 @@ async function _fetchLiveOddsForRace(sid, rn, full){
   }
 }
 
-function _kickOffLiveOddsRefresh(sid, rn){
+function _kickOffLiveOddsRefresh(sid, rn, wantFull){
   var key = sid + '-' + rn;
   var now = Date.now();
-  // 2026-12-15: 詳細画面で開いているレースは、3連複・拡連複も取る
-  var full = currentStadium == sid && currentRace == rn;
+  // 2026-12-15: 詳細画面で開いているレースは、3連複・拡連複も取る（wantFull: 裏ページで 3連複の期待値の買い方を
+  //   選んでいる時の、締切前の自動保存から）
+  var full = !!wantFull || (currentStadium == sid && currentRace == rn);
   // throttle 30s 同レース（3連複・拡連複を取っていなければ、開いた時は待たない）
   if(_liveOddsLastFetched[key] && now - _liveOddsLastFetched[key] < 30000 && (!full || _liveOddsLastFull[key])) return;
   if(_liveOddsInflight[key]){ if(full) _liveOddsWantFull[key] = true; return; }
@@ -13791,7 +13832,7 @@ function _kickOffLiveOddsRefresh(sid, rn){
     _liveOddsInflight[key] = false;
     if(_liveOddsWantFull[key] && !wasFull){
       _liveOddsWantFull[key] = false;
-      if(live) setTimeout(function(){ _kickOffLiveOddsRefresh(sid, rn); }, 0);
+      if(live) setTimeout(function(){ _kickOffLiveOddsRefresh(sid, rn, true); }, 0);
     }
     _liveOddsWantFull[key] = false;
     if(!live) return;

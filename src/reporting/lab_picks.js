@@ -5,7 +5,11 @@
 //   アプリの賭け金の提案（ENABLE_STAKE_SUGGESTION。既定 OFF）とは別の表示で、そちらの値は変えない。
 // 2026-12-15: 予想を履歴に残す時に、選んだ買い方の組と金額も残す（_labBetsFor → 履歴の lab_bets）。
 //   結果が出たら critical の _labJudge が lab_res = {id: [投資, 払戻, 的中]} を付け、成績タブ（stats_page.js）が数える。
-// REST_ONLY（app-rest。予想を作る chunk と同じ）。呼出: html = _renderLabPicks(pred, raceOdds) / bets = _labBetsFor(pred, sid, rn)
+// 2026-12-15: 利用者の報告「本日裏ページで選んだ買い方が2レースしか反映されていない」。オッズを使う買い方は、締切の
+//   10 分前より後に取ったオッズがある時だけ組が出る。オッズを取るのは詳細画面で開いたレースだけだったので、締切前の
+//   自動保存が、締切 5 分前からのレースのオッズを取りに行く（_labNeedOdds）。組を出せなかった買い方は lab_skip に残し、
+//   成績タブが数えなかった理由を出す。
+// REST_ONLY（app-rest。予想を作る chunk と同じ）。呼出: html = _renderLabPicks(pred, raceOdds) / r = _labRecordFor(pred, sid, rn)
 
 'use strict';
 
@@ -450,9 +454,28 @@ function labPlan(ids, picks, budget) {
   return { rows: rows, total: total };
 }
 
+// 2026-12-15: オッズを使えるか。10 分以内に取ったものだけ（古いと期待値が大きく出る。race_detail_bets の EV と同じ線）。
+//   sid・rn が分かる時は、締切を過ぎたレースは「締切の 10 分前より後に取ったオッズ」なら使う（締切の後に予想を
+//   作り直す時 = _lockDeadlinePredictions に、締切の前に取れていたオッズの組が消えないように。締切の後に取ったオッズは
+//   確定のオッズ）。
+function _labOddsFresh(raceOdds, sid, rn) {
+  if (!raceOdds || typeof _raceOddsAgeMin !== 'function') return null;
+  var limit = typeof ODDS_STALE_EV_MIN !== 'undefined' ? ODDS_STALE_EV_MIN : 10;
+  var now = Date.now(),
+    ref = now;
+  if (sid != null && rn != null && typeof _closedAtMs === 'function' && typeof programData !== 'undefined') {
+    var pg = programData && programData[sid] && programData[sid][rn];
+    var close = pg ? _closedAtMs(pg.race_closed_at) : null;
+    if (close != null && close < now) ref = close;
+  }
+  var age = _raceOddsAgeMin(raceOdds, now);
+  if (age == null) return null;
+  // 取った時刻 = now - age 分。ref（締切か今）の limit 分前より後なら使う
+  return now - age * 60000 >= ref - limit * 60000 ? raceOdds : null;
+}
+
 // 予想 + オッズ → 選んだ買い方の組と金額（labPlan の形）。選びが無い・予想が使えない時は null。
-//   オッズは 10 分以内に取ったものだけ使う（古いと期待値が大きく出る。race_detail_bets の EV と同じ線）
-function _labPlanFor(pred, raceOdds) {
+function _labPlanFor(pred, raceOdds, sid, rn) {
   var sel = labLoadPicks();
   if (!sel || !pred || !Array.isArray(pred.marks) || typeof buildTrifectaProbDist !== 'function') return null;
   var dist;
@@ -461,12 +484,26 @@ function _labPlanFor(pred, raceOdds) {
   } catch (_) {
     return null;
   }
-  var age = raceOdds && typeof _raceOddsAgeMin === 'function' ? _raceOddsAgeMin(raceOdds) : null;
-  var limit = typeof ODDS_STALE_EV_MIN !== 'undefined' ? ODDS_STALE_EV_MIN : 10;
-  var fresh = raceOdds && age != null && age <= limit ? raceOdds : null;
-  var plan = labPlan(sel.ids, labPicks(dist, fresh), sel.budget);
+  var plan = labPlan(sel.ids, labPicks(dist, _labOddsFresh(raceOdds, sid, rn)), sel.budget);
   plan.sel = sel;
   return plan;
+}
+
+/**
+ * 選んだ買い方に、オッズを使う買い方があるか（期待値・人気順・混ぜた順）。{any, full}。full = 3連複のオッズも要る。
+ * 締切前の自動保存（_autoSavePreClosePredictions）が、締切の近いレースのオッズを取りに行くかの判断に使う。
+ */
+function _labNeedOdds() {
+  var sel = labLoadPicks(),
+    out = { any: false, full: false };
+  if (!sel) return out;
+  sel.ids.forEach(function (id) {
+    var s = _labStrategy(id);
+    if (!s || !s.odds) return;
+    out.any = true;
+    if (s.kind === 'trio') out.full = true;
+  });
+  return out;
 }
 
 // 組の書き方を払戻の書き方にそろえる（単勝 '1'、2連単・3連単 '1-2-3'、2連複・3連複は小さい順に '1=2=3'）。
@@ -478,17 +515,22 @@ function _labNormCombo(kind, combo) {
 }
 
 /**
- * 履歴に残す、選んだ買い方の組と金額。{id: {k: 券種, t: [[組, 円], …]}}。組の無い買い方は入れない。無ければ null。
- * savePrediction（critical の _predFields）が予想を残す時に呼ぶ。締切までは予想と一緒に書き換わり、締切の後は変わらない。
+ * 履歴に残す、選んだ買い方の組と金額と、オッズが無くて組を出せなかった買い方。
+ *   {bets: {id: {k: 券種, t: [[組, 円], …]}} か null, skip: [id, …] か null}
+ * savePrediction（_predFields）が予想を残す時に呼ぶ。締切までは予想と一緒に書き換わり、締切の後は変わらない。
  */
-function _labBetsFor(pred, sid, rn) {
+function _labRecordFor(pred, sid, rn) {
   var odds = typeof getOddsForRace === 'function' ? getOddsForRace(sid, rn) : null;
-  var plan = _labPlanFor(pred, odds);
-  if (!plan) return null;
+  var plan = _labPlanFor(pred, odds, sid, rn);
+  if (!plan) return { bets: null, skip: null };
   var out = {},
+    skip = [],
     n = 0;
   plan.rows.forEach(function (r) {
-    if (!r.tickets.length) return;
+    if (!r.tickets.length) {
+      if (r.src.noOdds) skip.push(r.s.id);
+      return;
+    }
     out[r.s.id] = {
       k: r.s.kind,
       t: r.tickets.map(function (t) {
@@ -497,7 +539,11 @@ function _labBetsFor(pred, sid, rn) {
     };
     n++;
   });
-  return n ? out : null;
+  return { bets: n ? out : null, skip: skip.length ? skip : null };
+}
+/** 履歴に残す、選んだ買い方の組と金額。{id: {k: 券種, t: [[組, 円], …]}}。組の無い買い方は入れない。無ければ null。 */
+function _labBetsFor(pred, sid, rn) {
+  return _labRecordFor(pred, sid, rn).bets;
 }
 
 /** 買い方の名前（成績タブが使う）。知らない id はそのまま。 */
@@ -553,5 +599,8 @@ globalThis.labPicks = labPicks;
 globalThis.labAllocate = labAllocate;
 globalThis.labPlan = labPlan;
 globalThis._labBetsFor = _labBetsFor;
+globalThis._labRecordFor = _labRecordFor;
+globalThis._labNeedOdds = _labNeedOdds;
+globalThis._labOddsFresh = _labOddsFresh;
 globalThis._labNormCombo = _labNormCombo;
 globalThis.labStrategyLabel = labStrategyLabel;
