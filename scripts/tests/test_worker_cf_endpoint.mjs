@@ -449,5 +449,34 @@ await t('1 run の展示スクレイプは MAX_HTML_SCRAPES_PER_RUN (12) を超�
   } finally { st.restore(); }
 });
 
+// 2026-12-15: 3連複 (odds3f)・拡連複 (oddsk) のページも通す（アプリの券種の切り替え）。知らない type は 400
+await t('odds-proxy: type ごとに公式のオッズのページを取る（trio = odds3f / wide = oddsk）', async () => {
+  const f = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (input) => {
+    seen.push(String(input && input.url ? input.url : input));
+    return new Response('<html></html>', { status: 200, headers: { 'content-type': 'text/html' } });
+  };
+  try {
+    const env = { BOATRACE_KV: makeKV() };
+    const want = { win: 'oddstf', exacta: 'odds2tf', trifecta: 'odds3t', trio: 'odds3f', wide: 'oddsk' };
+    for (const [type, page] of Object.entries(want)) {
+      seen.length = 0;
+      const res = await worker.fetch(req(`/odds-proxy?type=${type}&sid=2&rno=12&hd=20261214`), env, CTX);
+      assert.strictEqual(res.status, 200, type + ' が 200 でない');
+      assert.ok(
+        seen.some((u) => u === `https://www.boatrace.jp/owpc/pc/race/${page}?rno=12&jcd=02&hd=20261214`),
+        type + ' の取得先が違う: ' + seen.join(' ')
+      );
+    }
+    seen.length = 0;
+    const bad = await worker.fetch(req('/odds-proxy?type=place&sid=2&rno=12&hd=20261214'), env, CTX);
+    assert.strictEqual(bad.status, 400, '知らない type が通っている');
+    assert.strictEqual(seen.length, 0, '知らない type で公式のページを取っている');
+  } finally {
+    globalThis.fetch = f;
+  }
+});
+
 console.log(`\n合計: ${pass} PASS / ${fail} FAIL`);
 process.exit(fail === 0 ? 0 : 1);

@@ -57,8 +57,8 @@
 <!-- PI-fix: critical + rest の両方を preload して起動を確実にする
      （rest 内に renderStats / predictRace / openRace / calcTodayStats 等
       ユーザ操作で即必要な関数があり、lazy load では race condition の温床） -->
-<link rel="preload" href="assets/app-critical.min.js?v=e39ea993" as="script">
-<link rel="preload" href="assets/app-rest.min.js?v=e39ea993" as="script">
+<link rel="preload" href="assets/app-critical.min.js?v=054cf8bc" as="script">
+<link rel="preload" href="assets/app-rest.min.js?v=054cf8bc" as="script">
 <!-- PG-8: critical data fetch を preload で先行（HTML parse と並列化） -->
 <link rel="preload" href="https://boatraceopenapi.github.io/programs/v2/today.json" as="fetch" crossorigin>
 <link rel="preload" href="https://boatraceopenapi.github.io/previews/v2/today.json" as="fetch" crossorigin>
@@ -475,6 +475,21 @@ table.lg td{white-space:nowrap}table.lg .lg-v{text-align:left}table.lg .pl{margi
 .exacta-matrix{width:100%;border-collapse:collapse;font-size:10px;background:var(--card-bg);border:1px solid var(--border);max-width:360px}
 .exacta-matrix th,.exacta-matrix td{padding:4px;text-align:center;border:1px solid var(--border);min-width:42px}
 .exacta-matrix .diag{background:#F0F0F0;color:var(--text-dim)}
+/* 2026-12-15: オッズの券種の切り替えと、単勝・複勝・2連複・拡連複・3連複の表 */
+.odds-kind-toggle{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:4px 0 8px}
+.odds-kind-btn{padding:6px 2px;min-height:36px;font-size:12px;font-weight:700;border:1px solid var(--border);background:var(--card-bg);color:var(--text-dim);border-radius:8px;cursor:pointer}
+.odds-kind-btn.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+.odds-section-note{font-size:11px;color:var(--text-dim)}
+.odds-empty{text-align:center;font-size:13px;color:var(--text-dim)}
+.odds-empty span{font-size:11px}
+.odds-winplace td{font-size:12px}
+.odds-winplace .odds-name{text-align:left;white-space:nowrap}
+.odds-wide td{font-size:10px;line-height:13px}
+.odds-hi{display:block;font-size:9px;color:var(--text-dim)}
+.odds-trio-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+.odds-trio-cell{border:1px solid var(--border);border-radius:4px;padding:3px 1px;text-align:center;font-variant-numeric:tabular-nums}
+.odds-trio-cell .odds{display:block;font-size:11px;font-weight:600;line-height:14px}
+.odds-mini-badge{display:inline-block;width:13px;height:13px;line-height:13px;margin:0 1px;border-radius:2px;font-size:10px;font-weight:700;text-align:center}
 
 /* Racer photo (data/photos/{racer_number}.jpg) */
 .racer-photo{width:38px;height:50px;object-fit:cover;border-radius:4px;background:#F0F0F0;display:block;margin:0 auto 3px;border:1px solid var(--border)}
@@ -968,9 +983,9 @@ button.action-btn:active{background:#F0F0F0}
      旧 lazy 方式は code split 境界で race condition を起こし、ユーザ操作で
      ReferenceError が頻発するため撤廃。?v=N は HTTP cache bypass の
      cache-bust（SW は normalizeRequest で query を剥がす）。 -->
-<script src="assets/app-critical.min.js?v=e39ea993" defer></script>
-<script src="assets/app-rest.min.js?v=e39ea993" defer></script>
+<script src="assets/app-critical.min.js?v=054cf8bc" defer></script>
+<script src="assets/app-rest.min.js?v=054cf8bc" defer></script>
 <!-- 2026-12-08: 新しい版を公開した後、前の版の JS が動いていたら 1 回だけ読み直す見張り役（assets/app-guard.min.js） -->
-<script src="assets/app-guard.min.js?v=e39ea993" defer></script>
+<script src="assets/app-guard.min.js?v=054cf8bc" defer></script>
 </body>
 </html>

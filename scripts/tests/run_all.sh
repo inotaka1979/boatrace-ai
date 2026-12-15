@@ -410,6 +410,9 @@ step "Bet comparison picks / payouts (scripts/bet_compare.py)" \
 #   裏ページで選んだ買い方をレース詳細に出す（src/reporting/lab_picks.js。組の選び方と金額の割り振りが bet_compare.py と同じ）
 step "Lab picks in race detail (src/reporting/lab_picks.js)" \
      "node scripts/tests/test_lab_picks.js"
+#   オッズの券種（単勝・複勝・2連複・拡連複・3連複も読んで出す。3連複・拡連複は開いているレースだけ取る）
+step "Odds of all bet types (assets/app.js _oddsTableRows / renderOddsSection)" \
+     "node scripts/tests/test_odds_kinds.js"
 #   裏ページで選んだ買い方の成績（履歴の lab_bets → 結果で lab_res → 成績タブの表）
 step "Lab picks results in stats tab (lab_bets / _labJudge / _labStatsHtml)" \
      "node scripts/tests/test_lab_results.js"

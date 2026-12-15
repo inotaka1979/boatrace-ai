@@ -2680,7 +2680,8 @@ export default {
       const sid  = url.searchParams.get('sid') || '';
       const rno  = url.searchParams.get('rno') || '';
       const hd   = url.searchParams.get('hd')  || '';
-      const endpoints = { win: 'oddstf', exacta: 'odds2tf', trifecta: 'odds3t' };
+      // 2026-12-15: 3連複 (odds3f)・拡連複 (oddsk) も通す。単勝・複勝は oddstf、2連単・2連複は odds2tf の 1 ページ
+      const endpoints = { win: 'oddstf', exacta: 'odds2tf', trifecta: 'odds3t', trio: 'odds3f', wide: 'oddsk' };
       if (!endpoints[type] || !/^\d+$/.test(sid) || !/^\d+$/.test(rno) || !/^\d{8}$/.test(hd)) {
         return new Response('bad params', { status: 400, headers: CORS });
       }
