@@ -12888,6 +12888,7 @@ async function _autoSavePreClosePredictions(){
   _autoSaveBusy = true;
   try{
     var today = todayStr(), now = Date.now(), targets = [];
+    var labOdds = typeof _labNeedOdds === 'function' ? _labNeedOdds() : null;
     for(var sid in programData){
       for(var rn in programData[sid]){
         var p = programData[sid][rn];
@@ -12899,6 +12900,11 @@ async function _autoSavePreClosePredictions(){
         if(res && (res.isFinished || res.isCancelled)) continue;
         if(typeof _raceCancelled==='function' && _raceCancelled(sid, rn)) continue;   // 全日中止・順延
         targets.push([sid, rn]);
+        // 2026-12-15: 裏ページでオッズを使う買い方（期待値など）を選んでいれば、締切 5 分前からのレースのオッズを取る
+        //   （組はオッズが新しい時だけ出る。取ったオッズは次の poll の保存で使う）
+        if(ms - now <= 5 * 60000 && labOdds && labOdds.any && typeof _kickOffLiveOddsRefresh === 'function'){
+          try{ _kickOffLiveOddsRefresh(sid, rn, labOdds.full); }catch(e){}
+        }
       }
     }
     if(!targets.length) return 0;
@@ -13152,6 +13158,7 @@ function _predFields(pred, sid, rn){
   //   「1 艇でも欠けたら無し」でレースごと捨てられる。0 の艇は、校正の当てはめも検証の集計も数えない（0 < p < 1 だけを使う）。
   var absent = {};
   (pred.absent||[]).forEach(function(b){ absent[b] = true; });
+  var lab = typeof _labRecordFor === 'function' ? _labRecordFor(pred, sid, rn) : {bets: null, skip: null};
   return {
     predicted: pred.marks.map(function(m){return m.boat}),
     mark_probs: (function(){
@@ -13186,7 +13193,9 @@ function _predFields(pred, sid, rn){
     raceType: pred.raceType,
     pred_snapshot: _buildPredSnapshot(pred),
     // 2026-12-15: 裏ページで選んだ買い方の組と金額（選びが無ければ null。lab_picks.js。結果で _labJudge が判定）
-    lab_bets: typeof _labBetsFor === 'function' ? _labBetsFor(pred, sid, rn) : null
+    lab_bets: lab.bets,
+    // 2026-12-15: オッズが無くて組を出せなかった買い方（成績タブが、数えなかった理由を出す）
+    lab_skip: lab.skip
   };
 }
 // batch (任意): {history: 配列, dirty: bool}。渡すと localStorage を読み書きせず、その配列を
@@ -13248,7 +13257,8 @@ function savePrediction(date,sid,rn,pred,result,batch){
       // 無変化（🔥穴の組も比べる。穴だけが変わった時に保存しないと、締切の時に出ていた穴の組と記録がずれる）
       if(existing.pred_snapshot && JSON.stringify(existing.pred_snapshot)===JSON.stringify(nf.pred_snapshot) &&
          JSON.stringify(existing.ana_bets||[])===JSON.stringify(nf.ana_bets) &&
-         JSON.stringify(existing.lab_bets||null)===JSON.stringify(nf.lab_bets||null)){
+         JSON.stringify(existing.lab_bets||null)===JSON.stringify(nf.lab_bets||null) &&
+         JSON.stringify(existing.lab_skip||null)===JSON.stringify(nf.lab_skip||null)){
         if(existing.pv !== pvN){ existing.pv = pvN; _commit(); }
         return;
       }
@@ -18767,7 +18777,20 @@ async function _loadNextOpen(){
     });
     return { rows, total };
   }
-  function _labPlanFor(pred, raceOdds) {
+  function _labOddsFresh(raceOdds, sid, rn) {
+    if (!raceOdds || typeof _raceOddsAgeMin !== "function") return null;
+    var limit = typeof ODDS_STALE_EV_MIN !== "undefined" ? ODDS_STALE_EV_MIN : 10;
+    var now = Date.now(), ref = now;
+    if (sid != null && rn != null && typeof _closedAtMs === "function" && typeof programData !== "undefined") {
+      var pg = programData && programData[sid] && programData[sid][rn];
+      var close = pg ? _closedAtMs(pg.race_closed_at) : null;
+      if (close != null && close < now) ref = close;
+    }
+    var age = _raceOddsAgeMin(raceOdds, now);
+    if (age == null) return null;
+    return now - age * 6e4 >= ref - limit * 6e4 ? raceOdds : null;
+  }
+  function _labPlanFor(pred, raceOdds, sid, rn) {
     var sel = labLoadPicks();
     if (!sel || !pred || !Array.isArray(pred.marks) || typeof buildTrifectaProbDist !== "function") return null;
     var dist;
@@ -18776,25 +18799,36 @@ async function _loadNextOpen(){
     } catch (_) {
       return null;
     }
-    var age = raceOdds && typeof _raceOddsAgeMin === "function" ? _raceOddsAgeMin(raceOdds) : null;
-    var limit = typeof ODDS_STALE_EV_MIN !== "undefined" ? ODDS_STALE_EV_MIN : 10;
-    var fresh = raceOdds && age != null && age <= limit ? raceOdds : null;
-    var plan = labPlan(sel.ids, labPicks(dist, fresh), sel.budget);
+    var plan = labPlan(sel.ids, labPicks(dist, _labOddsFresh(raceOdds, sid, rn)), sel.budget);
     plan.sel = sel;
     return plan;
+  }
+  function _labNeedOdds() {
+    var sel = labLoadPicks(), out = { any: false, full: false };
+    if (!sel) return out;
+    sel.ids.forEach(function(id) {
+      var s = _labStrategy(id);
+      if (!s || !s.odds) return;
+      out.any = true;
+      if (s.kind === "trio") out.full = true;
+    });
+    return out;
   }
   function _labNormCombo(kind, combo) {
     var d = String(combo).match(/[1-6]/g) || [];
     if (kind === "qu" || kind === "trio") return d.sort().join("=");
     return d.join("-");
   }
-  function _labBetsFor(pred, sid, rn) {
+  function _labRecordFor(pred, sid, rn) {
     var odds = typeof getOddsForRace === "function" ? getOddsForRace(sid, rn) : null;
-    var plan = _labPlanFor(pred, odds);
-    if (!plan) return null;
-    var out = {}, n = 0;
+    var plan = _labPlanFor(pred, odds, sid, rn);
+    if (!plan) return { bets: null, skip: null };
+    var out = {}, skip = [], n = 0;
     plan.rows.forEach(function(r) {
-      if (!r.tickets.length) return;
+      if (!r.tickets.length) {
+        if (r.src.noOdds) skip.push(r.s.id);
+        return;
+      }
       out[r.s.id] = {
         k: r.s.kind,
         t: r.tickets.map(function(t) {
@@ -18803,7 +18837,10 @@ async function _loadNextOpen(){
       };
       n++;
     });
-    return n ? out : null;
+    return { bets: n ? out : null, skip: skip.length ? skip : null };
+  }
+  function _labBetsFor(pred, sid, rn) {
+    return _labRecordFor(pred, sid, rn).bets;
   }
   function labStrategyLabel(id) {
     var s = _labStrategy(id);
@@ -18837,6 +18874,9 @@ async function _loadNextOpen(){
   globalThis.labAllocate = labAllocate;
   globalThis.labPlan = labPlan;
   globalThis._labBetsFor = _labBetsFor;
+  globalThis._labRecordFor = _labRecordFor;
+  globalThis._labNeedOdds = _labNeedOdds;
+  globalThis._labOddsFresh = _labOddsFresh;
   globalThis._labNormCombo = _labNormCombo;
   globalThis.labStrategyLabel = labStrategyLabel;
 })();
@@ -20466,7 +20506,7 @@ function _rateColor(rate){
       hasSel = !!(typeof localStorage !== "undefined" && localStorage.getItem("boatrace_lab_picks"));
     } catch (_) {
     }
-    var day = {}, all = {}, order = [], days = {};
+    var day = {}, all = {}, order = [], days = {}, why = { n: 0, before: 0, noOdds: 0 };
     var add = function(box, id, v) {
       var a = box[id] || (box[id] = { races: 0, hits: 0, inv: 0, pay: 0 });
       a.races++;
@@ -20475,6 +20515,11 @@ function _rateColor(rate){
       a.pay += +v[1] || 0;
     };
     (Array.isArray(history) ? history : []).forEach(function(h2) {
+      if (h2 && h2.date === today && h2.actual && h2.actual.length) {
+        why.n++;
+        if (!h2.lab_bets && !h2.lab_skip) why.before++;
+        else if (Array.isArray(h2.lab_skip) && h2.lab_skip.length) why.noOdds++;
+      }
       if (!h2 || !h2.lab_res || !h2.actual || !h2.actual.length) return;
       var any = false;
       Object.keys(h2.lab_res).forEach(function(id) {
@@ -20521,6 +20566,12 @@ function _rateColor(rate){
     if (Object.keys(day).length) h += table(day);
     else
       h += '<div style="font-size:12px;color:var(--text-dim);padding:8px">\u672C\u65E5\u306F\u307E\u3060\u6570\u3048\u305F\u30EC\u30FC\u30B9\u304C\u3042\u308A\u307E\u305B\u3093\u3002\u9078\u3093\u3060\u5F8C\u306B\u4E88\u60F3\u3092\u6B8B\u3057\u305F\u30EC\u30FC\u30B9\u3092\u3001\u7D50\u679C\u304C\u51FA\u305F\u3089\u6570\u3048\u307E\u3059\u3002</div>';
+    if (hasSel && (why.before || why.noOdds)) {
+      var parts = [];
+      if (why.before) parts.push("\u9078\u3076\u524D\uFF08\u307E\u305F\u306F\u30A2\u30D7\u30EA\u306E\u66F4\u65B0\u524D\uFF09\u306B\u4E88\u60F3\u3092\u6B8B\u3057\u305F\u30EC\u30FC\u30B9 " + why.before);
+      if (why.noOdds) parts.push("\u30AA\u30C3\u30BA\u304C\u53D6\u308C\u305A\u3001\u671F\u5F85\u5024\u30FB\u4EBA\u6C17\u306E\u8CB7\u3044\u65B9\u306E\u7D44\u3092\u51FA\u305B\u306A\u304B\u3063\u305F\u30EC\u30FC\u30B9 " + why.noOdds);
+      h += '<div style="font-size:11px;color:var(--text-dim);padding:6px 8px">\u672C\u65E5\u7D50\u679C\u306E\u51FA\u305F ' + why.n + " \u30EC\u30FC\u30B9\u306E\u3046\u3061\u3001" + parts.join("\u3001") + "\u3002\u30AA\u30C3\u30BA\u3092\u4F7F\u3046\u8CB7\u3044\u65B9\u306F\u3001\u7DE0\u5207\u306E 10 \u5206\u524D\u3088\u308A\u5F8C\u306B\u53D6\u3063\u305F\u30AA\u30C3\u30BA\u304C\u3042\u308B\u6642\u3060\u3051\u7D44\u304C\u51FA\u307E\u3059\uFF08\u30A2\u30D7\u30EA\u3092\u958B\u3044\u3066\u3044\u308B\u9593\u306B\u53D6\u308A\u307E\u3059\uFF09\u3002</div>";
+    }
     if (nDays > 1 || nDays === 1 && !days[today]) {
       h += '<div class="card-header-row" style="margin-top:8px">\u{1F9EA} \u8A18\u9332\u304C\u6B8B\u3063\u3066\u3044\u308B ' + nDays + " \u65E5\u5206</div>";
       h += table(all);
@@ -21484,11 +21535,12 @@ async function _fetchLiveOddsForRace(sid, rn, full){
 var _liveOddsLastFull = {};      // {"22-5": true} — 前回の取得で 3連複・拡連複も取ったか
 var _liveOddsWantFull = {};      // 取得中に詳細画面で開かれた → 終わったらもう 1 回 (full で) 取る
 
-function _kickOffLiveOddsRefresh(sid, rn){
+function _kickOffLiveOddsRefresh(sid, rn, wantFull){
   var key = sid + '-' + rn;
   var now = Date.now();
-  // 2026-12-15: 詳細画面で開いているレースは、3連複・拡連複も取る
-  var full = currentStadium == sid && currentRace == rn;
+  // 2026-12-15: 詳細画面で開いているレースは、3連複・拡連複も取る（wantFull: 裏ページで 3連複の期待値の買い方を
+  //   選んでいる時の、締切前の自動保存から）
+  var full = !!wantFull || (currentStadium == sid && currentRace == rn);
   // throttle 30s 同レース（3連複・拡連複を取っていなければ、開いた時は待たない）
   if(_liveOddsLastFetched[key] && now - _liveOddsLastFetched[key] < 30000 && (!full || _liveOddsLastFull[key])) return;
   if(_liveOddsInflight[key]){ if(full) _liveOddsWantFull[key] = true; return; }
@@ -21499,7 +21551,7 @@ function _kickOffLiveOddsRefresh(sid, rn){
     _liveOddsInflight[key] = false;
     if(_liveOddsWantFull[key] && !wasFull){
       _liveOddsWantFull[key] = false;
-      if(live) setTimeout(function(){ _kickOffLiveOddsRefresh(sid, rn); }, 0);
+      if(live) setTimeout(function(){ _kickOffLiveOddsRefresh(sid, rn, true); }, 0);
     }
     _liveOddsWantFull[key] = false;
     if(!live) return;

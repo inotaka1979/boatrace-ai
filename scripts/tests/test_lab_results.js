@@ -8,6 +8,10 @@
  *   - 締切の後は lab_bets を変えない（裏ページで選び直しても、もう締め切ったレースは前の選びのまま）
  *   - 払戻がまだ無い券種の買い方は数えない。届いたら判定し直す
  *   - 成績タブ: 本日の表と、記録が残っている日すべての表。上の券種別・合計には入れない
+ *   2026-12-15: 報告「本日裏ページで選んだ買い方が2レースしか反映されていない」
+ *   - オッズを使う買い方は、締切の 10 分前より後に取ったオッズがある時だけ組が出る（締切の後に作り直しても残る）
+ *   - 締切前の自動保存が、締切 5 分前からのレースのオッズを取りに行く（3連複の買い方なら 3連複も）
+ *   - 組が無かった理由（選ぶ前・更新前の記録 / オッズが無い）を成績タブに出す
  *
  *   node scripts/tests/test_lab_results.js
  */
@@ -180,27 +184,120 @@ t('成績タブ: 買い方ごとの的中・投資・回収・回収率。選び
   assert.ok(/3R<\/span><\/td><td>2 \(67%\)<\/td><td>¥300<\/td><td>¥270<\/td><td class="[^"]*">90%/.test(html));
 });
 
+t('オッズを使う買い方: 締切の 10 分前より後に取ったオッズなら、締切の後に作り直しても組が残る', () => {
+  const c = env(20); // 20 分前に締め切った
+  pick(c, ['W_fav']);
+  const odds = (agoMin) => ({
+    stadium: SID,
+    race: 1,
+    win: { 1: 3.0, 2: 6.0, 3: 8.0, 4: 12.0, 5: 15.0, 6: 30.0 },
+    _live_at: Date.now() - agoMin * 60000,
+  });
+  c.oddsData = { odds: [odds(25)] }; // 締切の 5 分前に取った
+  let r = c._labRecordFor(pred(), SID, 1);
+  assert.deepStrictEqual(plain(r.bets), { W_fav: { k: 'win', t: [['1', 100]] } });
+  assert.strictEqual(r.skip, null);
+  c.oddsData = { odds: [odds(35)] }; // 締切の 15 分前 = 古い
+  r = c._labRecordFor(pred(), SID, 1);
+  assert.strictEqual(r.bets, null);
+  assert.deepStrictEqual(plain(r.skip), ['W_fav'], '組を出せなかった買い方を残す');
+  // 締切の前は、今から 10 分以内
+  const d = env(-30);
+  pick(d, ['W_fav']);
+  d.oddsData = { odds: [odds(15)] };
+  assert.strictEqual(d._labRecordFor(pred(), SID, 1).bets, null);
+  d.oddsData = { odds: [odds(3)] };
+  assert.ok(d._labRecordFor(pred(), SID, 1).bets.W_fav);
+  // 履歴にも lab_skip が残る
+  const e = env(-30);
+  pick(e, ['W_top', 'W_ev12']);
+  e.savePrediction(e._day, SID, 1, pred(), null);
+  assert.deepStrictEqual(Object.keys(rowOf(e, 1).lab_bets), ['W_top']);
+  assert.deepStrictEqual(plain(rowOf(e, 1).lab_skip), ['W_ev12']);
+});
+
+t('締切前の自動保存: オッズを使う買い方を選んでいれば、締切 5 分前からのレースのオッズを取りに行く', async () => {
+  const run = async (ids, closeInMin) => {
+    const c = env(-closeInMin);
+    pick(c, ids);
+    const calls = [];
+    c._kickOffLiveOddsRefresh = (s, r, full) => calls.push([String(s), String(r), !!full]);
+    c.predictRace = () => null;
+    c._getAppWorker = () => null;
+    c._yieldToMain = () => Promise.resolve();
+    await c._autoSavePreClosePredictions();
+    return calls;
+  };
+  assert.deepStrictEqual(await run(['R_ev12'], 3), [
+    [String(SID), '1', true],
+    [String(SID), '2', true],
+  ]);
+  assert.deepStrictEqual(await run(['W_ev12'], 3), [
+    [String(SID), '1', false],
+    [String(SID), '2', false],
+  ]);
+  assert.deepStrictEqual(await run(['W_top'], 3), [], 'オッズを使わない買い方だけ');
+  assert.deepStrictEqual(await run(['W_ev12'], 10), [], '締切まで 5 分より前');
+});
+
+t('オッズの取得: 自動保存から頼まれた時は 3連複も取る', async () => {
+  const c = env(-3);
+  let got = null;
+  c._fetchLiveOddsForRace = (s, r, full) => {
+    got = full;
+    return Promise.resolve(null);
+  };
+  c._kickOffLiveOddsRefresh(SID, 7, true);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.strictEqual(got, true);
+});
+
+t('成績タブ: 本日、組が無かったレースの理由を出す', () => {
+  const c = env(-30);
+  pick(c, ['W_top', 'W_ev12']);
+  const H = [
+    { date: c._day, actual: [1, 2, 3] }, // 更新前の記録（lab_bets が無い）
+    { date: c._day, actual: [1, 2, 3], lab_bets: null, lab_skip: null }, // 選ぶ前
+    {
+      date: c._day,
+      actual: [1, 2, 3],
+      lab_bets: { W_top: { k: 'win', t: [['1', 100]] } },
+      lab_skip: ['W_ev12'],
+      lab_res: { W_top: [100, 150, 1] },
+    },
+    { date: c._day, actual: null }, // 結果の無いレースは数えない
+  ];
+  const html = c._labStatsHtml(H, c._day);
+  assert.ok(/本日結果の出た 3 レースのうち/.test(html), html);
+  assert.ok(/選ぶ前（またはアプリの更新前）に予想を残したレース 2/.test(html));
+  assert.ok(/期待値・人気の買い方の組を出せなかったレース 1/.test(html));
+  const none = c._labStatsHtml([H[2]], c._day).replace(/<[^>]+>/g, '');
+  assert.ok(/本日結果の出た 1 レースのうち/.test(none));
+});
+
 t('成績タブに組み込まれている（券種別の表の下）', () => {
   const fs = require('fs');
   const path = require('path');
   const sp = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'reporting', 'stats_page.js'), 'utf8');
   assert.ok(/recHtml \+= _labStatsHtml\(\);/.test(sp));
   const rest = fs.readFileSync(path.join(__dirname, '..', '..', 'assets', 'app-rest.js'), 'utf8');
-  assert.ok(rest.includes('function _labBetsFor(') && rest.includes('function _labJudge('), 'app-rest.js');
+  assert.ok(rest.includes('function _labRecordFor(') && rest.includes('function _labJudge('), 'app-rest.js');
   const st = fs.readFileSync(path.join(__dirname, '..', '..', 'assets', 'app-rest-stats.js'), 'utf8');
   assert.ok(st.includes('function _labStatsHtml('), 'app-rest-stats.js');
 });
 
 console.log('test_lab_results.js');
-for (const [name, fn] of tests) {
-  try {
-    fn();
-    pass++;
-    console.log('  ✓ ' + name);
-  } catch (e) {
-    fail++;
-    console.log('  ✗ ' + name + '\n    ' + (e && e.stack ? e.stack.split('\n').slice(0, 3).join('\n    ') : e));
+(async () => {
+  for (const [name, fn] of tests) {
+    try {
+      await fn();
+      pass++;
+      console.log('  ✓ ' + name);
+    } catch (e) {
+      fail++;
+      console.log('  ✗ ' + name + '\n    ' + (e && e.stack ? e.stack.split('\n').slice(0, 3).join('\n    ') : e));
+    }
   }
-}
-console.log('\n' + pass + ' passed, ' + fail + ' failed');
-process.exit(fail ? 1 : 0);
+  console.log('\n' + pass + ' passed, ' + fail + ' failed');
+  process.exit(fail ? 1 : 0);
+})();

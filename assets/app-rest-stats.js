@@ -662,7 +662,7 @@
       hasSel = !!(typeof localStorage !== "undefined" && localStorage.getItem("boatrace_lab_picks"));
     } catch (_) {
     }
-    var day = {}, all = {}, order = [], days = {};
+    var day = {}, all = {}, order = [], days = {}, why = { n: 0, before: 0, noOdds: 0 };
     var add = function(box, id, v) {
       var a = box[id] || (box[id] = { races: 0, hits: 0, inv: 0, pay: 0 });
       a.races++;
@@ -671,6 +671,11 @@
       a.pay += +v[1] || 0;
     };
     (Array.isArray(history) ? history : []).forEach(function(h2) {
+      if (h2 && h2.date === today && h2.actual && h2.actual.length) {
+        why.n++;
+        if (!h2.lab_bets && !h2.lab_skip) why.before++;
+        else if (Array.isArray(h2.lab_skip) && h2.lab_skip.length) why.noOdds++;
+      }
       if (!h2 || !h2.lab_res || !h2.actual || !h2.actual.length) return;
       var any = false;
       Object.keys(h2.lab_res).forEach(function(id) {
@@ -717,6 +722,12 @@
     if (Object.keys(day).length) h += table(day);
     else
       h += '<div style="font-size:12px;color:var(--text-dim);padding:8px">\u672C\u65E5\u306F\u307E\u3060\u6570\u3048\u305F\u30EC\u30FC\u30B9\u304C\u3042\u308A\u307E\u305B\u3093\u3002\u9078\u3093\u3060\u5F8C\u306B\u4E88\u60F3\u3092\u6B8B\u3057\u305F\u30EC\u30FC\u30B9\u3092\u3001\u7D50\u679C\u304C\u51FA\u305F\u3089\u6570\u3048\u307E\u3059\u3002</div>';
+    if (hasSel && (why.before || why.noOdds)) {
+      var parts = [];
+      if (why.before) parts.push("\u9078\u3076\u524D\uFF08\u307E\u305F\u306F\u30A2\u30D7\u30EA\u306E\u66F4\u65B0\u524D\uFF09\u306B\u4E88\u60F3\u3092\u6B8B\u3057\u305F\u30EC\u30FC\u30B9 " + why.before);
+      if (why.noOdds) parts.push("\u30AA\u30C3\u30BA\u304C\u53D6\u308C\u305A\u3001\u671F\u5F85\u5024\u30FB\u4EBA\u6C17\u306E\u8CB7\u3044\u65B9\u306E\u7D44\u3092\u51FA\u305B\u306A\u304B\u3063\u305F\u30EC\u30FC\u30B9 " + why.noOdds);
+      h += '<div style="font-size:11px;color:var(--text-dim);padding:6px 8px">\u672C\u65E5\u7D50\u679C\u306E\u51FA\u305F ' + why.n + " \u30EC\u30FC\u30B9\u306E\u3046\u3061\u3001" + parts.join("\u3001") + "\u3002\u30AA\u30C3\u30BA\u3092\u4F7F\u3046\u8CB7\u3044\u65B9\u306F\u3001\u7DE0\u5207\u306E 10 \u5206\u524D\u3088\u308A\u5F8C\u306B\u53D6\u3063\u305F\u30AA\u30C3\u30BA\u304C\u3042\u308B\u6642\u3060\u3051\u7D44\u304C\u51FA\u307E\u3059\uFF08\u30A2\u30D7\u30EA\u3092\u958B\u3044\u3066\u3044\u308B\u9593\u306B\u53D6\u308A\u307E\u3059\uFF09\u3002</div>";
+    }
     if (nDays > 1 || nDays === 1 && !days[today]) {
       h += '<div class="card-header-row" style="margin-top:8px">\u{1F9EA} \u8A18\u9332\u304C\u6B8B\u3063\u3066\u3044\u308B ' + nDays + " \u65E5\u5206</div>";
       h += table(all);
