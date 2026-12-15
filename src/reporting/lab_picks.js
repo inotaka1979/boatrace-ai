@@ -522,7 +522,7 @@ function _labNormCombo(kind, combo) {
 function _labRecordFor(pred, sid, rn) {
   var odds = typeof getOddsForRace === 'function' ? getOddsForRace(sid, rn) : null;
   var plan = _labPlanFor(pred, odds, sid, rn);
-  if (!plan) return { bets: null, skip: null };
+  if (!plan) return { bets: null, skip: null, m: null, cm: null };
   var out = {},
     skip = [],
     n = 0;
@@ -539,11 +539,218 @@ function _labRecordFor(pred, sid, rn) {
     };
     n++;
   });
-  return { bets: n ? out : null, skip: skip.length ? skip : null };
+  return {
+    bets: n ? out : null,
+    skip: skip.length ? skip : null,
+    m: _labMarks(pred, plan.sel),
+    cm: _labCloseMin(sid, rn),
+  };
 }
 /** 履歴に残す、選んだ買い方の組と金額。{id: {k: 券種, t: [[組, 円], …]}}。組の無い買い方は入れない。無ければ null。 */
 function _labBetsFor(pred, sid, rn) {
   return _labRecordFor(pred, sid, rn).bets;
+}
+
+// ─── 2026-12-15: 全レースを同じ条件で比べる ──────────────────────────────────
+//   利用者の依頼「それだといいのかの比較ができない」→「作って」。上の lab_bets は、アプリを開いている間に取れた
+//   オッズで組を出すので、買い方ごとに数えるレースがばらばらだった。そこで:
+//   - 予想を残す時に、組を作り直すのに要る印（確率・2着3着の強さ・コース）と、選んだ買い方・予算を lab_m に、
+//     締切の分を lab_cm に残す（_labRecordFor → critical の _predFields）。
+//   - サーバー（cloudflare-worker/lab_odds.js）が、締切 1〜5 分前の全レースのオッズを 5 分ごとに控えている。
+//     締切の後に _labArchivePass がそれを読み（/api/lab-odds）、締切の時点の予想とそのオッズで、選んだ買い方を
+//     全部同じレースで組にする（lab_bets2。組が無い買い方も「買わなかった」として入れる）。lab_m は消す。
+//   - 結果が出たら critical の _labJudge2 が lab_res2 = {id: [投資, 払戻, 的中]} を付け、成績タブが数える。
+//     サーバーにオッズが無かったレースは lab_na（どの買い方にも数えない）。
+
+// 予想の印を小さく残す。{fm, m: [[艇, 確率, s2, s3, コース], …], ids, b}
+function _labMarks(pred, sel) {
+  if (!pred || !Array.isArray(pred.marks) || !pred.marks.length || !sel) return null;
+  var r = function (v, d) {
+    return Number.isFinite(v) ? +(+v).toFixed(d) : null;
+  };
+  var m = pred.marks.map(function (k) {
+    var c = k.fc != null ? k.fc : k.course;
+    return [k.boat, r(k.prob, 6), r(k.s2, 4), r(k.s3, 4), Number.isFinite(+c) ? +c : null];
+  });
+  return { fm: pred.marks[0].fm === 1 ? 1 : 0, m: m, ids: sel.ids.slice(), b: sel.budget || 0 };
+}
+// 残した印 → buildTrifectaProbDist に渡せる印
+function _labMarksBack(lm) {
+  return (lm && Array.isArray(lm.m) ? lm.m : []).map(function (a, i) {
+    var k = { boat: a[0], prob: a[1] || 0 };
+    if (a[2] != null) k.s2 = a[2];
+    if (a[3] != null) k.s3 = a[3];
+    if (a[4] != null) k.course = a[4];
+    if (i === 0) k.fm = lm.fm;
+    return k;
+  });
+}
+// 締切の分（epoch 分）。番組表に締切が無ければ null
+function _labCloseMin(sid, rn) {
+  if (typeof programData === 'undefined' || !programData || typeof _closedAtMs !== 'function') return null;
+  var pg = programData[sid] && programData[sid][rn];
+  var ms = pg ? _closedAtMs(pg.race_closed_at) : null;
+  return ms == null ? null : Math.round(ms / 60000);
+}
+// サーバーがそのレースのオッズを取った回の分（cloudflare-worker/lab_odds.js の labTickFor と同じ。5 分ごと、分 % 5 = 2）
+function _labTickFor(cm) {
+  var e = cm - 1;
+  return e - ((((e - 2) % 5) + 5) % 5);
+}
+// 控えのオッズ → labPicks のオッズの形
+function _labServerOdds(r) {
+  return { win: r.w || null, exacta: r.x || null, quinella: r.q || null, trifecta: r.t || null, trio: r.r || null };
+}
+var LAB_ODDS_KEY_OF = { win: 'w', ex: 'x', qu: 'q', tri: 't', trio: 'r' };
+/**
+ * 締切の時点の予想（lab_m）と控えのオッズで、選んだ買い方の組と金額。{id: {k: 券種, t: [[組, 円], …]}}。
+ * 組の無い買い方も t = [] で入れる（そのレースは「買わなかった」として数える）。オッズを使う買い方の券種の
+ * オッズが控えに無ければ null（そのレースは数えない）。
+ */
+function _labFairBets(lm, r) {
+  if (!lm || !Array.isArray(lm.ids) || !lm.ids.length || !r || typeof buildTrifectaProbDist !== 'function') return null;
+  var need = false;
+  lm.ids.forEach(function (id) {
+    var s = _labStrategy(id);
+    if (s && s.odds && !r[LAB_ODDS_KEY_OF[s.kind]]) need = true;
+  });
+  if (need) return null;
+  var dist;
+  try {
+    dist = buildTrifectaProbDist(_labMarksBack(lm));
+  } catch (_) {
+    return null;
+  }
+  var plan = labPlan(lm.ids, labPicks(dist, _labServerOdds(r)), lm.b || 0);
+  var out = {};
+  plan.rows.forEach(function (row) {
+    out[row.s.id] = {
+      k: row.s.kind,
+      t: row.tickets.map(function (t) {
+        return [_labNormCombo(row.s.kind, t.combo), t.yen];
+      }),
+    };
+  });
+  return out;
+}
+
+var _labArchiveBusy = false,
+  _labArchiveAt = 0;
+var LAB_ARCHIVE_DAYS = 3; // サーバーの控えが残る日数（lab_odds.js の LAB_ODDS_TTL_SEC）
+
+/**
+ * 締切を過ぎて lab_m が残っているレースを、サーバーの控えのオッズで組にする（lab_bets2）。
+ * 結果がもう付いていれば、その払戻（lab_pay）で判定する（lab_res2）。変えた件数を返す。1 分に 1 回まで。
+ * @param {{force?: boolean, fetch?: Function, now?: number}=} opt
+ */
+async function _labArchivePass(opt) {
+  opt = opt || {};
+  var now = opt.now || Date.now();
+  if (_labArchiveBusy || (!opt.force && now - _labArchiveAt < 60000)) return 0;
+  var base = typeof WORKER_BASE !== 'undefined' && WORKER_BASE ? WORKER_BASE : '';
+  var f = opt.fetch || (typeof fetch === 'function' ? fetch : null);
+  if (!base || !f || typeof safeParse !== 'function') return 0;
+  _labArchiveBusy = true;
+  _labArchiveAt = now;
+  try {
+    var nowMin = Math.floor(now / 60000);
+    var keyOf = function (/** @type {any} */ h) {
+      return h.date + '_' + parseInt(h.stadium) + '_' + parseInt(h.race);
+    };
+    // 締切から 2 分（サーバーが書き終える）より後で、控えが残っているもの
+    var todo = safeParse('boatrace_history', []).filter(function (/** @type {any} */ h) {
+      return (
+        h &&
+        h.lab_m &&
+        h.lab_cm &&
+        /^\d{8}$/.test(String(h.date)) &&
+        nowMin >= h.lab_cm + 2 &&
+        nowMin - h.lab_cm < LAB_ARCHIVE_DAYS * 1440 - 60
+      );
+    });
+    if (!todo.length) return 0;
+    // 日ごとに、要る回の分をまとめて読む（締切の時刻が後から動いた時のため、前後 2 回も）
+    var byDay = {};
+    todo.forEach(function (/** @type {any} */ h) {
+      var t = _labTickFor(h.lab_cm);
+      var d = byDay[h.date] || (byDay[h.date] = {});
+      [0, -5, 5, -10, 10].forEach(function (o) {
+        d[t + o] = 1;
+      });
+    });
+    var docs = {},
+      okDay = {};
+    for (var day in byDay) {
+      var ticks = Object.keys(byDay[day]);
+      docs[day] = {};
+      okDay[day] = true;
+      for (var i = 0; i < ticks.length; i += 40) {
+        try {
+          var res = await f(base + '/api/lab-odds?hd=' + day + '&t=' + ticks.slice(i, i + 40).join(','));
+          if (!res || !res.ok) {
+            okDay[day] = false;
+            continue;
+          }
+          var j = await res.json();
+          Object.assign(docs[day], (j && j.docs) || {});
+        } catch (_) {
+          okDay[day] = false;
+        }
+      }
+    }
+    var findRace = function (/** @type {any} */ h) {
+      var t = _labTickFor(h.lab_cm),
+        k = parseInt(h.stadium) + '-' + parseInt(h.race),
+        alt = null;
+      var list = [0, -5, 5, -10, 10];
+      for (var x = 0; x < list.length; x++) {
+        var doc = docs[h.date] && docs[h.date][t + list[x]];
+        var r = doc && doc.r && doc.r[k];
+        if (!r) continue;
+        if (r.c === h.lab_cm) return r;
+        if (!alt) alt = r;
+      }
+      return alt;
+    };
+    var plans = {};
+    todo.forEach(function (/** @type {any} */ h) {
+      var r = findRace(h);
+      if (!r) {
+        // 読めた日で、締切から 15 分たっても無い = サーバーが取れなかった
+        if (okDay[h.date] && nowMin >= h.lab_cm + 15) plans[keyOf(h)] = { na: 1, m: h.lab_m };
+        return;
+      }
+      var b2 = _labFairBets(h.lab_m, r);
+      plans[keyOf(h)] = b2 ? { b2: b2, m: h.lab_m } : { na: 2, m: h.lab_m };
+    });
+    if (!Object.keys(plans).length) return 0;
+    // 読み書きは最後に 1 回（読んでから書くまで await を挟まない）。待つ間に印が作り直された行は触らない
+    var history = safeParse('boatrace_history', []),
+      n = 0;
+    history.forEach(function (/** @type {any} */ h) {
+      var p = h && h.lab_m && plans[keyOf(h)];
+      if (!p || JSON.stringify(p.m) !== JSON.stringify(h.lab_m)) return;
+      delete h.lab_m;
+      delete h.lab_cm;
+      if (p.na) {
+        h.lab_na = p.na;
+        delete h.lab_bets2;
+        delete h.lab_res2;
+      } else {
+        delete h.lab_na;
+        h.lab_bets2 = p.b2;
+        var r2 = h.lab_pay && typeof _labJudge2 === 'function' ? _labJudge2(p.b2, h.lab_pay) : null;
+        if (r2) h.lab_res2 = r2;
+        else delete h.lab_res2;
+      }
+      delete h.lab_pay;
+      n++;
+    });
+    if (n && typeof safeSet === 'function') safeSet('boatrace_history', history);
+    return n;
+  } finally {
+    _labArchiveBusy = false;
+  }
 }
 
 /** 買い方の名前（成績タブが使う）。知らない id はそのまま。 */
@@ -604,3 +811,6 @@ globalThis._labNeedOdds = _labNeedOdds;
 globalThis._labOddsFresh = _labOddsFresh;
 globalThis._labNormCombo = _labNormCombo;
 globalThis.labStrategyLabel = labStrategyLabel;
+globalThis._labArchivePass = _labArchivePass;
+globalThis._labFairBets = _labFairBets;
+globalThis._labTickFor = _labTickFor;

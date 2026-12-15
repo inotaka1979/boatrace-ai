@@ -29,7 +29,8 @@
 
 // 2026-11-27: Web Push（お気に入り選手の締切前通知を、アプリを閉じていても届ける）。中身は push.js。
 //   scheduled() は event.cron で「毎分の通知確認 (PUSH_CRON)」と「データ更新 (MAIN_CRONS)」を振り分ける。
-import { MAIN_CRONS, PUSH_CRON, handlePush, pushTick, writePushIndex } from './push.js';
+import { MAIN_CRONS, PUSH_CRON, PUSH_KEYS, handlePush, pushTick, writePushIndex } from './push.js';
+import { labOddsTick, handleLabOdds } from './lab_odds.js';
 
 const UPSTREAM = {
   previews: 'https://boatraceopenapi.github.io/previews/v2/today.json',
@@ -2465,6 +2466,14 @@ export default {
       } catch (e) {
         console.error('push tick failed:', String(e && e.message ? e.message : e).slice(0, 200));
       }
+      // 2026-12-15: 裏ページの買い方を全レース同じ条件で比べるため、締切 1〜5 分前のオッズを控える（lab_odds.js）。
+      //   5 分に 1 回だけ働き、KV の書込はその回に 1 件まで。通知とは別の try で、失敗しても通知に響かない。
+      try {
+        const lr = await labOddsTick(env, event.scheduledTime, PUSH_KEYS.index);
+        if (lr && lr.races) console.log('lab odds:', JSON.stringify(lr));
+      } catch (e) {
+        console.error('lab odds tick failed:', String(e && e.message ? e.message : e).slice(0, 200));
+      }
       return;
     }
     // 知らない式で、5 分の区切りでもない時刻なら何もしない（毎分の cron の式が想定と違う形で渡された場合に、
@@ -2586,6 +2595,8 @@ export default {
         if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(_healIfCronDead(env, ctx));
       } catch (_) { /* never affect the response */ }
     }
+    // 2026-12-15: 裏ページの比べ用に控えた、締切直前のオッズ（lab_odds.js）
+    if (url.pathname === '/api/lab-odds') return handleLabOdds(env, url, CORS);
     if (url.pathname === '/api/previews') return serveFromKV(env, 'previews', ctx);
     if (url.pathname === '/api/programs') return serveFromKV(env, 'programs', ctx);
     if (url.pathname === '/api/results')  return serveFromKV(env, 'results', ctx);

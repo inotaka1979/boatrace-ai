@@ -9129,7 +9129,7 @@
   function _labRecordFor(pred, sid, rn) {
     var odds = typeof getOddsForRace === "function" ? getOddsForRace(sid, rn) : null;
     var plan = _labPlanFor(pred, odds, sid, rn);
-    if (!plan) return { bets: null, skip: null };
+    if (!plan) return { bets: null, skip: null, m: null, cm: null };
     var out = {}, skip = [], n = 0;
     plan.rows.forEach(function(r) {
       if (!r.tickets.length) {
@@ -9144,10 +9144,173 @@
       };
       n++;
     });
-    return { bets: n ? out : null, skip: skip.length ? skip : null };
+    return {
+      bets: n ? out : null,
+      skip: skip.length ? skip : null,
+      m: _labMarks(pred, plan.sel),
+      cm: _labCloseMin(sid, rn)
+    };
   }
   function _labBetsFor(pred, sid, rn) {
     return _labRecordFor(pred, sid, rn).bets;
+  }
+  function _labMarks(pred, sel) {
+    if (!pred || !Array.isArray(pred.marks) || !pred.marks.length || !sel) return null;
+    var r = function(v, d) {
+      return Number.isFinite(v) ? +(+v).toFixed(d) : null;
+    };
+    var m = pred.marks.map(function(k) {
+      var c = k.fc != null ? k.fc : k.course;
+      return [k.boat, r(k.prob, 6), r(k.s2, 4), r(k.s3, 4), Number.isFinite(+c) ? +c : null];
+    });
+    return { fm: pred.marks[0].fm === 1 ? 1 : 0, m, ids: sel.ids.slice(), b: sel.budget || 0 };
+  }
+  function _labMarksBack(lm) {
+    return (lm && Array.isArray(lm.m) ? lm.m : []).map(function(a, i) {
+      var k = { boat: a[0], prob: a[1] || 0 };
+      if (a[2] != null) k.s2 = a[2];
+      if (a[3] != null) k.s3 = a[3];
+      if (a[4] != null) k.course = a[4];
+      if (i === 0) k.fm = lm.fm;
+      return k;
+    });
+  }
+  function _labCloseMin(sid, rn) {
+    if (typeof programData === "undefined" || !programData || typeof _closedAtMs !== "function") return null;
+    var pg = programData[sid] && programData[sid][rn];
+    var ms = pg ? _closedAtMs(pg.race_closed_at) : null;
+    return ms == null ? null : Math.round(ms / 6e4);
+  }
+  function _labTickFor(cm) {
+    var e = cm - 1;
+    return e - ((e - 2) % 5 + 5) % 5;
+  }
+  function _labServerOdds(r) {
+    return { win: r.w || null, exacta: r.x || null, quinella: r.q || null, trifecta: r.t || null, trio: r.r || null };
+  }
+  var LAB_ODDS_KEY_OF = { win: "w", ex: "x", qu: "q", tri: "t", trio: "r" };
+  function _labFairBets(lm, r) {
+    if (!lm || !Array.isArray(lm.ids) || !lm.ids.length || !r || typeof buildTrifectaProbDist !== "function") return null;
+    var need = false;
+    lm.ids.forEach(function(id) {
+      var s = _labStrategy(id);
+      if (s && s.odds && !r[LAB_ODDS_KEY_OF[s.kind]]) need = true;
+    });
+    if (need) return null;
+    var dist;
+    try {
+      dist = buildTrifectaProbDist(_labMarksBack(lm));
+    } catch (_) {
+      return null;
+    }
+    var plan = labPlan(lm.ids, labPicks(dist, _labServerOdds(r)), lm.b || 0);
+    var out = {};
+    plan.rows.forEach(function(row) {
+      out[row.s.id] = {
+        k: row.s.kind,
+        t: row.tickets.map(function(t) {
+          return [_labNormCombo(row.s.kind, t.combo), t.yen];
+        })
+      };
+    });
+    return out;
+  }
+  var _labArchiveBusy = false;
+  var _labArchiveAt = 0;
+  var LAB_ARCHIVE_DAYS = 3;
+  async function _labArchivePass(opt) {
+    opt = opt || {};
+    var now = opt.now || Date.now();
+    if (_labArchiveBusy || !opt.force && now - _labArchiveAt < 6e4) return 0;
+    var base = typeof WORKER_BASE !== "undefined" && WORKER_BASE ? WORKER_BASE : "";
+    var f = opt.fetch || (typeof fetch === "function" ? fetch : null);
+    if (!base || !f || typeof safeParse !== "function") return 0;
+    _labArchiveBusy = true;
+    _labArchiveAt = now;
+    try {
+      var nowMin = Math.floor(now / 6e4);
+      var keyOf = function(h) {
+        return h.date + "_" + parseInt(h.stadium) + "_" + parseInt(h.race);
+      };
+      var todo = safeParse("boatrace_history", []).filter(function(h) {
+        return h && h.lab_m && h.lab_cm && /^\d{8}$/.test(String(h.date)) && nowMin >= h.lab_cm + 2 && nowMin - h.lab_cm < LAB_ARCHIVE_DAYS * 1440 - 60;
+      });
+      if (!todo.length) return 0;
+      var byDay = {};
+      todo.forEach(function(h) {
+        var t = _labTickFor(h.lab_cm);
+        var d = byDay[h.date] || (byDay[h.date] = {});
+        [0, -5, 5, -10, 10].forEach(function(o) {
+          d[t + o] = 1;
+        });
+      });
+      var docs = {}, okDay = {};
+      for (var day in byDay) {
+        var ticks = Object.keys(byDay[day]);
+        docs[day] = {};
+        okDay[day] = true;
+        for (var i = 0; i < ticks.length; i += 40) {
+          try {
+            var res = await f(base + "/api/lab-odds?hd=" + day + "&t=" + ticks.slice(i, i + 40).join(","));
+            if (!res || !res.ok) {
+              okDay[day] = false;
+              continue;
+            }
+            var j = await res.json();
+            Object.assign(docs[day], j && j.docs || {});
+          } catch (_) {
+            okDay[day] = false;
+          }
+        }
+      }
+      var findRace = function(h) {
+        var t = _labTickFor(h.lab_cm), k = parseInt(h.stadium) + "-" + parseInt(h.race), alt = null;
+        var list = [0, -5, 5, -10, 10];
+        for (var x = 0; x < list.length; x++) {
+          var doc = docs[h.date] && docs[h.date][t + list[x]];
+          var r = doc && doc.r && doc.r[k];
+          if (!r) continue;
+          if (r.c === h.lab_cm) return r;
+          if (!alt) alt = r;
+        }
+        return alt;
+      };
+      var plans = {};
+      todo.forEach(function(h) {
+        var r = findRace(h);
+        if (!r) {
+          if (okDay[h.date] && nowMin >= h.lab_cm + 15) plans[keyOf(h)] = { na: 1, m: h.lab_m };
+          return;
+        }
+        var b2 = _labFairBets(h.lab_m, r);
+        plans[keyOf(h)] = b2 ? { b2, m: h.lab_m } : { na: 2, m: h.lab_m };
+      });
+      if (!Object.keys(plans).length) return 0;
+      var history = safeParse("boatrace_history", []), n = 0;
+      history.forEach(function(h) {
+        var p = h && h.lab_m && plans[keyOf(h)];
+        if (!p || JSON.stringify(p.m) !== JSON.stringify(h.lab_m)) return;
+        delete h.lab_m;
+        delete h.lab_cm;
+        if (p.na) {
+          h.lab_na = p.na;
+          delete h.lab_bets2;
+          delete h.lab_res2;
+        } else {
+          delete h.lab_na;
+          h.lab_bets2 = p.b2;
+          var r2 = h.lab_pay && typeof _labJudge2 === "function" ? _labJudge2(p.b2, h.lab_pay) : null;
+          if (r2) h.lab_res2 = r2;
+          else delete h.lab_res2;
+        }
+        delete h.lab_pay;
+        n++;
+      });
+      if (n && typeof safeSet === "function") safeSet("boatrace_history", history);
+      return n;
+    } finally {
+      _labArchiveBusy = false;
+    }
   }
   function labStrategyLabel(id) {
     var s = _labStrategy(id);
@@ -9186,6 +9349,9 @@
   globalThis._labOddsFresh = _labOddsFresh;
   globalThis._labNormCombo = _labNormCombo;
   globalThis.labStrategyLabel = labStrategyLabel;
+  globalThis._labArchivePass = _labArchivePass;
+  globalThis._labFairBets = _labFairBets;
+  globalThis._labTickFor = _labTickFor;
 })();
 
 /* BUILD:REPORTING_LAB_PICKS:END */
@@ -11862,7 +12028,11 @@ function _predFields(pred, sid, rn){
     // 2026-12-15: 裏ページで選んだ買い方の組と金額（選びが無ければ null。lab_picks.js。結果で _labJudge が判定）
     lab_bets: lab.bets,
     // 2026-12-15: オッズが無くて組を出せなかった買い方（成績タブが、数えなかった理由を出す）
-    lab_skip: lab.skip
+    lab_skip: lab.skip,
+    // 2026-12-15: 全レースを同じ条件で比べるための、予想の印と選び（lab_m）と締切の分（lab_cm）。締切の後に
+    //   _labArchivePass がサーバーの控えのオッズで組にして（lab_bets2）、消す。選びが無ければ null
+    lab_m: lab.m || null,
+    lab_cm: lab.cm || null
   };
 }
 
@@ -11924,7 +12094,8 @@ function savePrediction(date,sid,rn,pred,result,batch){
       if(existing.pred_snapshot && JSON.stringify(existing.pred_snapshot)===JSON.stringify(nf.pred_snapshot) &&
          JSON.stringify(existing.ana_bets||[])===JSON.stringify(nf.ana_bets) &&
          JSON.stringify(existing.lab_bets||null)===JSON.stringify(nf.lab_bets||null) &&
-         JSON.stringify(existing.lab_skip||null)===JSON.stringify(nf.lab_skip||null)){
+         JSON.stringify(existing.lab_skip||null)===JSON.stringify(nf.lab_skip||null) &&
+         JSON.stringify(existing.lab_m||null)===JSON.stringify(nf.lab_m||null)){
         if(existing.pv !== pvN){ existing.pv = pvN; _commit(); }
         return;
       }
@@ -12026,6 +12197,24 @@ function _labJudge(lb, out){
   return r;
 }
 
+function _labJudge2(b2, out){
+  var r = {}, ok = true;
+  Object.keys(b2 || {}).forEach(function(id){
+    var b = b2[id];
+    if(!b || !Array.isArray(b.t)) return;
+    if(!b.t.length){ r[id] = [0, 0, 0]; return; }
+    var m = b.k === 'tri' ? out.tri : b.k === 'ex' ? out.exa : out.oth && out.oth[b.k];
+    if(!m || !Object.keys(m).length){ ok = false; return; }
+    var inv = 0, pay = 0, hit = 0;
+    b.t.forEach(function(t){
+      inv += t[1];
+      if(Object.prototype.hasOwnProperty.call(m, t[0])){ hit = 1; pay += Math.round((m[t[0]] || 0) * t[1] / 100); }
+    });
+    r[id] = [inv, pay, hit];
+  });
+  return ok && Object.keys(r).length ? r : null;
+}
+
 function _betsHit(bets, map){
   var r = { hit: false, pay: 0 };
   (Array.isArray(bets) ? bets : []).forEach(function(c){
@@ -12043,6 +12232,10 @@ function _judgeEntry(e, out){
   if(x.hit && x.pay) e.payout2 = x.pay;
   if(a.hit && a.pay) e.ana_payout = a.pay;
   if(e.lab_bets) e.lab_res = _labJudge(e.lab_bets, out); else delete e.lab_res;
+  // 2026-12-15: 同じ条件で比べる組。まだ組にしていない（lab_m がある）間は払戻を控え、組にした時に判定する（_labArchivePass）
+  if(e.lab_m) e.lab_pay = { tri: out.tri, exa: out.exa, oth: out.oth }; else delete e.lab_pay;
+  var r2 = e.lab_bets2 ? _labJudge2(e.lab_bets2, out) : null;
+  if(r2) e.lab_res2 = r2; else delete e.lab_res2;
   e.res_sig = out.sig;
 }
 

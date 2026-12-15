@@ -580,6 +580,13 @@
       recHtml += "</div>";
     }
     document.getElementById("statRecovery").innerHTML = recHtml;
+    if (typeof _labArchivePass === "function") {
+      _labArchivePass().then(function(n) {
+        var el = n > 0 ? document.getElementById("labStatsCard") : null;
+        if (el) el.outerHTML = _labStatsHtml();
+      }).catch(function() {
+      });
+    }
     var sd = document.getElementById("statDetail");
     if (sd) sd.innerHTML = "";
     var sc = document.getElementById("statsChart");
@@ -662,24 +669,28 @@
       hasSel = !!(typeof localStorage !== "undefined" && localStorage.getItem("boatrace_lab_picks"));
     } catch (_) {
     }
-    var day = {}, all = {}, order = [], days = {}, why = { n: 0, before: 0, noOdds: 0 };
+    var day = {}, all = {}, order = [], days = {}, why = { n: 0, ok: 0, before: 0, na: 0, wait: 0 };
     var add = function(box, id, v) {
-      var a = box[id] || (box[id] = { races: 0, hits: 0, inv: 0, pay: 0 });
+      var a = box[id] || (box[id] = { races: 0, buys: 0, hits: 0, inv: 0, pay: 0 });
       a.races++;
+      if (+v[0] > 0) a.buys++;
       a.hits += v[2] ? 1 : 0;
       a.inv += +v[0] || 0;
       a.pay += +v[1] || 0;
     };
     (Array.isArray(history) ? history : []).forEach(function(h2) {
-      if (h2 && h2.date === today && h2.actual && h2.actual.length) {
+      if (!h2 || !h2.actual || !h2.actual.length) return;
+      if (h2.date === today) {
         why.n++;
-        if (!h2.lab_bets && !h2.lab_skip) why.before++;
-        else if (Array.isArray(h2.lab_skip) && h2.lab_skip.length) why.noOdds++;
+        if (h2.lab_res2) why.ok++;
+        else if (h2.lab_na) why.na++;
+        else if (h2.lab_m || h2.lab_bets2) why.wait++;
+        else why.before++;
       }
-      if (!h2 || !h2.lab_res || !h2.actual || !h2.actual.length) return;
+      if (!h2.lab_res2) return;
       var any = false;
-      Object.keys(h2.lab_res).forEach(function(id) {
-        var v = h2.lab_res[id];
+      Object.keys(h2.lab_res2).forEach(function(id) {
+        var v = h2.lab_res2[id];
         if (!Array.isArray(v)) return;
         if (order.indexOf(id) < 0) order.push(id);
         add(all, id, v);
@@ -699,40 +710,37 @@
     var table = function(box) {
       var ids = order.filter(function(id) {
         return box[id];
+      }).sort(function(a, b) {
+        var ra = box[a].inv > 0 ? box[a].pay / box[a].inv : -1, rb = box[b].inv > 0 ? box[b].pay / box[b].inv : -1;
+        return rb - ra;
       });
       var t = '<table class="recovery-table"><thead><tr><th>\u8CB7\u3044\u65B9</th><th>\u7684\u4E2D</th><th>\u6295\u8CC7</th><th>\u56DE\u53CE</th><th>\u56DE\u53CE\u7387</th></tr></thead><tbody>';
-      var tot = { hits: 0, inv: 0, pay: 0 };
       ids.forEach(function(id) {
         var a = box[id];
         var r = a.inv > 0 ? Math.round(a.pay / a.inv * 100) : 0;
-        tot.hits += a.hits;
-        tot.inv += a.inv;
-        tot.pay += a.pay;
-        t += '<tr><td style="text-align:left"><b>' + label(id) + '</b><br><span style="font-size:11px;color:var(--text-dim)">' + a.races + "R</span></td><td>" + a.hits + " (" + Math.round(a.hits / a.races * 100) + "%)</td><td>\xA5" + a.inv.toLocaleString() + "</td><td>\xA5" + a.pay.toLocaleString() + '</td><td class="' + rateCls(r) + '">' + r + "%</td></tr>";
+        t += '<tr><td style="text-align:left"><b>' + label(id) + '</b><br><span style="font-size:11px;color:var(--text-dim)">' + a.races + "R\u4E2D " + a.buys + "R\u8CB7\u3044</span></td><td>" + a.hits + " (" + (a.buys ? Math.round(a.hits / a.buys * 100) : 0) + "%)</td><td>\xA5" + a.inv.toLocaleString() + "</td><td>\xA5" + a.pay.toLocaleString() + '</td><td class="' + rateCls(r) + '">' + r + "%</td></tr>";
       });
-      if (ids.length > 1) {
-        var tr = tot.inv > 0 ? Math.round(tot.pay / tot.inv * 100) : 0;
-        t += '<tr style="background:#F8F8F8;font-weight:700"><td>\u5408\u8A08</td><td>' + tot.hits + "</td><td>\xA5" + tot.inv.toLocaleString() + "</td><td>\xA5" + tot.pay.toLocaleString() + '</td><td class="' + rateCls(tr) + '">' + tr + "%</td></tr>";
-      }
       return t + "</tbody></table>";
     };
     var nDays = Object.keys(days).length;
-    var h = '<div class="card p-overflow-hidden">';
-    h += '<div class="card-header-row">\u{1F9EA} \u672C\u65E5 \u88CF\u30DA\u30FC\u30B8\u3067\u9078\u3093\u3060\u8CB7\u3044\u65B9</div>';
+    var h = '<div class="card p-overflow-hidden" id="labStatsCard">';
+    h += '<div class="card-header-row">\u{1F9EA} \u672C\u65E5 \u88CF\u30DA\u30FC\u30B8\u3067\u9078\u3093\u3060\u8CB7\u3044\u65B9\uFF08\u540C\u3058\u30EC\u30FC\u30B9\u3067\u6BD4\u3079\u305F\u6210\u7E3E\uFF09</div>';
     if (Object.keys(day).length) h += table(day);
     else
-      h += '<div style="font-size:12px;color:var(--text-dim);padding:8px">\u672C\u65E5\u306F\u307E\u3060\u6570\u3048\u305F\u30EC\u30FC\u30B9\u304C\u3042\u308A\u307E\u305B\u3093\u3002\u9078\u3093\u3060\u5F8C\u306B\u4E88\u60F3\u3092\u6B8B\u3057\u305F\u30EC\u30FC\u30B9\u3092\u3001\u7D50\u679C\u304C\u51FA\u305F\u3089\u6570\u3048\u307E\u3059\u3002</div>';
-    if (hasSel && (why.before || why.noOdds)) {
+      h += '<div style="font-size:12px;color:var(--text-dim);padding:8px">\u672C\u65E5\u306F\u307E\u3060\u6570\u3048\u305F\u30EC\u30FC\u30B9\u304C\u3042\u308A\u307E\u305B\u3093\u3002\u9078\u3093\u3060\u5F8C\u306E\u30EC\u30FC\u30B9\u3092\u3001\u7DE0\u5207\u306E\u5F8C\u306B\u6570\u3048\u307E\u3059\u3002</div>';
+    if (hasSel && why.n && why.ok < why.n) {
       var parts = [];
       if (why.before) parts.push("\u9078\u3076\u524D\uFF08\u307E\u305F\u306F\u30A2\u30D7\u30EA\u306E\u66F4\u65B0\u524D\uFF09\u306B\u4E88\u60F3\u3092\u6B8B\u3057\u305F\u30EC\u30FC\u30B9 " + why.before);
-      if (why.noOdds) parts.push("\u30AA\u30C3\u30BA\u304C\u53D6\u308C\u305A\u3001\u671F\u5F85\u5024\u30FB\u4EBA\u6C17\u306E\u8CB7\u3044\u65B9\u306E\u7D44\u3092\u51FA\u305B\u306A\u304B\u3063\u305F\u30EC\u30FC\u30B9 " + why.noOdds);
-      h += '<div style="font-size:11px;color:var(--text-dim);padding:6px 8px">\u672C\u65E5\u7D50\u679C\u306E\u51FA\u305F ' + why.n + " \u30EC\u30FC\u30B9\u306E\u3046\u3061\u3001" + parts.join("\u3001") + "\u3002\u30AA\u30C3\u30BA\u3092\u4F7F\u3046\u8CB7\u3044\u65B9\u306F\u3001\u7DE0\u5207\u306E 10 \u5206\u524D\u3088\u308A\u5F8C\u306B\u53D6\u3063\u305F\u30AA\u30C3\u30BA\u304C\u3042\u308B\u6642\u3060\u3051\u7D44\u304C\u51FA\u307E\u3059\uFF08\u30A2\u30D7\u30EA\u3092\u958B\u3044\u3066\u3044\u308B\u9593\u306B\u53D6\u308A\u307E\u3059\uFF09\u3002</div>";
+      if (why.na) parts.push("\u30B5\u30FC\u30D0\u30FC\u304C\u7DE0\u5207\u524D\u306E\u30AA\u30C3\u30BA\u3092\u53D6\u308C\u306A\u304B\u3063\u305F\u30EC\u30FC\u30B9 " + why.na);
+      if (why.wait) parts.push("\u6570\u3048\u308B\u9014\u4E2D\u306E\u30EC\u30FC\u30B9 " + why.wait);
+      if (parts.length)
+        h += '<div style="font-size:11px;color:var(--text-dim);padding:6px 8px">\u672C\u65E5\u7D50\u679C\u306E\u51FA\u305F ' + why.n + " \u30EC\u30FC\u30B9\u306E\u3046\u3061 " + why.ok + " \u30EC\u30FC\u30B9\u3092\u6570\u3048\u307E\u3057\u305F\u3002\u6570\u3048\u3066\u3044\u306A\u3044\u306E\u306F\u3001" + parts.join("\u3001") + "\u3002</div>";
     }
     if (nDays > 1 || nDays === 1 && !days[today]) {
       h += '<div class="card-header-row" style="margin-top:8px">\u{1F9EA} \u8A18\u9332\u304C\u6B8B\u3063\u3066\u3044\u308B ' + nDays + " \u65E5\u5206</div>";
       h += table(all);
     }
-    h += '<div style="font-size:11px;color:var(--text-dim);padding:6px 8px">\u4E0A\u306E\u5238\u7A2E\u5225\u30FB\u5408\u8A08\u3068\u306F\u5225\u306B\u6570\u3048\u3066\u3044\u307E\u3059\u3002\u7684\u4E2D\u7387\u306E\u5206\u6BCD\u306F\u3001\u305D\u306E\u8CB7\u3044\u65B9\u3067\u7D44\u304C\u3042\u3063\u305F\u30EC\u30FC\u30B9\u306E\u6570\u3002\u6255\u623B\u306F\u8CED\u3051\u305F\u91D1\u984D\u306B\u6BD4\u4F8B\u3002</div>';
+    h += '<div style="font-size:11px;color:var(--text-dim);padding:6px 8px">\u3069\u306E\u8CB7\u3044\u65B9\u3082\u540C\u3058\u30EC\u30FC\u30B9\u3067\u6570\u3048\u307E\u3059\u3002\u7D44\u306F\u7DE0\u5207\u306E\u6642\u70B9\u306E\u4E88\u60F3\u3068\u3001\u30B5\u30FC\u30D0\u30FC\u304C\u7DE0\u5207 1\u301C5 \u5206\u524D\u306B\u53D6\u3063\u305F\u30AA\u30C3\u30BA\u3067\u4F5C\u308A\u307E\u3059\uFF08\u30A2\u30D7\u30EA\u3092\u958B\u3044\u3066\u3044\u306A\u304B\u3063\u305F\u6642\u9593\u306E\u30EC\u30FC\u30B9\u3082\u3001\u305D\u306E\u65E5\u306E\u3046\u3061\u306B\u4E00\u5EA6\u30A2\u30D7\u30EA\u3092\u958B\u3051\u3070\u6570\u3048\u307E\u3059\uFF09\u3002\u7684\u4E2D\u7387\u306E\u5206\u6BCD\u306F\u8CB7\u3063\u305F\u30EC\u30FC\u30B9\u306E\u6570\u3002\u6255\u623B\u306F\u8CED\u3051\u305F\u91D1\u984D\u306B\u6BD4\u4F8B\u3002\u4E0A\u306E\u5238\u7A2E\u5225\u30FB\u5408\u8A08\u3068\u306F\u5225\u306B\u6570\u3048\u3066\u3044\u307E\u3059\u3002</div>';
     return h + "</div>";
   }
   globalThis.renderStats = renderStats;

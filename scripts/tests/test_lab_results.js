@@ -161,27 +161,36 @@ t('締切の後は、選び直しても残した組を変えない', () => {
   assert.deepStrictEqual(Object.keys(rowOf(c2, 1).lab_bets), ['W_top']);
 });
 
-t('成績タブ: 買い方ごとの的中・投資・回収・回収率。選びも記録も無ければ出さない', () => {
+t('成績タブ: 同じレースで比べた成績（lab_res2）。選びも記録も無ければ出さない', () => {
   const c = env(-30);
   assert.strictEqual(c._labStatsHtml([], c._day), '', '選びも記録も無い');
   pick(c, ['W_top', 'R_p1']);
   const empty = c._labStatsHtml([], c._day);
   assert.ok(/本日はまだ数えたレースがありません/.test(empty), empty);
   const H = [
-    { date: c._day, actual: [1, 3, 2], lab_res: { W_top: [100, 150, 1], R_p1: [100, 590, 1] } },
-    { date: c._day, actual: [2, 1, 3], lab_res: { W_top: [100, 0, 0], R_p1: [100, 0, 0] } },
-    { date: '20000101', actual: [1, 2, 3], lab_res: { W_top: [100, 120, 1] } },
-    { date: c._day, actual: null, lab_res: { W_top: [100, 0, 0] } }, // 結果の無い行は数えない
+    { date: c._day, actual: [1, 3, 2], lab_res2: { W_top: [100, 150, 1], R_p1: [100, 590, 1] } },
+    { date: c._day, actual: [2, 1, 3], lab_res2: { W_top: [100, 0, 0], R_p1: [0, 0, 0] } }, // 3連複は買わなかった
+    { date: '20000101', actual: [1, 2, 3], lab_res2: { W_top: [100, 120, 1] } },
+    { date: c._day, actual: null, lab_res2: { W_top: [100, 0, 0] } }, // 結果の無い行は数えない
+    { date: c._day, actual: [1, 2, 3], lab_res: { W_top: [100, 9999, 1] } }, // 前の数え方（アプリで取れたオッズ）は数えない
   ];
   const html = c._labStatsHtml(H, c._day);
   assert.ok(/単勝 ◎ 1点/.test(html) && /3連複 確率順 1点/.test(html), '名前で出す');
-  // 本日: 単勝 2R 1 的中 ¥200 → ¥150 = 75%、3連複 ¥200 → ¥590 = 295%、合計 ¥400 → ¥740 = 185%
-  assert.ok(/1 \(50%\)<\/td><td>¥200<\/td><td>¥150<\/td><td class="[^"]*">75%/.test(html), html);
-  assert.ok(/¥590<\/td><td class="[^"]*">295%/.test(html));
-  assert.ok(/合計<\/td><td>2<\/td><td>¥400<\/td><td>¥740<\/td><td class="[^"]*">185%/.test(html));
+  assert.ok(/同じレースで比べた成績/.test(html));
+  // 本日: どちらも 2R。単勝 2R買い 1 的中 ¥200 → ¥150 = 75%、3連複 1R買い ¥100 → ¥590 = 590%
+  assert.ok(
+    /2R中 2R買い<\/span><\/td><td>1 \(50%\)<\/td><td>¥200<\/td><td>¥150<\/td><td class="[^"]*">75%/.test(html),
+    html
+  );
+  assert.ok(
+    /2R中 1R買い<\/span><\/td><td>1 \(100%\)<\/td><td>¥100<\/td><td>¥590<\/td><td class="[^"]*">590%/.test(html),
+    html
+  );
+  // 回収率の高い順（3連複が先）
+  assert.ok(html.indexOf('3連複 確率順 1点') < html.indexOf('単勝 ◎ 1点'));
   // 記録が残っている 2 日分: 単勝 3R ¥300 → ¥270 = 90%
   assert.ok(/記録が残っている 2 日分/.test(html));
-  assert.ok(/3R<\/span><\/td><td>2 \(67%\)<\/td><td>¥300<\/td><td>¥270<\/td><td class="[^"]*">90%/.test(html));
+  assert.ok(/3R中 3R買い<\/span><\/td><td>2 \(67%\)<\/td><td>¥300<\/td><td>¥270<\/td><td class="[^"]*">90%/.test(html));
 });
 
 t('オッズを使う買い方: 締切の 10 分前より後に取ったオッズなら、締切の後に作り直しても組が残る', () => {
@@ -252,27 +261,133 @@ t('オッズの取得: 自動保存から頼まれた時は 3連複も取る', a
   assert.strictEqual(got, true);
 });
 
-t('成績タブ: 本日、組が無かったレースの理由を出す', () => {
+t('成績タブ: 本日、数えなかったレースの理由を出す', () => {
   const c = env(-30);
   pick(c, ['W_top', 'W_ev12']);
   const H = [
-    { date: c._day, actual: [1, 2, 3] }, // 更新前の記録（lab_bets が無い）
-    { date: c._day, actual: [1, 2, 3], lab_bets: null, lab_skip: null }, // 選ぶ前
-    {
-      date: c._day,
-      actual: [1, 2, 3],
-      lab_bets: { W_top: { k: 'win', t: [['1', 100]] } },
-      lab_skip: ['W_ev12'],
-      lab_res: { W_top: [100, 150, 1] },
-    },
+    { date: c._day, actual: [1, 2, 3] }, // 更新前の記録
+    { date: c._day, actual: [1, 2, 3], lab_m: null }, // 選ぶ前
+    { date: c._day, actual: [1, 2, 3], lab_na: 1 }, // サーバーにオッズが無かった
+    { date: c._day, actual: [1, 2, 3], lab_m: { m: [] }, lab_cm: 1 }, // まだ組にしていない
+    { date: c._day, actual: [1, 2, 3], lab_res2: { W_top: [100, 150, 1], W_ev12: [0, 0, 0] } },
     { date: c._day, actual: null }, // 結果の無いレースは数えない
   ];
   const html = c._labStatsHtml(H, c._day);
-  assert.ok(/本日結果の出た 3 レースのうち/.test(html), html);
+  assert.ok(/本日結果の出た 5 レースのうち 1 レースを数えました/.test(html), html);
   assert.ok(/選ぶ前（またはアプリの更新前）に予想を残したレース 2/.test(html));
-  assert.ok(/期待値・人気の買い方の組を出せなかったレース 1/.test(html));
-  const none = c._labStatsHtml([H[2]], c._day).replace(/<[^>]+>/g, '');
-  assert.ok(/本日結果の出た 1 レースのうち/.test(none));
+  assert.ok(/サーバーが締切前のオッズを取れなかったレース 1/.test(html));
+  assert.ok(/数える途中のレース 1/.test(html));
+  const all = c._labStatsHtml([H[4]], c._day);
+  assert.ok(!/数えていないのは/.test(all), '全部数えた時は理由を出さない');
+});
+
+// ─── 2026-12-15: 全レースを同じ条件で比べる（サーバーが締切前に控えたオッズで組にする）─────────
+const WIN_ODDS = { 1: 3.0, 2: 6.0, 3: 8.0, 4: 12.0, 5: 15.0, 6: 30.0 };
+// サーバーの /api/lab-odds の代役。races = {'場-R': 控え}（c は締切の分）。calls に URL を残す
+function fakeServer(c, races, opt) {
+  const calls = [];
+  const f = async (url) => {
+    calls.push(url);
+    if (opt && opt.down) return { ok: false, json: async () => ({}) };
+    const ts = new URL(url).searchParams.get('t').split(',').map(Number);
+    const docs = {};
+    Object.keys(races).forEach((k) => {
+      const tk = c._labTickFor(races[k].c);
+      if (ts.indexOf(tk) >= 0) (docs[tk] = docs[tk] || { v: 1, r: {} }).r[k] = races[k];
+    });
+    return { ok: true, json: async () => ({ docs }) };
+  };
+  return { f, calls };
+}
+
+t('同じ条件: 予想を残す時に、予想の印と選び（lab_m）と締切の分（lab_cm）を残す', () => {
+  const c = env(-30);
+  c.savePrediction(c._day, SID, 1, pred(), null);
+  assert.strictEqual(rowOf(c, 1).lab_m, null, '選んでいない');
+  pick(c, ['W_top', 'W_ev12'], 1000);
+  c.savePrediction(c._day, SID, 1, pred(), null);
+  const e = rowOf(c, 1);
+  assert.deepStrictEqual(plain(e.lab_m.ids), ['W_top', 'W_ev12']);
+  assert.strictEqual(e.lab_m.b, 1000);
+  assert.deepStrictEqual(plain(e.lab_m.m[0]), [1, 0.4, null, null, null]);
+  const close = c._closedAtMs(c.programData[SID][1].race_closed_at);
+  assert.strictEqual(e.lab_cm, Math.round(close / 60000));
+});
+
+t('同じ条件: 締切の後、サーバーの控えのオッズで、選んだ買い方を全部組にする。結果で判定する', async () => {
+  const c = env(10); // 10 分前に締め切った
+  pick(c, ['W_top', 'W_ev12', 'R_p1']);
+  c.savePrediction(c._day, SID, 1, pred(), null);
+  // オッズはアプリで取れていない（lab_bets に期待値の買い方は無い）
+  assert.deepStrictEqual(plain(rowOf(c, 1).lab_skip), ['W_ev12']);
+  c.savePrediction(c._day, SID, 1, null, result(c, 1, [1, 3, 2, 4, 5, 6], FULL));
+  const cm = rowOf(c, 1).lab_cm;
+  assert.ok(rowOf(c, 1).lab_pay, '組にする前は払戻を控える');
+  const srv = fakeServer(c, { [SID + '-1']: { c: cm, w: WIN_ODDS } });
+  const n = await c._labArchivePass({ force: true, fetch: srv.f });
+  assert.strictEqual(n, 1);
+  assert.ok(/\/api\/lab-odds\?hd=\d{8}&t=/.test(srv.calls[0]), srv.calls[0]);
+  const e = rowOf(c, 1);
+  // 単勝◎ = 1 号艇、期待値 1.2 以上 = 確率 × オッズ（1: 0.4×3=1.2 / 2: 0.2×6=1.2 / 3: 0.15×8=1.2 / 4: 0.1×12=1.2 / 5: 0.1×15=1.5 / 6: 0.05×30=1.5）
+  assert.deepStrictEqual(plain(e.lab_bets2.W_top), { k: 'win', t: [['1', 100]] });
+  assert.ok(e.lab_bets2.W_ev12.t.length > 0, '期待値の買い方にも組がある');
+  assert.ok(e.lab_bets2.R_p1, '3連複も（オッズを使わない買い方）');
+  assert.strictEqual(e.lab_res2.W_top[1], 150, '単勝 1 の払戻');
+  assert.strictEqual(e.lab_res2.R_p1[2], 1, '3連複 1=2=3 が当たり');
+  assert.strictEqual(e.lab_m, undefined, '組にしたら印は消す');
+  assert.strictEqual(e.lab_pay, undefined);
+  // もう一度回しても何もしない
+  assert.strictEqual(await c._labArchivePass({ force: true, fetch: srv.f }), 0);
+});
+
+t('同じ条件: 組が無い買い方は「買わなかった」（[0, 0, 0]）として、同じレースで数える', async () => {
+  const c = env(10);
+  pick(c, ['W_top', 'W_ev12']);
+  c.savePrediction(c._day, SID, 1, pred(), null);
+  const cm = rowOf(c, 1).lab_cm;
+  // 期待値が 1.2 に届かないオッズ
+  const low = { 1: 1.5, 2: 3.0, 3: 4.0, 4: 6.0, 5: 7.0, 6: 9.0 };
+  await c._labArchivePass({ force: true, fetch: fakeServer(c, { [SID + '-1']: { c: cm, w: low } }).f });
+  assert.deepStrictEqual(plain(rowOf(c, 1).lab_bets2.W_ev12), { k: 'win', t: [] });
+  // 結果が後から来たら、その時に判定する
+  c.savePrediction(c._day, SID, 1, null, result(c, 1, [1, 3, 2, 4, 5, 6], FULL));
+  assert.deepStrictEqual(plain(rowOf(c, 1).lab_res2), { W_top: [100, 150, 1], W_ev12: [0, 0, 0] });
+});
+
+t('同じ条件: サーバーにオッズが無いレース・要る券種が無いレースは数えない（lab_na）', async () => {
+  const c = env(20);
+  pick(c, ['W_top', 'Q_ev12']);
+  c.savePrediction(c._day, SID, 1, pred(), null);
+  c.savePrediction(c._day, SID, 2, pred(), null);
+  const cm = rowOf(c, 2).lab_cm;
+  // 1R は控えに無い、2R は単勝だけ（2連複の期待値の買い方に要る 2連複が無い）
+  await c._labArchivePass({ force: true, fetch: fakeServer(c, { [SID + '-2']: { c: cm, w: WIN_ODDS } }).f });
+  assert.strictEqual(rowOf(c, 1).lab_na, 1);
+  assert.strictEqual(rowOf(c, 2).lab_na, 2);
+  assert.strictEqual(rowOf(c, 1).lab_bets2, undefined);
+  // サーバーが読めない時は、まだ決めない
+  const d = env(20);
+  pick(d, ['W_top']);
+  d.savePrediction(d._day, SID, 1, pred(), null);
+  assert.strictEqual(await d._labArchivePass({ force: true, fetch: fakeServer(d, {}, { down: true }).f }), 0);
+  assert.ok(rowOf(d, 1).lab_m, '残したまま');
+  // 締切の直後（サーバーが書き終える前）は読みに行かない
+  const e = env(1);
+  pick(e, ['W_top']);
+  e.savePrediction(e._day, SID, 1, pred(), null);
+  const srv = fakeServer(e, {});
+  assert.strictEqual(await e._labArchivePass({ force: true, fetch: srv.f }), 0);
+  assert.strictEqual(srv.calls.length, 0);
+});
+
+t('同じ条件: 1 分に 1 回まで（force でなければ）', async () => {
+  const c = env(10);
+  pick(c, ['W_top']);
+  c.savePrediction(c._day, SID, 1, pred(), null);
+  const srv = fakeServer(c, {}, { down: true });
+  await c._labArchivePass({ fetch: srv.f });
+  await c._labArchivePass({ fetch: srv.f });
+  assert.strictEqual(srv.calls.length, 1);
 });
 
 t('成績タブに組み込まれている（券種別の表の下）', () => {
