@@ -16,9 +16,8 @@
 // 2026-12-16 追記: 一般戦は boatrace.jp の得点率一覧が「データはありません」（表が無い）。利用者の指摘「江戸川は
 //   メニューの中に得点ランキングが出ています。他のサイトもどこかにあります」で、各場のサイトの得点率のページを読む。
 //   - boatrace.jp が no_table の時だけ、その場のサイトを読む（source: 'venue'）。&src=venue で場のサイトだけを読む。
-//   - ページの場所が分かっている場（VENUE_PATH。今は江戸川）はそこを、ほかはトップページのリンクから「得点」の
-//     文字のリンク（同じサイトの中だけ）を探して読む。diag.venue に読んだ URL・見つけたリンク・文字コードを入れ、
-//     公開後に場ごとの所在と形を確かめられるようにする。場のサイトの 403 / 429 では boatrace.jp を休まない。
+//   - ページの場所は場ごとに決め打ち（VENUE_PATH）。diag.venue に読んだ URL・HTTP 状態・文字コードを入れ、
+//     公開後に場ごとの形を確かめられるようにする。場のサイトの 403 / 429 では boatrace.jp を休まない。
 
 export const POINTRANK_TTL_SEC = 600;
 export const POINTRANK_FAIL_TTL_SEC = 120;
@@ -268,9 +267,34 @@ export const VENUE_BASE = {
   23: 'https://www.boatrace-karatsu.jp',
   24: 'https://omurakyotei.jp',
 };
-// 得点率のページの場所が分かっている場（2026-12-16、江戸川のサイトのメニュー「得点率ランキング」で確かめた）
+// 得点率のページの場所（2026-12-16、各場のサイトのメニューのリンクと、ページの中身で確かめた。※ は同じ作りの
+// サイトからの見込みで、ページはまだ見ていない）。戸田・蒲郡はトップに「得点」のリンクが無く、大村は boatrace.jp
+// の得点率一覧へのリンクなので、ここに無い（venue_no_page）。
+// 最初の版はトップページのリンクを辿ったが、本番でそれらの場が全部エラーになった（トップは 100KB を超える）ので、
+// 場所を決め打ちにした。
+const RANK_A = '/modules/raceinfo/?page=index_tokutenrank';
 export const VENUE_PATH = {
-  '03': '/modules/kouryaku/tokutenritsu.php',
+  '01': '/modules/raceinfo/?page=index_tokuten', // 桐生「予選得点率情報」
+  '03': '/modules/kouryaku/tokutenritsu.php', // 江戸川「得点率ランキング」
+  '04': '/asp/htmlmade/heiwajima/rank/rank.htm', // 平和島「予選得点率」
+  '05': RANK_A, // 多摩川
+  '06': RANK_A, // 浜名湖
+  '08': RANK_A, // 常滑（表ではなく並べた形かもしれない）
+  '09': RANK_A, // 津（節の間はデータ無し）
+  10: RANK_A, // 三国
+  11: RANK_A, // びわこ
+  12: '/asp/htmlmade/suminoe/rank/rank.htm', // 住之江「得点率ランキング」
+  13: RANK_A, // 尼崎
+  14: RANK_A, // 鳴門
+  15: '/asp/htmlmade/marugame/rank/rank.htm', // 丸亀「予選得点率ランキング」
+  16: '/asp/htmlmade/kojima/rank/rank.htm', // 児島「得点ランキング」
+  17: '/yosen_point_rank.html', // 宮島「予選得点率ランキング」
+  18: RANK_A, // 徳山（予選最終日まで）
+  19: RANK_A, // 下関
+  20: RANK_A, // 若松 ※
+  21: RANK_A, // 芦屋
+  22: '/modules/raceinfo/?page=index_tokuten', // 福岡「得点率ランキング」
+  23: RANK_A, // 唐津「得点率ランキング」
 };
 
 // 文字コード: content-type か meta の charset。読めない名前は utf-8 にする。
@@ -290,31 +314,6 @@ function decodeBody(buf, contentType) {
   }
 }
 
-// トップページの「得点」の文字のリンク（同じサイトの中だけ）。得点率・得点ランキングを先に。
-export function rankLinks(html, pageUrl) {
-  const host = new URL(pageUrl).host;
-  const out = [];
-  const re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
-  let m;
-  while ((m = re.exec(String(html || ''))) && out.length < 10) {
-    const text = cellText(m[2]) || cellText((/\balt\s*=\s*"([^"]*)"/i.exec(m[2]) || [])[1] || '');
-    if (!/得点/.test(text)) continue;
-    const href = (/\bhref\s*=\s*["']([^"']+)["']/i.exec(m[1]) || [])[1];
-    if (!href) continue;
-    let abs;
-    try {
-      abs = new URL(href.replace(/&amp;/g, '&'), pageUrl);
-    } catch (_) {
-      continue;
-    }
-    if (abs.host !== host || !/^https?:$/.test(abs.protocol)) continue;
-    if (out.some((x) => x.href === abs.href)) continue;
-    out.push({ text: text.slice(0, 30), href: abs.href });
-  }
-  const score = (l) => (/得点率|得点ランキング|得点順/.test(l.text) ? 0 : 1);
-  return out.sort((a, b) => score(a) - score(b));
-}
-
 async function getPage(pageUrl, opt) {
   const t0 = Date.now();
   const res = await fetch(pageUrl, opt());
@@ -327,29 +326,25 @@ async function getPage(pageUrl, opt) {
 
 // 場のサイトの得点率のページを読む → { ok, reason, rows, diag }（diag.venue に読んだ所）
 export async function readVenue(jcd, opt) {
-  const base = VENUE_BASE[jcd] || VENUE_BASE[Number(jcd)];
-  const venue = { base, url: null, links: null, status: null, charset: null };
-  const fail = (reason, diag) => ({ ok: false, reason, rows: [], diag: { ...(diag || {}), venue } });
-  if (!base) return fail('venue_unknown');
+  const base = VENUE_BASE[jcd];
+  const path = VENUE_PATH[jcd];
+  const venue = { url: base && path ? base + path : null, status: null, charset: null };
+  if (!venue.url) return { ok: false, reason: 'venue_no_page', rows: [], diag: { venue } };
   try {
-    let pageUrl = VENUE_PATH[jcd] ? base + VENUE_PATH[jcd] : null;
-    if (!pageUrl) {
-      const top = await getPage(base + '/', opt);
-      venue.status = top.status;
-      if (!top.ok) return fail('venue_http_' + top.status);
-      venue.links = rankLinks(top.html, base + '/');
-      if (!venue.links.length) return fail('venue_no_link', { title: pageTitle(top.html), text: pageText(top.html).slice(0, 300) });
-      pageUrl = venue.links[0].href;
-    }
-    venue.url = pageUrl;
-    const pg = await getPage(pageUrl, opt);
+    const pg = await getPage(venue.url, opt);
     venue.status = pg.status;
-    if (!pg.ok) return fail('venue_http_' + pg.status);
+    if (!pg.ok) return { ok: false, reason: 'venue_http_' + pg.status, rows: [], diag: { venue } };
     venue.charset = pg.charset;
     const p = parsePointRank(pg.html);
-    return { ok: p.ok, reason: p.reason ? 'venue_' + p.reason : undefined, rows: p.rows, diag: { ...p.diag, bytes: pg.html.length, ms: pg.ms, venue } };
+    return {
+      ok: p.ok,
+      reason: p.reason ? 'venue_' + p.reason : undefined,
+      rows: p.rows,
+      diag: { ...p.diag, bytes: pg.html.length, ms: pg.ms, venue },
+    };
   } catch (e) {
-    return fail('venue_fetch_error', { error: String((e && e.name) || 'error') });
+    const msg = String((e && e.name) || 'error') + ': ' + String((e && e.message) || '');
+    return { ok: false, reason: 'venue_fetch_error', rows: [], diag: { error: msg.slice(0, 120), venue } };
   }
 }
 
@@ -394,7 +389,7 @@ export async function handlePointRank(url, ctx, cors) {
   if (!allowed(now)) return json({ ok: false, reason: 'busy' }, 429, { ...noStore, 'retry-after': '60' });
 
   const job = (async () => {
-    // 1 ページごとに 20 秒まで（場のサイトはトップと得点率のページの 2 回になることがある）
+    // 1 ページごとに 20 秒まで
     const opt = () => {
       const o = { headers: { 'User-Agent': UA } };
       if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {

@@ -44,7 +44,7 @@ var SP_OFF_REASONS = {
   network: '取得できませんでした',
   fetch_error: '取得できませんでした',
   // 一般戦は boatrace.jp に表が無く、レース場のサイトの得点率ランキングを読む（Worker の venue_*）
-  venue_no_link: 'レース場のサイトに得点率のページが見つかりませんでした',
+  venue_no_page: 'レース場のサイトの得点率のページの場所が分かっていません',
   venue_no_table: 'レース場のサイトに得点率の表が見つかりませんでした',
   venue_no_header: 'レース場のサイトのページの形が想定と違いました',
   venue_few_rows: 'レース場のサイトのページの形が想定と違いました',
