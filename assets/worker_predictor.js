@@ -6913,6 +6913,9 @@ function safeSet(_k, _v) { /* no-op in worker; main thread persists via batchLea
       return l2BaseOf(f);
     });
     bets.formOk = formOk;
+    bets.l2boats = boats.map(function(b) {
+      return b.racer_boat_number;
+    });
     var conf = Math.round(topProb * 100);
     bets.confidence = conf;
     var _baseline = typeof COURSE_WIN_RATE !== "undefined" && COURSE_WIN_RATE[marks[0].course] ? COURSE_WIN_RATE[marks[0].course] : 0.16;

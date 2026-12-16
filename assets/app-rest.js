@@ -5894,6 +5894,13 @@
     }
     var out = { marks: finalProbs, raceType, typeLabel, confidence: Math.round(topProb * 100) };
     if (absentList.length) out.absent = absentList;
+    out.formOk = formOk;
+    out.l2base = features6.map(function(f) {
+      return l2BaseOf(f);
+    });
+    out.l2boats = boats.map(function(b) {
+      return b.racer_boat_number;
+    });
     return out;
   }
   globalThis.predictRaceProgram = predictRaceProgram;
@@ -6178,6 +6185,9 @@
       return l2BaseOf(f);
     });
     bets.formOk = formOk;
+    bets.l2boats = boats.map(function(b) {
+      return b.racer_boat_number;
+    });
     var conf = Math.round(topProb * 100);
     bets.confidence = conf;
     var _baseline = typeof COURSE_WIN_RATE !== "undefined" && COURSE_WIN_RATE[marks[0].course] ? COURSE_WIN_RATE[marks[0].course] : 0.16;

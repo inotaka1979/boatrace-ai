@@ -411,6 +411,11 @@ function predictRace(sid, raceNum) {
     return l2BaseOf(f);
   });
   bets.formOk = formOk;
+  // 2026-12-17: l2base の並び（出走する艇の艇番。欠場のあるレースは 6 艇より少ない）。レース詳細の「予想の根拠」
+  //   （race_detail_reason.js）が、艇ごとの「重み × 項目」を出すのに使う
+  bets.l2boats = boats.map(function (b) {
+    return b.racer_boat_number;
+  });
 
   // A-03 FIX (2026-07-26): 信頼度★は「絶対確率」ではなく「ベースライン超過分
   //   (lift)」で判定する。旧: topProb >= 0.40 で★5。しかし 1 コース勝率の

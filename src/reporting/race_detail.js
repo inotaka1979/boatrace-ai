@@ -176,6 +176,7 @@ function openRace(sid, rn) {
   var preview = previewData && previewData[sid] && previewData[sid][rn] ? previewData[sid][rn] : null;
   var result = resultData && resultData[sid] && resultData[sid][rn] ? resultData[sid][rn] : null;
   var pred = predictRace(sid, parseInt(rn));
+  var livePred = pred; // 2026-12-17: 今の予想（締切の時点の予想に置き換えた後も、予想の根拠の計算に使う）
   // F19c + 2026-09-06: 終了済レースは履歴の pred_snapshot（締切時点の予想）を優先する。
   //   user 報告「終了したレースの予想が保持されず消える」の修正: 旧実装は
   //   (a) sid/rn の型 (数値 vs 文字列) 不一致で snapshot が見つからず、
@@ -560,6 +561,7 @@ function openRace(sid, rn) {
     race: race,
     pred: pred,
     lockedPred: _lockedPred,
+    livePred: livePred,
     preview: preview,
     result: result,
     popularity: popularity,

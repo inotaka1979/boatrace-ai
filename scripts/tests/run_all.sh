@@ -227,9 +227,13 @@ step "Ana bets (odds >= 15 by probability / fresh odds only / same as detail vie
 step "L1 fit / calibration scope / backtest probability baselines" \
      "node scripts/tests/test_l1_calibration_fit.js"
 
-# 2026-11-20: オッズ鮮度と EV / 追い風で穴にしない / 推奨買い目の過去成績
+# 2026-11-20: オッズ鮮度と EV / 追い風で穴にしない（2026-12-17: 推奨買い目の欄は出さない）
 step "Odds staleness / wind ana / recommendation ROI note" \
      "node scripts/tests/test_odds_staleness_wind.js"
+
+# 2026-12-17: レース詳細の「予想の根拠」（推奨買い目の欄の代わり。寄与の合計 = 予想の計算・L1 の時・◎が変わった時）
+step "Race detail: prediction reasons instead of recommended bets" \
+     "node scripts/tests/test_race_reason.js"
 
 # 2026-11-20: TOP まもなく締切 / 詳細で直前予想を先頭に / ヘッダの接続表示 / 文字サイズ
 step "UX: soon strip / live prediction first / header state" \

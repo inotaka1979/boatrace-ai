@@ -286,6 +286,7 @@ REST_ONLY_BUILD_MARKERS = {
     'REPORTING_SERIES_POINTS',
     'REPORTING_RACE_DETAIL_PREDICTION',
     'REPORTING_RACE_DETAIL_BETS',
+    'REPORTING_RACE_DETAIL_REASON',  # 2026-12-17: 予想の根拠（推奨買い目の代わり）
     # 2026-12-15: 裏ページで選んだ買い方（レース詳細の買い目の下・履歴の lab_bets）。予想を履歴に残す時にも呼ぶので
     #   detail chunk ではなく app-rest に置く（savePrediction が _labBetsFor を typeof で呼ぶ）
     'REPORTING_LAB_PICKS',
@@ -334,6 +335,7 @@ REST_DETAIL_BUILD_MARKERS = {
     'REPORTING_SERIES_POINTS',           # 2026-12-16: 得点率（公式）の表示（場の特徴の下）
     'REPORTING_RACE_DETAIL_PREDICTION',  # 番組予想 + 直前予想
     'REPORTING_RACE_DETAIL_BETS',        # 買い目 + 穴予想
+    'REPORTING_RACE_DETAIL_REASON',      # 2026-12-17: 予想の根拠（推奨買い目の代わり）
 }
 # rest_parts から detail chunk へ移す関数 (現状なし、必要に応じて追加)
 REST_DETAIL_FUNCTION_NAMES: set[str] = set()

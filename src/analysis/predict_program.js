@@ -147,6 +147,14 @@ function predictRaceProgram(sid, raceNum) {
 
   var out = { marks: finalProbs, raceType: raceType, typeLabel: typeLabel, confidence: Math.round(topProb * 100) };
   if (absentList.length) out.absent = absentList; // 欠場の艇番（いる時だけ）
+  // 2026-12-17: レース詳細の「予想の根拠」（race_detail_reason.js）が使う（predict_race.js と同じ形）
+  out.formOk = formOk;
+  out.l2base = features6.map(function (f) {
+    return l2BaseOf(f);
+  });
+  out.l2boats = boats.map(function (b) {
+    return b.racer_boat_number;
+  });
   return out;
 }
 

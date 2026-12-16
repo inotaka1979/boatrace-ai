@@ -68,24 +68,17 @@ t('live 取得 (_live_at) が新しければ bulk が古くても EV を使う',
   setup(ctx, fx, { odds: [live], updated_at: new Date(Date.now() - 3 * 3600000).toISOString() });
   assert.strictEqual(ctx.predictRace(fx.sid, fx.rno).evApplied, true);
 });
-t('詳細画面: 取得からの経過と、古い時の警告・妙味消失の表示がある', () => {
+// 2026-12-17: 詳細画面の「推奨買い目」の欄（オッズの取得経過・妙味消失・過去 2 年の検証の注記を含む）は表示をやめ、
+//   代わりに「予想の根拠」を出す（src/reporting/race_detail_reason.js。test_race_reason.js）。買い目は記録・的中判定のために作り続ける。
+t('詳細画面: 推奨買い目の欄は出さず、予想の根拠を出す', () => {
   const src = fs.readFileSync(path.join(ROOT, 'src', 'reporting', 'race_detail_bets.js'), 'utf8');
-  assert.ok(src.includes("' 分前に取得'"));
-  assert.ok(src.includes('古いオッズの EV は過大に出ます'));
-  assert.ok(src.includes('妙味消失'));
-  assert.ok(src.includes('確率順で選んでいます'));
-  // 2026-12-01: 全データの集計を予想に入れた後の検証の値（docs/BACKTEST.md「全データの集計 (form)」結果 3。
-  //   当てはめに使っていない 2 年・110,072 レース: 的中 53.25%・回収率 0.809・1 号艇の単勝 0.905）
-  assert.ok(/回収率 '\s*\+\s*'<b style="color:var\(--danger\)">81%<\/b>/.test(src), '推奨買い目に過去の回収率が無い');
-  assert.ok(src.includes('過去 2 年の検証: 三連単 確率順 10 点の的中率 53%・回収率 '), '検証の期間と的中率が無い');
-  assert.ok(src.includes('（単勝 1 号艇ベタ買い 90%）'), '比べる相手（1 号艇の単勝）が無い');
-  // 文書の数字と同じ（数字を変えたら、文書も画面も直す）
+  for (const gone of ["' 分前に取得'", '古いオッズの EV は過大に出ます', '妙味消失', "'推奨買い目", '過去 2 年の検証: ']) {
+    assert.ok(!src.includes(gone), '消したはずの表示が残っている: ' + gone);
+  }
+  assert.ok(src.includes('_renderRaceReason('), '予想の根拠を出していない');
+  // 検証の数字は文書に残す（docs/BACKTEST.md「全データの集計 (form)」）
   const doc = fs.readFileSync(path.join(ROOT, 'docs', 'BACKTEST.md'), 'utf8');
-  assert.ok(doc.includes('3 連単 10 点 53.25%・回収率 0.809') && doc.includes('回収率 0.905（111,284 レース）'), 'docs/BACKTEST.md の数字と合わない');
-  // 2026-12-03: 進入の動きと場の印を足した後に測り直した値（同じ 2 年・110,066 レース）。四捨五入した画面の数字は同じ
-  assert.ok(doc.includes('53.22% → 53.29%（+0.07 [−0.02, +0.16]）') && doc.includes('3 連単 0.809 → 0.809'), 'docs/BACKTEST.md の、測り直した数字と合わない');
-  assert.ok(src.includes('的中 53.29%・回収率 0.809'), '測り直した数字の覚え書きが無い');
-  assert.ok(src.includes('長期的には損失になる前提で、参考情報としてお使いください。'), '損失の前提の注記が無い');
+  assert.ok(doc.includes('3 連単 10 点 53.25%・回収率 0.809') && doc.includes('回収率 0.905（111,284 レース）'), 'docs/BACKTEST.md の数字が無い');
 });
 
 console.log('[風と穴判定]');
