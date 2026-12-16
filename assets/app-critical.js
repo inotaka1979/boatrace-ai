@@ -4028,6 +4028,14 @@ var _chartLoadingPromise = null;
 //   2 つが違う間は、まだ入れ替えの途中（次に開いた時か、右上の「更新」で入れ替わる）。
 /* MOVED: function _renderAppVersionLine */
 
+// 2026-12-16: 設定の「データソース」の 1 行の色を決める（時刻は引数で受ける）。
+//   programs(出走表)は朝に 1 日 1 回取る日次データなので、「何時間前か」で決めると夕方には必ず赤になっていた
+//   （利用者の画面: 18:03 に「05:01（13時間前）」が赤）。日次の経路 (daily) は、取得時刻の JST の日付で決める:
+//   今日 = 🟢 / 前日で今が JST 8 時前（夜中・朝の切替待ち）= 🟠 / それ以外 = 🔴。ほかの経路は従来の「分」の基準。
+//   返り値: null = 時刻が読めない、それ以外 = { color, icon, min, d }
+/* MOVED: function _jstYmdOfMs */
+/* MOVED: function _dataSourceAgeState */
+
 // D2a (2026-05-17): データソースの鮮度を並列 fetch して可視化
 //   設定画面 → dataSourcesPanel に書込
 /* MOVED: function _renderDataSourcesPanel */

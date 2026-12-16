@@ -13460,6 +13460,35 @@ function _renderAppVersionLine(){
   _swAskVer(navigator.serviceWorker && navigator.serviceWorker.controller, 3000, function(v){ if(v) show(v); });
 }
 
+function _jstYmdOfMs(ms){
+  var d = new Date(ms + 9*3600000);
+  return d.getUTCFullYear()*10000 + (d.getUTCMonth()+1)*100 + d.getUTCDate();
+}
+
+function _dataSourceAgeState(ts, src, nowMs){
+  var d = new Date(ts);
+  var t = d.getTime();
+  if(isNaN(t)) return null;
+  var min = Math.floor((nowMs - t) / 60000);
+  var level;
+  if(src && src.daily){
+    var today = _jstYmdOfMs(nowMs);
+    var day = _jstYmdOfMs(t);
+    var yesterday = _jstYmdOfMs(nowMs - 86400000);
+    var nowHourJst = new Date(nowMs + 9*3600000).getUTCHours();
+    if(day >= today) level = 0;
+    else if(day === yesterday && nowHourJst < 8) level = 1;
+    else level = 2;
+  } else {
+    level = min <= src.warn ? 0 : (min <= src.bad ? 1 : 2);
+  }
+  var color = ['#2E7D32', '#E65100', '#C62828'][level];
+  var icon  = ['🟢', '🟠', '🔴'][level];
+  // 予備経路は主経路(Worker)が生きていれば赤でも実害がないため、警告色をグレーに落とす
+  if(src && src.fallback && level === 2){ color = '#9E9E9E'; icon = '⚪'; }
+  return { color: color, icon: icon, min: min, d: d };
+}
+
 function _renderDataSourcesPanel(){
   var panel = document.getElementById('dataSourcesPanel');
   if(!panel) return;
@@ -13469,20 +13498,16 @@ function _renderDataSourcesPanel(){
   //   (Worker が緑なら赤でも実害なし)であることをラベルで明示する。
   var sources = [
     { key: 'worker_previews',   label: 'Worker /api/previews',    url: WORKER_BASE + '/api/previews?_=' + Date.now(), warn: 10, bad: 30 },
-    { key: 'worker_programs',   label: 'Worker /api/programs',    url: WORKER_BASE + '/api/programs?_=' + Date.now(), warn: 360, bad: 720 },
+    { key: 'worker_programs',   label: 'Worker /api/programs',    url: WORKER_BASE + '/api/programs?_=' + Date.now(), daily: true },
     { key: 'worker_results',    label: 'Worker /api/results',     url: WORKER_BASE + '/api/results?_=' + Date.now(), warn: 10, bad: 30 },
     { key: 'openapi_previews',  label: 'openapi previews ※予備',  url: 'https://boatraceopenapi.github.io/previews/v2/today.json?_=' + Date.now(), warn: 10, bad: 30, fallback: true },
     { key: 'local_previews',    label: 'ローカル data/previews ※予備', url: 'data/previews/today.json?_=' + Date.now(), warn: 10, bad: 30, fallback: true },
   ];
-  function ageStr(ts, warn, bad, fallback){
+  function ageStr(ts, src){
     if(!ts) return '取得失敗';
-    var d = new Date(ts);
-    if(isNaN(d.getTime())) return '時刻不正';
-    var min = Math.floor((Date.now() - d.getTime()) / 60000);
-    var color = min <= warn ? '#2E7D32' : (min <= bad ? '#E65100' : '#C62828');
-    var icon  = min <= warn ? '🟢' : (min <= bad ? '🟠' : '🔴');
-    // 予備経路は主経路(Worker)が生きていれば赤でも実害がないため、警告色をグレーに落とす
-    if(fallback && min > bad){ color = '#9E9E9E'; icon = '⚪'; }
+    var st = _dataSourceAgeState(ts, src, Date.now());
+    if(!st) return '時刻不正';
+    var d = st.d, min = st.min, color = st.color, icon = st.icon;
     var hh = String(d.getHours()).padStart(2,'0');
     var mm = String(d.getMinutes()).padStart(2,'0');
     var ageTxt = min >= 60 ? (Math.floor(min/60) + '時間前') : (min + '分前');
@@ -13510,12 +13535,12 @@ function _renderDataSourcesPanel(){
     rows.forEach(function(r, i){
       var s = sources[i];
       html += '<div style="font-family:monospace">'+escText(r.label)+':</div>';
-      html += '<div>'+ageStr(r.ts, s.warn, s.bad, s.fallback)+'</div>';
+      html += '<div>'+ageStr(r.ts, s)+'</div>';
     });
     html += '</div>';
     html += '<div style="font-size:11px;color:var(--text-dim);margin-top:6px">'
-         + 'previews/results は 🟢≤10分/🟠≤30分/🔴>30分。programs(出走表)は日次データのため'
-         + ' 🟢≤6時間。※予備 は Worker が緑なら ⚪(停止中)でも動作に影響なし。'
+         + 'previews/results は 🟢≤10分/🟠≤30分/🔴>30分。programs(出走表)は1日1回の更新のため'
+         + ' 今日取得なら🟢（朝8時までの前日分は🟠）。※予備 は Worker が緑なら ⚪(停止中)でも動作に影響なし。'
          + '</div>';
     panel.innerHTML = html;
   }).catch(function(){
