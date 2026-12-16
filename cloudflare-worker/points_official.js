@@ -20,6 +20,8 @@
 //     公開後に場ごとの形を確かめられるようにする。場のサイトの 403 / 429 では boatrace.jp を休まない。
 //
 // 2026-12-16 追記 2: 利用者の決定「自前はやめる」。アプリは自前の計算をやめ、ここで読んだ値だけを出す。
+//   - 表が 2 つ以上ある時（大村の 12/16、グランプリとグランプリシリーズの同時開催）は、行に表の番号 g を付ける。
+//     順位も得点率も表ごとなので、アプリは表ごとに分けて出す。
 //   - 行に選手名（name。見出しに「選手名」「ボートレーサー」の列がある時）を足す。「計」の列（得点 − 減点）があれば得点にする。
 //   - 見出しが全部 rowspan=2 で 2 段目が無い表（浜名湖）で 1 位の行がずれて抜けていたので、列がそろった行はそのまま読む。
 //   - 見出しだけが表の常滑は、本文の文字から読む（得点率 = 得点 ÷ 出走回数 で確かめた並びだけ）。
@@ -258,7 +260,9 @@ export function parsePointRank(html) {
   diag.sample = tables.slice(0, SAMPLE_TABLES).map((tbl) => sampleRows(rowsOf(tbl)));
   const rows = [];
   const seen = new Set();
-  for (const tbl of tables) {
+  const used = []; // 行が読めた表の番号（表が 2 つ以上なら行に g を付ける）
+  for (let ti = 0; ti < tables.length; ti++) {
+    const tbl = tables[ti];
     const trs = rowsOf(tbl);
     const g = grid(trs);
     let idx = null;
@@ -298,6 +302,7 @@ export function parsePointRank(html) {
         const o = String(texts[idx.order] || '').replace(/\s/g, '');
         n = /^[1-6]+$/.test(o) ? o.length : null;
       }
+      if (used[used.length - 1] !== ti) used.push(ti);
       rows.push({
         no,
         name,
@@ -305,9 +310,14 @@ export function parsePointRank(html) {
         rate,
         pts: pts !== null && Math.abs(pts) <= 300 ? pts : null,
         n: n !== null && n >= 0 && n <= 30 && Math.floor(n) === n ? n : null,
+        g: used.length - 1,
       });
     }
   }
+  // 1 つのページに別々の開催の表が並ぶ時（大村の 12/16: グランプリとグランプリシリーズ）は、順位も得点率も
+  //   表ごとなので、行に表の番号 g（0 から）を残す。表が 1 つなら付けない
+  if (used.length < 2) rows.forEach((r) => delete r.g);
+  diag.groups = used.length;
   // 見出しだけが表で、選手は表の外に並べてある形（常滑）は、本文の文字から読む
   if (diag.header && !rows.length) {
     textRows(text).forEach((row) => {

@@ -10,12 +10,14 @@
 //   - 「くわしく」で開く: 順位・選手・走った数・得点・得点率
 //   - 選手の名前を押すと、選手の詳細を開く（racer_fav.js の openRacer）
 //   - 名前は公式の表の名前、無ければ今日の番組表の名前、それも無ければ登録番号
+//   - 1 つの場で別々の開催の表が並ぶ時（大村の 12/16: グランプリとグランプリシリーズ。利用者の指摘「ごっちゃに
+//     なっている」）は表ごとに分け、表の名前はその表の選手が今日走るレースとレースの名前（番組表）から付ける
 //
 // 呼ばれ方: race_name.js の _racesHead（rest）が、場の特徴の後ろに _seriesPointsHtml(sid) を足す。
 //   見出しは場を開くたび・定期更新のたびに書き直されるので、開閉の状態は globalThis._spOpen に持つ。
 //   データは外から来る JSON なので、数値は数値であることを確かめてから出し、文字列は escText を通す。
 //
-// Public: _seriesPointsHtml / _spRefresh / _spToggle / _spLead / _spRowsOf
+// Public: _seriesPointsHtml / _spRefresh / _spToggle / _spLead / _spRowsOf / _spGroups
 
 /* global escText, STADIUMS, ACTION_HANDLERS, currentStadium, programData */
 'use strict';
@@ -96,15 +98,91 @@ function _spHm(iso) {
   return p(d.getUTCHours()) + ':' + p(d.getUTCMinutes());
 }
 
-// たたんだ時の 1 行
-function _spLead(off, names) {
+// 表ごとに分ける（Worker は表が 2 つ以上ある時だけ行に g を付ける。大村の 12/16: グランプリとグランプリシリーズ）
+function _spGroups(rows) {
+  var multi = rows.some(function (r) {
+    return _spInt(r.g) !== null;
+  });
+  if (!multi) return [rows];
+  var order = [];
+  var by = {};
+  rows.forEach(function (r) {
+    var g = _spInt(r.g);
+    var k = g === null ? 'x' : String(g);
+    if (!by[k]) {
+      by[k] = [];
+      order.push(k);
+    }
+    by[k].push(r);
+  });
+  return order.map(function (k) {
+    return by[k];
+  });
+}
+
+// 表の名前: その表の選手が今日走るレース（番組表）と、そのレースの名前（予選・トライアル１ など）
+//   例「11R・12R（トライアル１）」「1R〜10R（予選）」。番組表に無ければ「表 N」
+function _spGroupLabel(sid, grows, i) {
+  var st = typeof programData !== 'undefined' && programData ? programData[String(sid)] : null;
+  var mine = {};
+  grows.forEach(function (r) {
+    mine[r.no] = true;
+  });
+  var rnos = [];
+  var subs = {};
+  if (st && typeof st === 'object') {
+    Object.keys(st).forEach(function (k) {
+      var race = st[k];
+      var boats = race && Array.isArray(race.boats) ? race.boats : [];
+      var hit = boats.some(function (b) {
+        return b && mine[b.racer_number];
+      });
+      var rno = parseInt(k, 10);
+      if (!hit || !(rno >= 1 && rno <= 12)) return;
+      rnos.push(rno);
+      var sub = typeof race.race_subtitle === 'string' ? race.race_subtitle.trim() : '';
+      if (sub) subs[sub] = (subs[sub] || 0) + 1;
+    });
+  }
+  if (!rnos.length) return '表 ' + (i + 1);
+  rnos.sort(function (a, b) {
+    return a - b;
+  });
+  var parts = [];
+  for (var a = 0; a < rnos.length; ) {
+    var b = a;
+    while (b + 1 < rnos.length && rnos[b + 1] === rnos[b] + 1) b++;
+    parts.push(b - a >= 2 ? rnos[a] + 'R〜' + rnos[b] + 'R' : rnos.slice(a, b + 1).join('R・') + 'R');
+    a = b + 1;
+  }
+  var top = '';
+  Object.keys(subs).forEach(function (k) {
+    if (!top || subs[k] > subs[top]) top = k;
+  });
+  return _spEsc(parts.join('・') + (top ? '（' + top + '）' : ''));
+}
+
+function _spTop(rows, names) {
+  var top = rows[0];
+  var name = _spEsc(_spName(top, names || {})) || String(top.no);
+  return _spInt(top.rank) === 1 ? '1位 ' + name + ' ' + top.rate.toFixed(2) : rows.length + '人';
+}
+
+// たたんだ時の 1 行（表が分かれている時は、表ごとの 1 位）
+function _spLead(off, names, sid) {
   if (off && off.loading) return '取りに行っています';
   var rows = _spRowsOf(off);
   if (!rows.length) return '出せません（' + _spWhy(off && off.reason) + '）';
-  var top = rows[0];
   var hm = _spHm(off.fetched_at);
-  var name = _spEsc(_spName(top, names || {})) || String(top.no);
-  var s = _spInt(top.rank) === 1 ? '1位 ' + name + ' ' + top.rate.toFixed(2) : rows.length + '人';
+  var groups = _spGroups(rows);
+  var s =
+    groups.length === 1
+      ? _spTop(rows, names)
+      : groups
+          .map(function (g, i) {
+            return _spGroupLabel(sid, g, i) + ' ' + _spTop(g, names);
+          })
+          .join('、');
   return s + (hm ? '（' + hm + ' 時点）' : '');
 }
 
@@ -133,10 +211,22 @@ function _spTableHtml(rows, names) {
   return h + '</table></div>';
 }
 
-function _spNoteHtml(off) {
+// 表が分かれている時は、表ごとに名前を付けて並べる
+function _spTablesHtml(sid, rows, names) {
+  var groups = _spGroups(rows);
+  if (groups.length === 1) return _spTableHtml(rows, names);
+  return groups
+    .map(function (g, i) {
+      return '<div class="vt-note"><b>' + _spGroupLabel(sid, g, i) + '</b></div>' + _spTableHtml(g, names);
+    })
+    .join('');
+}
+
+function _spNoteHtml(off, groups) {
   var s =
     (off.source === 'venue' ? 'レース場のサイトの得点率ランキング' : '公式サイトの得点率一覧') +
     'の値です（事故の減点やドリーム戦・選抜戦の点が入っています）。';
+  if (groups > 1) s += '別々の開催の表なので、順位と得点率は表ごとです。';
   if (typeof off.last_fail === 'string') s += '最新の取得に失敗したので、前に取った値です。';
   return '<div class="vt-note">' + s + '</div>';
 }
@@ -149,7 +239,7 @@ function _seriesPointsHtml(sid) {
   if (!off) return '';
   var names = _spProgramNames(sid);
   var rows = _spRowsOf(off);
-  var lead = '<span class="vt-lead"><span class="vt-tag">得点率</span>' + _spLead(off, names) + '</span>';
+  var lead = '<span class="vt-lead"><span class="vt-tag">得点率</span>' + _spLead(off, names, sid) + '</span>';
   // 数が無い時（取得中・取れない）は開くものが無いので、1 行だけ
   if (!rows.length) return '<div class="vt"><div class="vt-head">' + lead + '</div></div>';
   var open = globalThis._spOpen === true;
@@ -166,8 +256,8 @@ function _seriesPointsHtml(sid) {
     'の得点率"' +
     (open ? '' : ' hidden') +
     '>' +
-    _spTableHtml(rows, names) +
-    _spNoteHtml(off) +
+    _spTablesHtml(sid, rows, names) +
+    _spNoteHtml(off, _spGroups(rows).length) +
     '</div></div>'
   );
 }
@@ -214,3 +304,4 @@ globalThis._spRefresh = _spRefresh;
 globalThis._spToggle = _spToggle;
 globalThis._spLead = _spLead;
 globalThis._spRowsOf = _spRowsOf;
+globalThis._spGroups = _spGroups;

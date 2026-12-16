@@ -117,7 +117,11 @@ await t('読む: 見出し 2 段・colspan・登録番号が選手名のセル�
   assert.strictEqual(p.ok, true, JSON.stringify(p.diag));
   assert.strictEqual(p.rows.length, 7);
   assert.deepStrictEqual(p.rows[0], { no: 4677, name: '片橋 幸貴', rank: 1, rate: 8.33, pts: 50, n: 6 });
-  assert.deepStrictEqual(p.rows[6], { no: 3897, name: '白井 英治', rank: 7, rate: -1.4, pts: -7, n: 5 }, '減点でマイナスの得点率も読む');
+  assert.deepStrictEqual(
+    p.rows[6],
+    { no: 3897, name: '白井 英治', rank: 7, rate: -1.4, pts: -7, n: 5 },
+    '減点でマイナスの得点率も読む'
+  );
   assert.deepStrictEqual(
     [p.diag.tables, p.diag.with_rate, p.diag.rows, p.diag.read],
     [2, 1, 7, 7],
@@ -193,20 +197,28 @@ await t('読む: 公式の実物の形（見出し 2 段で 得点率 が 5 列�
   const p = PO.parsePointRank(officialHtml([gp, series]));
   assert.strictEqual(p.ok, true, JSON.stringify(p.diag));
   assert.strictEqual(p.rows.length, 10);
-  assert.deepStrictEqual(p.rows[0], { no: 4166, name: '名', rank: 1, rate: 14, pts: 28, n: 2 });
-  assert.deepStrictEqual(p.rows[1], { no: 4939, name: '名', rank: 1, rate: 14, pts: 14, n: 1 }, '同順位も読む');
-  assert.deepStrictEqual(p.rows[6], { no: 4685, name: '名', rank: 1, rate: 8.67, pts: 26, n: 3 }, '2 つ目の表も読む');
+  assert.deepStrictEqual(p.rows[0], { no: 4166, name: '名', rank: 1, rate: 14, pts: 28, n: 2, g: 0 });
+  assert.deepStrictEqual(p.rows[1], { no: 4939, name: '名', rank: 1, rate: 14, pts: 14, n: 1, g: 0 }, '同順位も読む');
+  assert.deepStrictEqual(
+    p.rows[6],
+    { no: 4685, name: '名', rank: 1, rate: 8.67, pts: 26, n: 3, g: 1 },
+    '2 つ目の表も読む（表の番号 g は 1）'
+  );
   assert.deepStrictEqual(
     p.rows[7],
-    { no: 4760, name: '名', rank: 2, rate: 8, pts: 24, n: 3 },
+    { no: 4760, name: '名', rank: 2, rate: 8, pts: 24, n: 3, g: 1 },
     '着順が「411」と続けて書かれていても 3 走'
   );
   assert.deepStrictEqual(
     p.rows[8],
-    { no: 4604, name: '名', rank: 3, rate: 5.33, pts: 16, n: null },
+    { no: 4604, name: '名', rank: 3, rate: 5.33, pts: 16, n: null, g: 1 },
     'F が混じる着順は出走回数を数えない'
   );
-  assert.deepStrictEqual(p.rows[9], { no: 4188, name: '名', rank: 4, rate: -1, pts: 1, n: 1 }, '減点でマイナスの得点率も読む');
+  assert.deepStrictEqual(
+    p.rows[9],
+    { no: 4188, name: '名', rank: 4, rate: -1, pts: 1, n: 1, g: 1 },
+    '減点でマイナスの得点率も読む'
+  );
   assert.deepStrictEqual(p.diag.header.slice(0, 8), [
     '順位',
     '登録番号',
@@ -217,7 +229,12 @@ await t('読む: 公式の実物の形（見出し 2 段で 得点率 が 5 列�
     '得点',
     '減点',
   ]);
-  assert.deepStrictEqual([p.diag.tables, p.diag.with_rate, p.diag.rows, p.diag.read], [2, 2, 10, 10]);
+  assert.deepStrictEqual([p.diag.tables, p.diag.with_rate, p.diag.rows, p.diag.read, p.diag.groups], [2, 2, 10, 10, 2]);
+  assert.deepStrictEqual(
+    p.rows.map((r) => r.g),
+    [0, 0, 0, 0, 0, 0, 1, 1, 1, 1],
+    '大村の 12/16（グランプリとシリーズ）: 表ごとに分ける'
+  );
 });
 await t('升目: 本文の行の rowspan も下の行へ広げる（同順位を 1 つのセルにまとめた表）', () => {
   let h = '<table><tr><th>順位</th><th>登録番号</th><th>得点率</th></tr>';
@@ -484,7 +501,8 @@ await t('読む: 見出しが全部 rowspan=2 で 2 段目が無い表（浜名�
   assert.deepStrictEqual(p.rows[0], { no: 4786, name: '選手 0', rank: 1, rate: 9.63, pts: 50, n: 6 });
 });
 await t('読む: 「計」（得点 − 減点）の列があれば、それを得点にする（丸亀）', () => {
-  let h = '<table><tr><th>順位</th><th>登番</th><th>氏名</th><th>得点率</th><th>得点</th><th>減点</th><th>計</th><th>出走回数</th></tr>';
+  let h =
+    '<table><tr><th>順位</th><th>登番</th><th>氏名</th><th>得点率</th><th>得点</th><th>減点</th><th>計</th><th>出走回数</th></tr>';
   for (let i = 0; i < 6; i++)
     h += `<tr><td>${i + 1}</td><td>${5000 + i}</td><td>名 ${i}</td><td>${8 - i}.00</td><td>${40 - i}</td><td>-5</td><td>${35 - i}</td><td>5</td></tr>`;
   const p = PO.parsePointRank(h + '</table>');
@@ -509,7 +527,11 @@ await t('読む: 見出しだけが表で、選手は表の外に並ぶページ
   assert.strictEqual(p.diag.from_text, true);
   assert.strictEqual(p.rows.length, 7);
   assert.deepStrictEqual(p.rows[0], { no: 3908, name: null, rank: 1, rate: 8.25, pts: 66, n: 8 });
-  assert.deepStrictEqual(p.rows[6], { no: 4000, name: null, rank: 7, rate: -1, pts: -2, n: 2 }, '得点 減点 走（得点は減点を引いた値）');
+  assert.deepStrictEqual(
+    p.rows[6],
+    { no: 4000, name: null, rank: 7, rate: -1, pts: -2, n: 2 },
+    '得点 減点 走（得点は減点を引いた値）'
+  );
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
