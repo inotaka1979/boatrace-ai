@@ -46,16 +46,49 @@ function cellText(s) {
     .trim();
 }
 
-// 行 → セル [{ t: 文字, span: colspan }]（td と th の両方）
+// 行 → セル [{ t: 文字, span: colspan, rs: rowspan }]（td と th の両方）
 function rowCells(trInner) {
   const cells = [];
   const re = /<(td|th)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
   let c;
   while ((c = re.exec(trInner))) {
     const span = parseInt((/\bcolspan\s*=\s*"?(\d+)/i.exec(c[2]) || [])[1], 10);
-    cells.push({ t: cellText(c[3]), span: span > 1 ? Math.min(span, 20) : 1, th: c[1].toLowerCase() === 'th' });
+    const rs = parseInt((/\browspan\s*=\s*"?(\d+)/i.exec(c[2]) || [])[1], 10);
+    cells.push({
+      t: cellText(c[3]),
+      span: span > 1 ? Math.min(span, 20) : 1,
+      rs: rs > 1 ? Math.min(rs, 20) : 1,
+      th: c[1].toLowerCase() === 'th',
+    });
   }
   return cells;
+}
+
+// 2026-12-16 公開後の確認で、一般戦（江戸川）は表が無く、グランプリは列を読み違えた。実物の形を見るため、
+//   応答の diag に「得点率」のある表の最初の行（セルの文字を短く。colspan / rowspan は "|c3" "|r2" で書き足す）と、
+//   ページの題名・本文の始めを入れる。公開されている出走の情報だけで、手元の値は入れない。
+const SAMPLE_TABLES = 2;
+const SAMPLE_ROWS = 8;
+const SAMPLE_CELLS = 16;
+const SAMPLE_CELL_LEN = 24;
+function sampleRows(trs) {
+  return trs.slice(0, SAMPLE_ROWS).map((cells) =>
+    cells.slice(0, SAMPLE_CELLS).map((c) => {
+      let t = c.t.slice(0, SAMPLE_CELL_LEN);
+      if (c.th) t = '[' + t + ']';
+      if (c.span > 1) t += '|c' + c.span;
+      if (c.rs > 1) t += '|r' + c.rs;
+      return t;
+    }),
+  );
+}
+function pageText(html) {
+  const body = String(html || '')
+    .replace(/<script\b[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<(head|header|nav|footer|title)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ');
+  return cellText(body);
 }
 
 function rowsOf(tableHtml) {
@@ -117,6 +150,11 @@ export function parsePointRank(html) {
     if (/得点率/.test(m[1])) tables.push(m[1]);
   }
   diag.with_rate = tables.length;
+  diag.title = cellText((/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(String(html || '')) || [])[1] || '').slice(0, 80);
+  const text = pageText(html);
+  const at = text.indexOf('得点率');
+  diag.text = (at >= 0 ? text.slice(Math.max(0, at - 100), at + 300) : text.slice(0, 400)).trim();
+  diag.sample = tables.slice(0, SAMPLE_TABLES).map((tbl) => sampleRows(rowsOf(tbl)));
   const rows = [];
   const seen = new Set();
   for (const tbl of tables) {
