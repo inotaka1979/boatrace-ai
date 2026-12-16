@@ -43,6 +43,11 @@ var SP_OFF_REASONS = {
   mismatch: '自前の計算と大きく違ったので使っていません',
   network: '取得できませんでした',
   fetch_error: '取得できませんでした',
+  // 一般戦は boatrace.jp に表が無く、レース場のサイトの得点率ランキングを読む（Worker の venue_*）
+  venue_no_link: 'レース場のサイトに得点率のページが見つかりませんでした',
+  venue_no_table: 'レース場のサイトに得点率の表が見つかりませんでした',
+  venue_no_header: 'レース場のサイトのページの形が想定と違いました',
+  venue_few_rows: 'レース場のサイトのページの形が想定と違いました',
 };
 
 function _spNum(x) {
@@ -226,12 +231,16 @@ function _spOffNote(off, chk) {
   if (chk.ok) {
     var hm = _spHm(off.fetched_at);
     return (
-      '「公式」は公式サイトの得点率です' +
+      (off.source === 'venue'
+        ? '「公式」はレース場のサイトの得点率ランキングです'
+        : '「公式」は公式サイトの得点率です') +
       (hm ? '（' + hm + ' 時点）' : '') +
       '。自前と違う選手は、事故の減点やドリーム戦・選抜戦の点の違いなどです（赤 = 公式が低い）。'
     );
   }
-  return '公式の得点率は出せていません（' + (SP_OFF_REASONS[chk.reason] || '取得できませんでした') + '）。';
+  var why = SP_OFF_REASONS[chk.reason];
+  if (!why) why = /^venue_/.test(chk.reason) ? 'レース場のサイトから読めませんでした' : '取得できませんでした';
+  return '公式の得点率は出せていません（' + why + '）。';
 }
 
 function _spNoteHtml(st, off, chk) {

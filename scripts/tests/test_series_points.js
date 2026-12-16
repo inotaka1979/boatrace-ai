@@ -487,6 +487,25 @@ t('公式: 開いた時だけ取りに行き（jcd は 2 桁・今日の日付�
     assert.strictEqual((row.match(/<td>/g) || []).length, 6, row)
   );
 });
+t('公式: 一般戦でレース場のサイトから読めた時（source: venue）は、そう書く', async () => {
+  const ctx = offCtx(() => ({
+    body: {
+      ok: true,
+      source: 'venue',
+      rows: [
+        { no: 4001, rate: 8.8 },
+        { no: 4002, rate: 6.0 },
+      ],
+      fetched_at: '2026-12-16T02:05:00Z',
+      diag: {},
+    },
+  }));
+  openHtml(ctx);
+  await ticks(4);
+  const html = openHtml(ctx);
+  assert.ok(html.includes('<th>公式</th>'));
+  assert.ok(html.includes('「公式」はレース場のサイトの得点率ランキングです（11:05 時点）'), html.slice(-300));
+});
 t('公式が高い時は青の +。公式の値を使う条件（7 割が見つかり、その 6 割が 1.0 以内）', async () => {
   const ctx = offCtx(
     OFF_OK([
@@ -551,6 +570,11 @@ t('公式: 使えない時は列を出さず、理由を表の下に（断られ
       '自前の計算と大きく違ったので使っていません',
     ],
     [() => new Error('offline'), '取得できませんでした'],
+    [
+      () => ({ body: { ok: false, reason: 'venue_no_link' } }),
+      'レース場のサイトに得点率のページが見つかりませんでした',
+    ],
+    [() => ({ body: { ok: false, reason: 'venue_http_404' } }), 'レース場のサイトから読めませんでした'],
     [() => ({ body: { ok: false, reason: 'zzz' } }), '取得できませんでした'],
     [() => ({ body: 'html' }), '取得できませんでした'],
   ];
