@@ -70,7 +70,65 @@
     });
     return true;
   }
+  var SPO_TTL_MS = 10 * 6e4;
+  var SPO_TIMEOUT_MS = 25e3;
+  var _spOff = {};
+  function _spoToday() {
+    return typeof todayStr === "function" ? todayStr() : "";
+  }
+  function _seriesOfficialFor(sid, today) {
+    var e = _spOff[String(sid)];
+    var d = typeof today === "string" ? today : _spoToday();
+    if (!e || e.hd !== d) return null;
+    if (e.data) return e.data;
+    return e.loading ? { loading: true } : null;
+  }
+  function _loadSeriesOfficial(sid, onLoaded, now) {
+    var t = typeof now === "number" ? now : Date.now();
+    var n = parseInt(sid, 10);
+    var hd = _spoToday();
+    if (!(n >= 1 && n <= 24) || !/^\d{8}$/.test(hd) || typeof fetch !== "function") return false;
+    var base = typeof WORKER_BASE !== "undefined" && WORKER_BASE ? WORKER_BASE : "";
+    if (!base) return false;
+    var key = String(n);
+    var e = _spOff[key];
+    if (e && e.hd === hd && (e.loading || t - e.at < SPO_TTL_MS)) return false;
+    var keep = e && e.hd === hd ? e.data : null;
+    e = _spOff[key] = { at: t, hd, loading: true, data: keep };
+    var opt = { cache: "no-cache" };
+    try {
+      if (typeof capabilities !== "undefined" && capabilities && typeof capabilities.makeTimeoutSignal === "function") {
+        opt.signal = capabilities.makeTimeoutSignal(SPO_TIMEOUT_MS);
+      }
+    } catch (_) {
+    }
+    var jcd = (n < 10 ? "0" : "") + n;
+    var done = function(j) {
+      var cur = _spOff[key];
+      if (cur !== e) return;
+      e.loading = false;
+      if (j && typeof j === "object" && typeof j.ok === "boolean") {
+        if (j.ok || !(e.data && e.data.ok)) e.data = j;
+        else e.data.last_fail = typeof j.reason === "string" ? j.reason : "error";
+      } else if (!(e.data && e.data.ok)) {
+        e.data = { ok: false, reason: "network" };
+      } else {
+        e.data.last_fail = "network";
+      }
+      if (typeof onLoaded === "function") onLoaded();
+    };
+    fetch(base + "/api/pointrank?jcd=" + jcd + "&hd=" + hd, opt).then(function(r) {
+      return r && r.ok ? r.json() : r && typeof r.json === "function" ? r.json().catch(function() {
+        return null;
+      }) : null;
+    }).then(done, function() {
+      done(null);
+    });
+    return true;
+  }
   globalThis._loadSeriesPoints = _loadSeriesPoints;
+  globalThis._loadSeriesOfficial = _loadSeriesOfficial;
+  globalThis._seriesOfficialFor = _seriesOfficialFor;
   globalThis._seriesPointsOk = _seriesPointsOk;
   globalThis._seriesPointsFor = _seriesPointsFor;
 })();
@@ -1308,6 +1366,22 @@
 (() => {
   // ../src/reporting/series_points.js
   var SP_CLASSES = ["A1", "A2", "B1", "B2"];
+  var SP_ACC_CODES = ["F", "L", "\u8EE2", "\u843D", "\u6C88", "\u30A8", "\u59A8", "\u4E0D", "\u5931", "\u4ED6"];
+  var SP_OFF_MATCH_MIN = 0.7;
+  var SP_OFF_CLOSE_MIN = 0.6;
+  var SP_OFF_CLOSE_DIFF = 1;
+  var SP_OFF_REASONS = {
+    blocked: "\u516C\u5F0F\u30B5\u30A4\u30C8\u306B\u65AD\u3089\u308C\u3066\u3044\u307E\u3059",
+    http_403: "\u516C\u5F0F\u30B5\u30A4\u30C8\u306B\u65AD\u3089\u308C\u307E\u3057\u305F",
+    http_429: "\u516C\u5F0F\u30B5\u30A4\u30C8\u304C\u6DF7\u307F\u5408\u3063\u3066\u3044\u307E\u3059",
+    busy: "\u6DF7\u307F\u5408\u3063\u3066\u3044\u307E\u3059",
+    no_table: "\u516C\u5F0F\u306E\u30DA\u30FC\u30B8\u306B\u5F97\u70B9\u7387\u306E\u8868\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3067\u3057\u305F",
+    no_header: "\u516C\u5F0F\u306E\u30DA\u30FC\u30B8\u306E\u5F62\u304C\u60F3\u5B9A\u3068\u9055\u3044\u307E\u3057\u305F",
+    few_rows: "\u516C\u5F0F\u306E\u30DA\u30FC\u30B8\u306E\u5F62\u304C\u60F3\u5B9A\u3068\u9055\u3044\u307E\u3057\u305F",
+    mismatch: "\u81EA\u524D\u306E\u8A08\u7B97\u3068\u5927\u304D\u304F\u9055\u3063\u305F\u306E\u3067\u4F7F\u3063\u3066\u3044\u307E\u305B\u3093",
+    network: "\u53D6\u5F97\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F",
+    fetch_error: "\u53D6\u5F97\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F"
+  };
   function _spNum(x) {
     return typeof x === "number" && Number.isFinite(x) ? x : null;
   }
@@ -1343,30 +1417,80 @@
       parts.push("\u307E\u3060\u78BA\u5B9A\u3057\u305F\u30EC\u30FC\u30B9\u304C\u3042\u308A\u307E\u305B\u3093");
     return parts.join("\u30FB");
   }
-  function _spRowHtml(r, left) {
+  function _spAccHtml(r) {
+    var codes = Array.isArray(r.accs) ? r.accs.filter(function(c) {
+      return SP_ACC_CODES.indexOf(c) >= 0;
+    }) : [];
+    if (codes.length) return ' <span class="vt-up">' + codes.join("\u30FB") + "</span>";
+    var acc = _spInt(r.acc);
+    return acc ? ' <span class="vt-up">\u4E8B\u6545' + acc + "</span>" : "";
+  }
+  var SP_SP_RE = /^[ド選]([1-6]|[FL転落沈エ妨不失他])$/;
+  function _spSpHtml(r) {
+    var sps = Array.isArray(r.sps) ? r.sps.filter(function(c) {
+      return typeof c === "string" && SP_SP_RE.test(c);
+    }) : [];
+    return sps.length ? ' <span class="vt-sub">' + sps.join("\u30FB") + "</span>" : "";
+  }
+  function _spOfficialCheck(st, off) {
+    if (!off || typeof off !== "object" || off.loading) return null;
+    if (off.ok !== true || !Array.isArray(off.rows)) {
+      return { ok: false, reason: typeof off.reason === "string" ? off.reason : "error" };
+    }
+    var map = {};
+    off.rows.forEach(function(o) {
+      if (o && _spInt(o.no) !== null && _spNum(o.rate) !== null) map[o.no] = o;
+    });
+    var mine = _spRows(st).filter(function(r) {
+      return _spInt(r.n) > 0;
+    });
+    var matched = mine.filter(function(r) {
+      return map[r.no];
+    });
+    var close = matched.filter(function(r) {
+      var rate = _spNum(r.rate);
+      return rate !== null && Math.abs(map[r.no].rate - rate) <= SP_OFF_CLOSE_DIFF;
+    });
+    if (!mine.length || matched.length < mine.length * SP_OFF_MATCH_MIN || close.length < matched.length * SP_OFF_CLOSE_MIN) {
+      return { ok: false, reason: "mismatch" };
+    }
+    return { ok: true, map, n: matched.length };
+  }
+  function _spOffCell(r, map) {
+    var o = map[r.no];
+    if (!o) return "<td>\u2212</td>";
+    var rate = _spNum(r.rate);
+    var d = rate !== null ? Math.round((o.rate - rate) * 100) / 100 : 0;
+    var diff = "";
+    if (d <= -0.01) diff = ' <span class="vt-up">\u2212' + (-d).toFixed(2) + "</span>";
+    else if (d >= 0.01) diff = ' <span class="vt-dn">+' + d.toFixed(2) + "</span>";
+    return "<td>" + o.rate.toFixed(2) + diff + "</td>";
+  }
+  function _spRowHtml(r, left, offMap) {
     var rank = _spInt(r.rank);
     var n = _spInt(r.n);
     var pts = _spInt(r.pts);
     var rate = _spNum(r.rate);
-    var acc = _spInt(r.acc);
     var cls = SP_CLASSES.indexOf(r.cls) >= 0 ? r.cls : "";
     var h = "<tr><td>" + (rank !== null ? rank : "\u2212") + "</td>";
-    h += '<th class="racer-link" role="button" tabindex="0" data-action="openRacer" data-arg-id="' + r.no + '">' + (_spEsc(r.name) || String(r.no)) + (cls ? ' <span class="vt-sub">' + cls + "</span>" : "") + (acc ? ' <span class="vt-up">\u4E8B\u6545' + acc + "</span>" : "") + "</th>";
+    h += '<th class="racer-link" role="button" tabindex="0" data-action="openRacer" data-arg-id="' + r.no + '">' + (_spEsc(r.name) || String(r.no)) + (cls ? ' <span class="vt-sub">' + cls + "</span>" : "") + _spAccHtml(r) + _spSpHtml(r) + "</th>";
     h += "<td>" + (n !== null ? n : "\u2212") + "</td><td>" + (pts !== null ? pts : "\u2212") + "</td>";
     h += "<td><b>" + (rate !== null ? rate.toFixed(2) : "\u2212") + "</b></td>";
+    if (offMap) h += _spOffCell(r, offMap);
     if (left) {
       var l = _spInt(r.left);
       h += "<td>" + (l ? l : "") + "</td>";
     }
     return h + "</tr>";
   }
-  function _spTableHtml(st) {
+  function _spTableHtml(st, offMap) {
     var rows = _spRows(st);
     var left = st.phase !== "done" && rows.some(function(r) {
       return _spInt(r.left) > 0;
     });
     var seats = _spInt(st.seats);
     var h = '<div class="vt-scroll"><table class="vt-t sp-t"><tr><th>\u9806\u4F4D</th><th>\u9078\u624B</th><th>\u8D70</th><th>\u5F97\u70B9</th><th>\u5F97\u70B9\u7387</th>';
+    if (offMap) h += "<th>\u516C\u5F0F</th>";
     if (left) h += "<th>\u4ECA\u65E5\u6B8B\u308A</th>";
     h += "</tr>";
     var inSeat = function(r) {
@@ -1374,18 +1498,39 @@
       return k !== null && k <= seats;
     };
     rows.forEach(function(r, i) {
-      var row = _spRowHtml(r, left);
+      var row = _spRowHtml(r, left, offMap);
       if (seats && inSeat(r) && !inSeat(rows[i + 1])) row = row.replace("<tr>", '<tr class="sp-cut">');
       h += row;
     });
     return h + "</table></div>";
   }
-  function _spNoteHtml(st) {
+  function _spHm(iso) {
+    var t = Date.parse(iso);
+    if (!isFinite(t)) return "";
+    var d = new Date(t + 9 * 3600 * 1e3);
+    var p = function(n) {
+      return (n < 10 ? "0" : "") + n;
+    };
+    return p(d.getUTCHours()) + ":" + p(d.getUTCMinutes());
+  }
+  function _spOffNote(off, chk) {
+    if (off && off.loading) return "\u516C\u5F0F\u306E\u5F97\u70B9\u7387\u3092\u53D6\u308A\u306B\u884C\u3063\u3066\u3044\u307E\u3059\u3002";
+    if (!chk) return "";
+    if (chk.ok) {
+      var hm = _spHm(off.fetched_at);
+      return "\u300C\u516C\u5F0F\u300D\u306F\u516C\u5F0F\u30B5\u30A4\u30C8\u306E\u5F97\u70B9\u7387\u3067\u3059" + (hm ? "\uFF08" + hm + " \u6642\u70B9\uFF09" : "") + "\u3002\u81EA\u524D\u3068\u9055\u3046\u9078\u624B\u306F\u3001\u4E8B\u6545\u306E\u6E1B\u70B9\u3084\u30C9\u30EA\u30FC\u30E0\u6226\u30FB\u9078\u629C\u6226\u306E\u70B9\u306E\u9055\u3044\u306A\u3069\u3067\u3059\uFF08\u8D64 = \u516C\u5F0F\u304C\u4F4E\u3044\uFF09\u3002";
+    }
+    return "\u516C\u5F0F\u306E\u5F97\u70B9\u7387\u306F\u51FA\u305B\u3066\u3044\u307E\u305B\u3093\uFF08" + (SP_OFF_REASONS[chk.reason] || "\u53D6\u5F97\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F") + "\uFF09\u3002";
+  }
+  function _spNoteHtml(st, off, chk) {
     var seats = _spInt(st.seats);
     var races = _spInt(st.races);
-    var s = "\u81EA\u524D\u306E\u8A08\u7B97\u3067\u3059\uFF08\u7740\u9806\u70B9 1\u774010\u30FB2\u77408\u30FB3\u77406\u30FB4\u77404\u30FB5\u77402\u30FB6\u77401\u3001\u4E8B\u6545\u306F0\u70B9\uFF09\u3002\u516C\u5F0F\u306E\u5F97\u70B9\u7387\u3068\u9055\u3046\u3053\u3068\u304C\u3042\u308A\u307E\u3059\u3002";
+    var s = "\u81EA\u524D\u306E\u8A08\u7B97\u306F\u3001\u7740\u9806\u70B9 1\u774010\u30FB2\u77408\u30FB3\u77406\u30FB4\u77404\u30FB5\u77402\u30FB6\u77401\u3001\u4E8B\u6545\u306F0\u70B9\u3067\u3059\u3002\u4E8B\u6545\u306E\u6E1B\u70B9\uFF08\u7BC0\u3054\u3068\u306B\u9055\u3046\uFF09\u306F\u5F15\u3044\u3066\u3044\u307E\u305B\u3093\uFF08\u8D64\u3044\u5370\u304C\u4E8B\u6545\uFF09\u3002";
+    var sp = Array.isArray(st.specials) ? st.specials.length : 0;
+    if (sp) s += "\u30C9\u30EA\u30FC\u30E0\u6226\u30FB\u9078\u629C\u6226\uFF08\u5370 \u30C9\u30FB\u9078\uFF09\u3082\u901A\u5E38\u306E\u70B9\u3067\u6570\u3048\u3066\u3044\u307E\u3059\u3002";
     if (seats) s += "\u7DDA\u306F\u6E96\u512A\u306E" + seats + "\u5E2D\u306E\u76EE\u5B89\u3067\u3059\u3002";
     if (races !== null) s += "\u6570\u3048\u305F\u30EC\u30FC\u30B9: " + races + "\u3002";
+    s += _spOffNote(off, chk);
     return '<div class="vt-note">' + s + "</div>";
   }
   function _seriesPointsHtml(sid) {
@@ -1394,8 +1539,15 @@
     var st = typeof fn === "function" ? fn(sid) : null;
     if (!st || !_spRows(st).length) return "";
     var open = globalThis._spOpen === true;
+    var off = null;
+    if (open) {
+      if (typeof globalThis._loadSeriesOfficial === "function") globalThis._loadSeriesOfficial(sid, _spRefresh);
+      var of = globalThis._seriesOfficialFor;
+      off = typeof of === "function" ? of(sid) : null;
+    }
+    var chk = _spOfficialCheck(st, off);
     var name = typeof STADIUMS !== "undefined" && STADIUMS[parseInt(sid, 10)] || "";
-    return '<div class="vt"><button type="button" class="vt-head" id="spHead" data-action="spToggle" aria-expanded="' + (open ? "true" : "false") + '" aria-controls="spBody"><span class="vt-lead"><span class="vt-tag">\u5F97\u70B9\u7387</span>' + _spLead(st) + '</span><span class="vt-more" id="spMore">' + (open ? "\u9589\u3058\u308B \u25B4" : "\u304F\u308F\u3057\u304F \u25BE") + '</span></button><div class="vt-body" id="spBody" role="region" aria-label="' + name + '\u306E\u5F97\u70B9\u7387"' + (open ? "" : " hidden") + ">" + _spTableHtml(st) + _spNoteHtml(st) + "</div></div>";
+    return '<div class="vt"><button type="button" class="vt-head" id="spHead" data-action="spToggle" aria-expanded="' + (open ? "true" : "false") + '" aria-controls="spBody"><span class="vt-lead"><span class="vt-tag">\u5F97\u70B9\u7387</span>' + _spLead(st) + '</span><span class="vt-more" id="spMore">' + (open ? "\u9589\u3058\u308B \u25B4" : "\u304F\u308F\u3057\u304F \u25BE") + '</span></button><div class="vt-body" id="spBody" role="region" aria-label="' + name + '\u306E\u5F97\u70B9\u7387"' + (open ? "" : " hidden") + ">" + _spTableHtml(st, chk && chk.ok ? chk.map : null) + _spNoteHtml(st, off, chk) + "</div></div>";
   }
   function _spRefresh() {
     if (typeof document === "undefined") return;
@@ -1403,7 +1555,13 @@
     if (!page || !page.classList || !page.classList.contains("active")) return;
     if (typeof currentStadium === "undefined" || currentStadium == null) return;
     var head = globalThis._racesHead;
-    if (typeof head === "function") head(currentStadium);
+    if (typeof head !== "function") return;
+    var had = document.activeElement && document.activeElement.id === "spHead";
+    head(currentStadium);
+    if (had) {
+      var btn = document.getElementById("spHead");
+      if (btn && typeof btn.focus === "function") btn.focus();
+    }
   }
   function _spToggle() {
     var open = globalThis._spOpen !== true;
@@ -1415,6 +1573,7 @@
     if (body) body.hidden = !open;
     if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
     if (more) more.textContent = open ? "\u9589\u3058\u308B \u25B4" : "\u304F\u308F\u3057\u304F \u25BE";
+    if (open && typeof currentStadium !== "undefined" && currentStadium != null) _spRefresh();
   }
   if (typeof ACTION_HANDLERS === "object" && ACTION_HANDLERS) {
     ACTION_HANDLERS.spToggle = function() {
@@ -1425,6 +1584,7 @@
   globalThis._spRefresh = _spRefresh;
   globalThis._spToggle = _spToggle;
   globalThis._spLead = _spLead;
+  globalThis._spOfficialCheck = _spOfficialCheck;
 })();
 
 /* BUILD:REPORTING_SERIES_POINTS:END */
