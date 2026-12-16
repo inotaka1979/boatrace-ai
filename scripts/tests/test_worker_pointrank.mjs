@@ -33,14 +33,21 @@ globalThis.caches = {
     },
   },
 };
-let page = null; // HTML か { status } か Error
+let page = null; // boatrace.jp の応答: HTML か { status } か Error
+let venue = {}; // 場のサイトの応答: URL → HTML か { status } か Error か { body: Uint8Array, ct }（無い URL は 404）
 let calls = [];
+function answer(p) {
+  if (p instanceof Error) throw p;
+  if (p && p.body instanceof Uint8Array)
+    return new Response(p.body, { status: 200, headers: { 'content-type': p.ct || 'text/html' } });
+  if (p && typeof p === 'object') return new Response('no', { status: p.status });
+  return new Response(p == null ? 'no' : p, { status: p == null ? 404 : 200 });
+}
 globalThis.fetch = async (input, opt) => {
   const u = String(input && input.url ? input.url : input);
   calls.push({ url: u, opt });
-  if (page instanceof Error) throw page;
-  if (page && typeof page === 'object') return new Response('no', { status: page.status });
-  return new Response(page == null ? 'no' : page, { status: page == null ? 404 : 200 });
+  if (u.startsWith('https://www.boatrace.jp/')) return answer(page);
+  return answer(venue[u]);
 };
 
 const PO = await import(pathToFileURL(path.join(ROOT, 'cloudflare-worker', 'points_official.js')).href);
@@ -50,6 +57,7 @@ let pass = 0,
   fail = 0;
 async function t(name, fn) {
   page = null;
+  venue = {};
   calls = [];
   store.clear();
   PO._resetPointRankState();
@@ -302,7 +310,9 @@ await t('口: 読めない時は ok:false と理由（行は付けない）。ed
   page = '<html>no</html>';
   const r = await get('?jcd=05&hd=' + TODAY);
   const j = await r.json();
-  assert.deepStrictEqual([r.status, j.ok, j.reason, j.rows], [200, false, 'no_table', undefined]);
+  // boatrace.jp に表が無い → 場のサイトも読めない（トップが 404）
+  assert.deepStrictEqual([r.status, j.ok, j.reason, j.rows], [200, false, 'venue_http_404', undefined]);
+  assert.strictEqual(j.diag.official.reason, 'no_table');
   assert.strictEqual(r.headers.get('cache-control'), 'public, max-age=120');
   page = new Error('timeout');
   const j2 = await (await get('?jcd=06&hd=' + TODAY)).json();
@@ -346,6 +356,115 @@ await t('口: 取りに行く仕事は waitUntil に渡す（応答の後も edg
   );
   assert.strictEqual(waited, 1);
 });
+
+// ─── 各場のサイト（一般戦） ───────────────────────────────────
+// 江戸川のサイトの「得点率ランキング」の形（2026-12-16 に読んだ、9 月の節の保存された写し）:
+//   順位 / 登番 / 選手名 / 得点率 / 得点 / 減点 / 出走回数 / 節間成績（減点は空欄、節間成績は全角）
+function edogawaHtml() {
+  let h =
+    '<html><head><title>得点率ランキング</title></head><body><p>第９回ういちの江戸川ナイスぅ～っ！カップ</p>' +
+    '<table><tr><th>順位</th><th>登番</th><th>選手名</th><th>得点率</th><th>得点</th><th>減点</th><th>出走回数</th><th>節間成績</th></tr>';
+  const rows = [
+    [1, 5073, '上原 健次郎', '11.00', 11, '', 1, '１'],
+    [2, 3911, '鈴木 猛', '10.50', 21, '', 2, '１ １'],
+    [3, 4748, '渡邉 雄朗', '10.00', 20, '', 2, '２ １'],
+    [3, 4364, '池永 太', '10.00', 20, '', 2, '２１'],
+    [3, 3907, '村越 篤', '10.00', 10, '', 1, '１'],
+    [6, 4875, '大塚 康雅', '9.50', 19, '', 2, '１２'],
+    [7, 4000, '減点 例', '-1.00', 3, '-5', 2, '５ Ｆ'],
+  ];
+  for (const r of rows) h += '<tr>' + r.map((c) => `<td>${c}</td>`).join('') + '</tr>';
+  return h + '</table></body></html>';
+}
+const EDO = 'https://www.boatrace-edogawa.com/modules/kouryaku/tokutenritsu.php';
+await t(
+  '場のサイト: boatrace.jp に表が無い一般戦は、江戸川のサイトの得点率ランキングを読む（source: venue）',
+  async () => {
+    page = '<html><title>得点率一覧</title><body>※ データはありません。</body></html>';
+    venue[EDO] = edogawaHtml();
+    const r = await get('?jcd=03&hd=' + TODAY);
+    const j = await r.json();
+    assert.strictEqual(j.ok, true, JSON.stringify(j));
+    assert.strictEqual(j.source, 'venue');
+    assert.strictEqual(j.reason, undefined);
+    assert.deepStrictEqual(j.rows[0], { no: 5073, rank: 1, rate: 11, pts: 11, n: 1 });
+    assert.deepStrictEqual(j.rows[3], { no: 4364, rank: 3, rate: 10, pts: 20, n: 2 }, '同順位');
+    assert.deepStrictEqual(j.rows[6], { no: 4000, rank: 7, rate: -1, pts: 3, n: 2 }, '減点でマイナス');
+    assert.deepStrictEqual(j.diag.official, { reason: 'no_table', title: '得点率一覧' });
+    assert.strictEqual(j.diag.venue.url, EDO);
+    assert.deepStrictEqual(
+      calls.map((c) => c.url),
+      [`https://www.boatrace.jp/owpc/pc/race/pointrank?jcd=03&hd=${TODAY}`, EDO]
+    );
+    assert.ok(
+      calls.every((c) => /boatrace-scrape-worker/.test(c.opt.headers['User-Agent'])),
+      '正直な UA'
+    );
+    assert.strictEqual(r.headers.get('cache-control'), 'public, max-age=600');
+  }
+);
+await t(
+  '場のサイト: 場所の分からない場はトップの「得点」のリンク（同じサイトの中だけ）を辿る。Shift_JIS も読む',
+  async () => {
+    page = '<html>表なし</html>';
+    const base = 'https://www.boatrace-tamagawa.com';
+    venue[base + '/'] =
+      '<a href="javascript:void(0)">得点率</a><a href="https://other.example/rank">得点率ランキング</a>' +
+      '<a href="/modules/data/seiseki.php">得点ほか成績</a><a href="kouryaku/rank.php?x=1&amp;y=2"><img alt="得点率ランキング"></a>';
+    const sjis =
+      '3c68746d6c3e3c686561643e3c6d65746120687474702d65717569763d22436f6e74656e742d547970652220636f6e74656e743d22746578742f68746d6c3b20636861727365743d53686966745f4a4953223e3c7469746c653e93be935f97a683898393834c8393834f3c2f7469746c653e3c2f686561643e3c626f64793e3c703e91e6825089f183658358836794742032303236944e31328c8e313493fa816032303236944e31328c8e313993fa3c2f703e3c7461626c653e3c74723e3c74683e8f8788ca3c2f74683e3c74683e936f94d43c2f74683e3c74683e91498ee896bc3c2f74683e3c74683e93be935f97a63c2f74683e3c74683e93be935f3c2f74683e3c74683e8cb8935f3c2f74683e3c74683e8f6f919689f190943c2f74683e3c74683e90df8ad490ac90d13c2f74683e3c2f74723e3c74723e3c74643e313c2f74643e3c74643e343130303c2f74643e3c74643e91498ee820303c2f74643e3c74643e392e30303c2f74643e3c74643e31383c2f74643e3c74643e3c2f74643e3c74643e323c2f74643e3c74643e82502082513c2f74643e3c2f74723e3c74723e3c74643e323c2f74643e3c74643e343130313c2f74643e3c74643e91498ee820313c2f74643e3c74643e382e35303c2f74643e3c74643e31373c2f74643e3c74643e3c2f74643e3c74643e323c2f74643e3c74643e82502082513c2f74643e3c2f74723e3c74723e3c74643e333c2f74643e3c74643e343130323c2f74643e3c74643e91498ee820323c2f74643e3c74643e382e30303c2f74643e3c74643e31363c2f74643e3c74643e3c2f74643e3c74643e323c2f74643e3c74643e82502082513c2f74643e3c2f74723e3c74723e3c74643e343c2f74643e3c74643e343130333c2f74643e3c74643e91498ee820333c2f74643e3c74643e372e35303c2f74643e3c74643e31353c2f74643e3c74643e3c2f74643e3c74643e323c2f74643e3c74643e82502082513c2f74643e3c2f74723e3c74723e3c74643e353c2f74643e3c74643e343130343c2f74643e3c74643e91498ee820343c2f74643e3c74643e372e30303c2f74643e3c74643e31343c2f74643e3c74643e3c2f74643e3c74643e323c2f74643e3c74643e82502082513c2f74643e3c2f74723e3c74723e3c74643e363c2f74643e3c74643e343130353c2f74643e3c74643e91498ee820353c2f74643e3c74643e362e35303c2f74643e3c74643e31333c2f74643e3c74643e3c2f74643e3c74643e323c2f74643e3c74643e82502082513c2f74643e3c2f74723e3c2f7461626c653e3c2f626f64793e3c2f68746d6c3e';
+    venue[base + '/kouryaku/rank.php?x=1&y=2'] = {
+      body: new Uint8Array(sjis.match(/../g).map((x) => parseInt(x, 16))),
+    };
+    const j = await (await get('?jcd=05&hd=' + TODAY)).json();
+    assert.strictEqual(j.ok, true, JSON.stringify(j));
+    assert.deepStrictEqual(
+      j.diag.venue.links.map((l) => l.href),
+      [base + '/kouryaku/rank.php?x=1&y=2', base + '/modules/data/seiseki.php'],
+      '得点率のリンクが先。別のサイトと javascript は辿らない'
+    );
+    assert.strictEqual(j.diag.venue.url, base + '/kouryaku/rank.php?x=1&y=2');
+    assert.strictEqual(j.diag.venue.charset, 'shift_jis');
+    assert.strictEqual(j.rows.length, 6);
+    assert.deepStrictEqual(j.rows[0], { no: 4100, rank: 1, rate: 9, pts: 18, n: 2 });
+    assert.strictEqual(calls.length, 3);
+  }
+);
+await t(
+  '場のサイト: リンクが無い・ページが無い時は理由（venue_no_link / venue_http_NNN）。場のサイトの 403 では boatrace.jp を休まない',
+  async () => {
+    page = '<html>表なし</html>';
+    venue['https://www.boatrace-tamagawa.com/'] = '<title>多摩川</title><a href="/x">レース情報</a>';
+    const j = await (await get('?jcd=05&hd=' + TODAY)).json();
+    assert.deepStrictEqual([j.ok, j.reason, j.diag.venue.links, j.diag.title], [false, 'venue_no_link', [], '多摩川']);
+    venue[EDO] = { status: 403 };
+    const j2 = await (await get('?jcd=03&hd=' + TODAY)).json();
+    assert.deepStrictEqual([j2.reason, j2.diag.venue.status], ['venue_http_403', 403]);
+    page = pageHtml();
+    const j3 = await (await get('?jcd=04&hd=' + TODAY)).json();
+    assert.strictEqual(j3.ok, true, '場のサイトの 403 の後も boatrace.jp は読む');
+    assert.strictEqual(j3.source, 'official');
+  }
+);
+await t(
+  '場のサイト: &src=venue は boatrace.jp に行かず場のサイトだけ。boatrace.jp が 403 で休んでいる間も読める',
+  async () => {
+    page = { status: 403 };
+    await get('?jcd=04&hd=' + TODAY);
+    venue[EDO] = edogawaHtml();
+    calls = [];
+    const r = await get('?jcd=03&hd=' + TODAY + '&src=venue');
+    const j = await r.json();
+    assert.strictEqual(r.status, 200);
+    assert.deepStrictEqual([j.ok, j.source, j.diag.official], [true, 'venue', undefined]);
+    assert.deepStrictEqual(
+      calls.map((c) => c.url),
+      [EDO]
+    );
+    const plain = await get('?jcd=03&hd=' + TODAY);
+    assert.strictEqual(plain.status, 503, 'src の無い口は別の edge の置き場で、boatrace.jp を休む');
+  }
+);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

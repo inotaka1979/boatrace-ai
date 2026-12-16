@@ -12,6 +12,13 @@
 //     読み、見出しが見つからない・数が読めない時は ok: false と diag（表の数・見出し・読めた行の数）を返す。
 //     公開後に /api/pointrank を開けば、何が読めたかを確かめられる。アプリは、自前の計算と大きく食い違う時は使わない。
 //   - 取得は正直な bot の UA で 1 ページずつ。拒否（403 / 429）されたら、この isolate では 10 分取りに行かない。
+//
+// 2026-12-16 追記: 一般戦は boatrace.jp の得点率一覧が「データはありません」（表が無い）。利用者の指摘「江戸川は
+//   メニューの中に得点ランキングが出ています。他のサイトもどこかにあります」で、各場のサイトの得点率のページを読む。
+//   - boatrace.jp が no_table の時だけ、その場のサイトを読む（source: 'venue'）。&src=venue で場のサイトだけを読む。
+//   - ページの場所が分かっている場（VENUE_PATH。今は江戸川）はそこを、ほかはトップページのリンクから「得点」の
+//     文字のリンク（同じサイトの中だけ）を探して読む。diag.venue に読んだ URL・見つけたリンク・文字コードを入れ、
+//     公開後に場ごとの所在と形を確かめられるようにする。場のサイトの 403 / 429 では boatrace.jp を休まない。
 
 export const POINTRANK_TTL_SEC = 600;
 export const POINTRANK_FAIL_TTL_SEC = 120;
@@ -89,6 +96,10 @@ function pageText(html) {
     .replace(/<(head|header|nav|footer|title)\b[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<[^>]*>/g, ' ');
   return cellText(body);
+}
+
+function pageTitle(html) {
+  return cellText((/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(String(html || '')) || [])[1] || '').slice(0, 80);
 }
 
 function rowsOf(tableHtml) {
@@ -176,7 +187,7 @@ export function parsePointRank(html) {
     if (/得点率/.test(m[1])) tables.push(m[1]);
   }
   diag.with_rate = tables.length;
-  diag.title = cellText((/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(String(html || '')) || [])[1] || '').slice(0, 80);
+  diag.title = pageTitle(html);
   const text = pageText(html);
   const at = text.indexOf('得点率');
   diag.text = (at >= 0 ? text.slice(Math.max(0, at - 100), at + 300) : text.slice(0, 400)).trim();
@@ -229,6 +240,119 @@ export function parsePointRank(html) {
   return { ok: true, rows, diag };
 }
 
+// ─── 各場のサイト ───────────────────────────────────────────
+// トップページ（scripts/scrape_orig_exhibition.py・worker.js の場のサイトと同じ）
+export const VENUE_BASE = {
+  '01': 'https://www.kiryu-kyotei.com',
+  '02': 'https://www.boatrace-toda.jp',
+  '03': 'https://www.boatrace-edogawa.com',
+  '04': 'https://www.heiwajima.gr.jp',
+  '05': 'https://www.boatrace-tamagawa.com',
+  '06': 'https://www.boatrace-hamanako.jp',
+  '07': 'https://www.gamagori-kyotei.com',
+  '08': 'https://www.boatrace-tokoname.jp',
+  '09': 'https://www.boatrace-tsu.com',
+  10: 'https://www.boatrace-mikuni.jp',
+  11: 'https://www.boatrace-biwako.jp',
+  12: 'https://www.boatrace-suminoe.jp',
+  13: 'https://www.boatrace-amagasaki.jp',
+  14: 'https://www.n14.jp',
+  15: 'https://www.marugameboat.jp',
+  16: 'https://www.kojimaboat.jp',
+  17: 'https://www.boatrace-miyajima.com',
+  18: 'https://www.boatrace-tokuyama.jp',
+  19: 'https://www.boatrace-shimonoseki.jp',
+  20: 'https://www.wmb.jp',
+  21: 'https://www.boatrace-ashiya.com',
+  22: 'https://www.boatrace-fukuoka.com',
+  23: 'https://www.boatrace-karatsu.jp',
+  24: 'https://omurakyotei.jp',
+};
+// 得点率のページの場所が分かっている場（2026-12-16、江戸川のサイトのメニュー「得点率ランキング」で確かめた）
+export const VENUE_PATH = {
+  '03': '/modules/kouryaku/tokutenritsu.php',
+};
+
+// 文字コード: content-type か meta の charset。読めない名前は utf-8 にする。
+function decodeBody(buf, contentType) {
+  const bytes = new Uint8Array(buf);
+  let cs = (/charset\s*=\s*["']?([\w-]+)/i.exec(contentType || '') || [])[1];
+  if (!cs) {
+    let head = '';
+    for (let i = 0; i < Math.min(bytes.length, 4096); i++) head += String.fromCharCode(bytes[i]);
+    cs = (/<meta[^>]+charset\s*=\s*["']?([\w-]+)/i.exec(head) || [])[1];
+  }
+  cs = (cs || 'utf-8').toLowerCase();
+  try {
+    return { text: new TextDecoder(cs).decode(bytes), charset: cs };
+  } catch (_) {
+    return { text: new TextDecoder('utf-8').decode(bytes), charset: cs + '?utf-8' };
+  }
+}
+
+// トップページの「得点」の文字のリンク（同じサイトの中だけ）。得点率・得点ランキングを先に。
+export function rankLinks(html, pageUrl) {
+  const host = new URL(pageUrl).host;
+  const out = [];
+  const re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = re.exec(String(html || ''))) && out.length < 10) {
+    const text = cellText(m[2]) || cellText((/\balt\s*=\s*"([^"]*)"/i.exec(m[2]) || [])[1] || '');
+    if (!/得点/.test(text)) continue;
+    const href = (/\bhref\s*=\s*["']([^"']+)["']/i.exec(m[1]) || [])[1];
+    if (!href) continue;
+    let abs;
+    try {
+      abs = new URL(href.replace(/&amp;/g, '&'), pageUrl);
+    } catch (_) {
+      continue;
+    }
+    if (abs.host !== host || !/^https?:$/.test(abs.protocol)) continue;
+    if (out.some((x) => x.href === abs.href)) continue;
+    out.push({ text: text.slice(0, 30), href: abs.href });
+  }
+  const score = (l) => (/得点率|得点ランキング|得点順/.test(l.text) ? 0 : 1);
+  return out.sort((a, b) => score(a) - score(b));
+}
+
+async function getPage(pageUrl, opt) {
+  const t0 = Date.now();
+  const res = await fetch(pageUrl, opt());
+  const ms = Date.now() - t0;
+  if (!res.ok) return { ok: false, status: res.status, ms };
+  const buf = await res.arrayBuffer();
+  const d = decodeBody(buf, res.headers.get('content-type'));
+  return { ok: true, status: res.status, ms, html: d.text, charset: d.charset };
+}
+
+// 場のサイトの得点率のページを読む → { ok, reason, rows, diag }（diag.venue に読んだ所）
+export async function readVenue(jcd, opt) {
+  const base = VENUE_BASE[jcd] || VENUE_BASE[Number(jcd)];
+  const venue = { base, url: null, links: null, status: null, charset: null };
+  const fail = (reason, diag) => ({ ok: false, reason, rows: [], diag: { ...(diag || {}), venue } });
+  if (!base) return fail('venue_unknown');
+  try {
+    let pageUrl = VENUE_PATH[jcd] ? base + VENUE_PATH[jcd] : null;
+    if (!pageUrl) {
+      const top = await getPage(base + '/', opt);
+      venue.status = top.status;
+      if (!top.ok) return fail('venue_http_' + top.status);
+      venue.links = rankLinks(top.html, base + '/');
+      if (!venue.links.length) return fail('venue_no_link', { title: pageTitle(top.html), text: pageText(top.html).slice(0, 300) });
+      pageUrl = venue.links[0].href;
+    }
+    venue.url = pageUrl;
+    const pg = await getPage(pageUrl, opt);
+    venue.status = pg.status;
+    if (!pg.ok) return fail('venue_http_' + pg.status);
+    venue.charset = pg.charset;
+    const p = parsePointRank(pg.html);
+    return { ok: p.ok, reason: p.reason ? 'venue_' + p.reason : undefined, rows: p.rows, diag: { ...p.diag, bytes: pg.html.length, ms: pg.ms, venue } };
+  } catch (e) {
+    return fail('venue_fetch_error', { error: String((e && e.name) || 'error') });
+  }
+}
+
 // ─── /api/pointrank ─────────────────────────────────────────
 function jstYmd(ms) {
   const d = new Date(ms + 9 * 3600000);
@@ -238,6 +362,7 @@ function jstYmd(ms) {
 export async function handlePointRank(url, ctx, cors) {
   const jcd = url.searchParams.get('jcd') || '';
   const hd = url.searchParams.get('hd') || '';
+  const src = url.searchParams.get('src') === 'venue' ? 'venue' : '';
   const json = (obj, status, extra) =>
     new Response(JSON.stringify(obj), {
       status: status || 200,
@@ -249,7 +374,7 @@ export async function handlePointRank(url, ctx, cors) {
   const now = Date.now();
   if (hd !== jstYmd(now) && hd !== jstYmd(now - 86400000)) return json({ error: 'bad date' }, 400, noStore);
   const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
-  const cacheKey = new Request(`https://pointrank-cache.invalid/v1?jcd=${jcd}&hd=${hd}`);
+  const cacheKey = new Request(`https://pointrank-cache.invalid/v2?jcd=${jcd}&hd=${hd}&src=${src}`);
   if (cache) {
     try {
       const hit = await cache.match(cacheKey);
@@ -262,32 +387,46 @@ export async function handlePointRank(url, ctx, cors) {
       /* cache miss と同じ扱い */
     }
   }
-  if (now < _blockedUntil) {
+  if (!src && now < _blockedUntil) {
     const wait = Math.max(1, Math.ceil((_blockedUntil - now) / 1000));
     return json({ ok: false, reason: 'blocked' }, 503, { ...noStore, 'retry-after': String(wait) });
   }
   if (!allowed(now)) return json({ ok: false, reason: 'busy' }, 429, { ...noStore, 'retry-after': '60' });
 
   const job = (async () => {
-    const opt = { headers: { 'User-Agent': UA } };
-    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-      opt.signal = AbortSignal.timeout(POINTRANK_TIMEOUT_MS);
-    }
+    // 1 ページごとに 20 秒まで（場のサイトはトップと得点率のページの 2 回になることがある）
+    const opt = () => {
+      const o = { headers: { 'User-Agent': UA } };
+      if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+        o.signal = AbortSignal.timeout(POINTRANK_TIMEOUT_MS);
+      }
+      return o;
+    };
     const t0 = Date.now();
     let out;
-    try {
-      const res = await fetch(`https://www.boatrace.jp/owpc/pc/race/pointrank?jcd=${jcd}&hd=${hd}`, opt);
-      const ms = Date.now() - t0;
-      if (!res.ok) {
-        if (res.status === 403 || res.status === 429) _blockedUntil = Date.now() + POINTRANK_BLOCK_PAUSE_MS;
-        out = { ok: false, reason: 'http_' + res.status, rows: [], diag: { status: res.status, ms } };
-      } else {
-        const html = await res.text();
-        const p = parsePointRank(html);
-        out = { ok: p.ok, reason: p.reason, rows: p.rows, diag: { ...p.diag, status: res.status, bytes: html.length, ms } };
+    if (!src) {
+      try {
+        const res = await fetch(`https://www.boatrace.jp/owpc/pc/race/pointrank?jcd=${jcd}&hd=${hd}`, opt());
+        const ms = Date.now() - t0;
+        if (!res.ok) {
+          if (res.status === 403 || res.status === 429) _blockedUntil = Date.now() + POINTRANK_BLOCK_PAUSE_MS;
+          out = { ok: false, reason: 'http_' + res.status, rows: [], diag: { status: res.status, ms } };
+        } else {
+          const html = await res.text();
+          const p = parsePointRank(html);
+          out = { ok: p.ok, reason: p.reason, rows: p.rows, diag: { ...p.diag, status: res.status, bytes: html.length, ms } };
+        }
+      } catch (e) {
+        out = { ok: false, reason: 'fetch_error', rows: [], diag: { error: String((e && e.name) || 'error'), ms: Date.now() - t0 } };
       }
-    } catch (e) {
-      out = { ok: false, reason: 'fetch_error', rows: [], diag: { error: String((e && e.name) || 'error'), ms: Date.now() - t0 } };
+      if (out.ok) out.source = 'official';
+    }
+    // 一般戦など boatrace.jp に表が無い時（または &src=venue）は、その場のサイトの得点率のページを読む
+    if (src === 'venue' || (out && out.reason === 'no_table')) {
+      const official = out ? { reason: out.reason, title: out.diag && out.diag.title } : null;
+      out = await readVenue(jcd, opt);
+      if (official) out.diag.official = official;
+      if (out.ok) out.source = 'venue';
     }
     if (!out.ok) delete out.rows;
     if (out.ok) delete out.reason;
