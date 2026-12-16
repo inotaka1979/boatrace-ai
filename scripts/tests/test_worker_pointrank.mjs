@@ -479,12 +479,11 @@ await t(
   }
 );
 await t(
-  '場のサイト: 場所が見つからない場（戸田・蒲郡）は venue_no_page、大村は公式と同じページなので venue_same_as_official。どちらも場のサイトに行かない。場のサイトの 403 では boatrace.jp を休まない',
+  '場のサイト: 場所が見つからない場（戸田）は venue_no_page、大村は公式と同じページなので venue_same_as_official。どちらも場のサイトに行かない。場のサイトの 403 では boatrace.jp を休まない',
   async () => {
     page = '<html>表なし</html>';
     for (const [jcd, reason] of [
       ['02', 'venue_no_page'],
-      ['07', 'venue_no_page'],
       ['24', 'venue_same_as_official'],
     ]) {
       calls = [];
@@ -493,8 +492,11 @@ await t(
       assert.strictEqual(calls.length, 1, jcd + ' は boatrace.jp だけ');
     }
     assert.strictEqual(PO.VENUE_PATH['24'], undefined);
-    assert.strictEqual(Object.keys(PO.VENUE_PATH).length, 21);
-    for (const k of Object.keys(PO.VENUE_PATH)) assert.ok(PO.VENUE_BASE[k] && PO.VENUE_PATH[k].startsWith('/'), k);
+    assert.strictEqual(Object.keys(PO.VENUE_PATH).length, 22);
+    for (const k of Object.keys(PO.VENUE_PATH)) {
+      const p = PO.VENUE_PATH[k];
+      assert.ok(PO.VENUE_BASE[k] && (typeof p === 'function' ? p(TODAY) : p).startsWith('/'), k);
+    }
     venue[EDO] = { status: 403 };
     const j2 = await (await get('?jcd=03&hd=' + TODAY)).json();
     assert.deepStrictEqual([j2.reason, j2.diag.venue.status], ['venue_http_403', 403]);
@@ -504,6 +506,42 @@ await t(
     assert.strictEqual(j3.source, 'official');
   }
 );
+// 蒲郡の「予選得点率ランキング」（2026-12-17 に読んだ 2025-02 の写しの形）: 見出し 2 段。順位 / 登番 / 選手名 / 級別 /
+//   得点率 / 出走<br>回数 / 得減点（得点・減点・計） / 3周最高ﾀｲﾑ / 日別成績。ファイル名に日付が入る
+function gamagoriHtml() {
+  let h =
+    '<html><head><title>予選得点率ランキング</title></head><body><h1>予選得点率ランキング</h1><table>' +
+    '<tr><th rowspan="2">順位</th><th rowspan="2">登番</th><th rowspan="2">選手名</th><th rowspan="2">級別</th>' +
+    '<th rowspan="2">得点率</th><th rowspan="2">出走<br>回数</th><th colspan="3">得減点</th>' +
+    '<th rowspan="2">3周<br>最高ﾀｲﾑ</th><th colspan="2">日別成績</th></tr>' +
+    '<tr><th>得点</th><th>減点</th><th>計</th><th>初日</th><th>2日目</th></tr>';
+  const rows = [
+    [1, 3590, '濱野谷 憲吾', 'A2', '9.40', 5, 47, '', 47, '1.47.2', '1 1', '3 2'],
+    [2, 4237, '大峯 豊', 'A1', '9.20', 5, 46, '', 46, '1.48.5', '1 4', '1 2'],
+    [3, 3614, '谷 勝幸', 'B1', '8.50', 4, 34, '', 34, '1.48.6', '3', '1 2'],
+    [4, 4072, '森永 淳', 'A1', '7.80', 5, 39, '', 39, '1.48.4', '1 5', '4 1'],
+    [5, 3933, '山地 正樹', 'B1', '7.75', 4, 31, '', 31, '1.50.1', '3', '2 2'],
+    [6, 4000, '減点 例', 'B1', '5.00', 4, 30, '-10', 20, '1.50.9', '2 3', 'F'],
+  ];
+  for (const r of rows) h += '<tr>' + r.map((c) => `<td>${c}</td>`).join('') + '</tr>';
+  return h + '</table></body></html>';
+}
+await t('場のサイト: 蒲郡はその日のファイルを読む。レース前の「ただいまデータはございません」は venue_no_data', async () => {
+  page = '<html>表なし</html>';
+  const url = `https://www.gamagori-kyotei.com/asp/gamagori/kyogi/kyogihtml/tokuten_yosen/tokuten_yosen${TODAY}07.htm`;
+  venue[url] =
+    '<html><head><title>予選得点率ランキング</title></head><body><h1>予選得点率ランキング</h1><p>ただいまデータはございません</p></body></html>';
+  const j = await (await get('?jcd=07&hd=' + TODAY + '&src=venue')).json();
+  assert.deepStrictEqual([j.ok, j.reason, j.diag.venue.url], [false, 'venue_no_data', url]);
+  venue[url] = gamagoriHtml();
+  const j2 = await (await get('?jcd=07&hd=' + TODAY)).json();
+  assert.strictEqual(j2.ok, true, JSON.stringify(j2));
+  assert.strictEqual(j2.source, 'venue');
+  assert.strictEqual(j2.rows.length, 6);
+  assert.deepStrictEqual(j2.rows[0], { no: 3590, name: '濱野谷 憲吾', rank: 1, rate: 9.4, pts: 47, n: 5 });
+  assert.deepStrictEqual(j2.rows[5], { no: 4000, name: '減点 例', rank: 6, rate: 5, pts: 20, n: 4 }, '減点の後の計');
+  assert.strictEqual(PO.VENUE_PATH['07'](TODAY), url.replace('https://www.gamagori-kyotei.com', ''));
+});
 await t(
   '場のサイト: &src=venue は boatrace.jp に行かず場のサイトだけ。boatrace.jp が 403 で休んでいる間も読める',
   async () => {
