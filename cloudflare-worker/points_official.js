@@ -5,12 +5,12 @@
 //   入った得点率が載っている。
 //
 //   - GET /api/pointrank?jcd=NN&hd=YYYYMMDD → { ok, rows: [{ no, rank, rate, pts, n }], diag, fetched_at }
-//     （ok: false の時は reason と diag。アプリは自前の計算に戻り、理由を表の下に出す）
+//     （ok: false の時は reason と diag。アプリは得点率を出さず、理由を出す）
 //   - KV には書かない（無料枠の書込を使わない）。edge に 10 分置き、場ごとに 10 分に 1 ページまでしか取りに行かない。
 //     cron も使わない（アプリが欄を開いた時だけ）。
 //   - 作業環境から boatrace.jp に繋がらず、ページの実物を見ないで書いた読み方。表の見出しの「得点率」の列の位置で
 //     読み、見出しが見つからない・数が読めない時は ok: false と diag（表の数・見出し・読めた行の数）を返す。
-//     公開後に /api/pointrank を開けば、何が読めたかを確かめられる。アプリは、自前の計算と大きく食い違う時は使わない。
+//     公開後に /api/pointrank を開けば、何が読めたかを確かめられる。（当初、アプリは自前の計算と大きく食い違う時は使わなかった。追記 2 でやめた）
 //   - 取得は正直な bot の UA で 1 ページずつ。拒否（403 / 429）されたら、この isolate では 10 分取りに行かない。
 //
 // 2026-12-16 追記: 一般戦は boatrace.jp の得点率一覧が「データはありません」（表が無い）。利用者の指摘「江戸川は
@@ -18,6 +18,11 @@
 //   - boatrace.jp が no_table の時だけ、その場のサイトを読む（source: 'venue'）。&src=venue で場のサイトだけを読む。
 //   - ページの場所は場ごとに決め打ち（VENUE_PATH）。diag.venue に読んだ URL・HTTP 状態・文字コードを入れ、
 //     公開後に場ごとの形を確かめられるようにする。場のサイトの 403 / 429 では boatrace.jp を休まない。
+//
+// 2026-12-16 追記 2: 利用者の決定「自前はやめる」。アプリは自前の計算をやめ、ここで読んだ値だけを出す。
+//   - 行に選手名（name。見出しに「選手名」「ボートレーサー」の列がある時）を足す。「計」の列（得点 − 減点）があれば得点にする。
+//   - 見出しが全部 rowspan=2 で 2 段目が無い表（浜名湖）で 1 位の行がずれて抜けていたので、列がそろった行はそのまま読む。
+//   - 見出しだけが表の常滑は、本文の文字から読む（得点率 = 得点 ÷ 出走回数 で確かめた並びだけ）。
 
 export const POINTRANK_TTL_SEC = 600;
 export const POINTRANK_FAIL_TTL_SEC = 120;
@@ -153,6 +158,8 @@ function headerIndex(texts) {
     else if (/^(得点|総得点|合計得点)$/.test(t) && idx.pts === undefined) idx.pts = pos;
     else if (/^(出走回数|出走数|出走)$/.test(t) && idx.n === undefined) idx.n = pos;
     else if (/^着順$/.test(t) && idx.order === undefined) idx.order = pos;
+    else if (/^(選手名|氏名|ボートレーサー)$/.test(t) && idx.name === undefined) idx.name = pos;
+    else if (t === '計' && idx.net === undefined) idx.net = pos;
   });
   return idx;
 }
@@ -161,6 +168,17 @@ const NUM = /^-?\d+(?:\.\d+)?$/;
 function num(s) {
   const t = String(s == null ? '' : s).replace(/[,\s]/g, '');
   return NUM.test(t) ? Number(t) : null;
+}
+
+// 選手名（空白をまとめ、長すぎるものは切る。数字だけ・空のものは無し）
+// 公式の「ボートレーサー」の列は「4677 片橋　幸貴」の形なので、登録番号を外す
+function racerName(t) {
+  const s = String(t || '')
+    .replace(/(^|\s)\d{4}(?=\s|$)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 16);
+  return s && !/^[\d\s.-]*$/.test(s) ? s : null;
 }
 
 // 登録番号: 行のどこかにある 4 桁の数（選手名のセルに「4677 片橋幸貴」の形で入っていることもある）
@@ -174,6 +192,53 @@ function racerNo(texts, skip) {
     }
   }
   return null;
+}
+
+// 本文の文字から読む: 「順位 級別 登録番号 選手名 支部 得点率 得点 (減点) 出走回数 …」の並び。
+//   名前・支部の後の最初の小数を得点率とし、続く数が「得点 出走回数」か「得点 減点 出走回数」かは、
+//   得点率 = 得点 ÷ 出走回数（減点を引いた得点でも可）で確かめる。合わない並びは読まない。
+const CLS = /^[AB][12]$/;
+const RATE = /^-?\d{1,2}\.\d{1,2}$/;
+const INT = /^-?\d{1,3}$/;
+function rateFits(rate, pts, n) {
+  return n > 0 && n <= 30 && Math.abs(Math.round((pts / n) * 100) / 100 - rate) < 0.006;
+}
+function textRows(text) {
+  const tk = String(text || '').split(' ');
+  const out = [];
+  for (let i = 1; i + 2 < tk.length; i++) {
+    if (!CLS.test(tk[i]) || !/^\d{4}$/.test(tk[i + 1]) || !/^\d{1,2}$/.test(tk[i - 1])) continue;
+    let j = i + 2;
+    const stop = Math.min(tk.length, j + 8);
+    while (j < stop && !RATE.test(tk[j])) j++;
+    if (j >= stop) continue;
+    // 名前・支部に数字は無い
+    if (tk.slice(i + 2, j).some((w) => /\d/.test(w))) continue;
+    const rate = Number(tk[j]);
+    const a = INT.test(tk[j + 1] || '') ? Number(tk[j + 1]) : null;
+    const b = INT.test(tk[j + 2] || '') ? Number(tk[j + 2]) : null;
+    const c = INT.test(tk[j + 3] || '') ? Number(tk[j + 3]) : null;
+    let pts = null;
+    let n = null;
+    if (a !== null && b !== null && rateFits(rate, a, b)) {
+      pts = a;
+      n = b;
+    } else if (a !== null && b !== null && c !== null && (rateFits(rate, a, c) || rateFits(rate, a - Math.abs(b), c))) {
+      pts = rateFits(rate, a, c) ? a : a - Math.abs(b);
+      n = c;
+    }
+    if (n === null || rate < -50 || rate > 15) continue;
+    const rank = Number(tk[i - 1]);
+    out.push({
+      no: Number(tk[i + 1]),
+      name: null, // 名前と支部の切れ目が分からない（支部も「香 川」の形）
+      rank: rank >= 1 && rank <= 99 ? rank : null,
+      rate,
+      pts,
+      n,
+    });
+  }
+  return out;
 }
 
 export function parsePointRank(html) {
@@ -197,26 +262,36 @@ export function parsePointRank(html) {
     const trs = rowsOf(tbl);
     const g = grid(trs);
     let idx = null;
+    let width = 0;
     for (let r = 0; r < trs.length; r++) {
       const cells = trs[r];
-      const texts = g[r];
+      let texts = g[r];
       if (!idx) {
         const h = headerIndex(texts);
         if (h.rate !== undefined) {
           idx = h;
+          width = texts.length;
           if (!diag.header) diag.header = texts.slice(0, 30);
         }
         continue;
       }
       if (!cells.length || cells.every((c) => c.th)) continue;
+      // 見出しの全部の列に rowspan=2 があり、2 段目が無い表（浜名湖）は、升目だと 1 行目が右へずれる。
+      //   見出しと同じ数の列がそろった行は、そのまま読む（rowspan で欠けた行だけ升目で読む）
+      if (cells.length === width && cells.every((c) => c.span === 1)) texts = cells.map((c) => c.t);
       diag.rows++;
       const rate = num(texts[idx.rate]);
-      const skip = new Set([idx.rate, idx.rank, idx.pts, idx.n, idx.order].filter((x) => x !== undefined));
+      const skip = new Set(
+        [idx.rate, idx.rank, idx.pts, idx.n, idx.order, idx.net].filter((x) => x !== undefined),
+      );
       const no = racerNo(texts, skip);
       if (no === null || rate === null || rate < -50 || rate > 15 || seen.has(no)) continue;
       seen.add(no);
       const rank = idx.rank !== undefined ? num(texts[idx.rank]) : null;
-      const pts = idx.pts !== undefined ? num(texts[idx.pts]) : null;
+      // 「計」（得点 − 減点）があればそれを得点にする（丸亀）
+      const net = idx.net !== undefined ? num(texts[idx.net]) : null;
+      const pts = net !== null ? net : idx.pts !== undefined ? num(texts[idx.pts]) : null;
+      const name = idx.name !== undefined ? racerName(texts[idx.name]) : null;
       let n = idx.n !== undefined ? num(texts[idx.n]) : null;
       // 出走回数の列が無い表は、着順（「3 12」「331」の形）の数字の数を出走回数にする。F や欠場が混じるときは数えない。
       if (idx.n === undefined && idx.order !== undefined) {
@@ -225,12 +300,23 @@ export function parsePointRank(html) {
       }
       rows.push({
         no,
+        name,
         rank: rank !== null && rank >= 1 && rank <= 99 && Math.floor(rank) === rank ? rank : null,
         rate,
         pts: pts !== null && Math.abs(pts) <= 300 ? pts : null,
         n: n !== null && n >= 0 && n <= 30 && Math.floor(n) === n ? n : null,
       });
     }
+  }
+  // 見出しだけが表で、選手は表の外に並べてある形（常滑）は、本文の文字から読む
+  if (diag.header && !rows.length) {
+    textRows(text).forEach((row) => {
+      if (!seen.has(row.no)) {
+        seen.add(row.no);
+        rows.push(row);
+      }
+    });
+    if (rows.length) diag.from_text = true;
   }
   diag.read = rows.length;
   if (!diag.with_rate) return { ok: false, reason: 'no_table', rows: [], diag };
@@ -268,8 +354,9 @@ export const VENUE_BASE = {
   24: 'https://omurakyotei.jp',
 };
 // 得点率のページの場所（2026-12-16、各場のサイトのメニューのリンクと、ページの中身で確かめた。※ は同じ作りの
-// サイトからの見込みで、ページはまだ見ていない）。戸田・蒲郡はトップに「得点」のリンクが無く、大村は boatrace.jp
-// の得点率一覧へのリンクなので、ここに無い（venue_no_page）。
+// サイトからの見込みで、ページはまだ見ていない）。戸田・蒲郡はトップにもメニューにも「得点」のリンクが無い
+// （venue_no_page。12/16 は両場とも開催なし）。大村はメニュー→レース情報→得点率ランキングが boatrace.jp の得点率一覧への
+// リンク（venue_same_as_official）。
 // 最初の版はトップページのリンクを辿ったが、本番でそれらの場が全部エラーになった（トップは 100KB を超える）ので、
 // 場所を決め打ちにした。
 const RANK_A = '/modules/raceinfo/?page=index_tokutenrank';
@@ -279,10 +366,10 @@ export const VENUE_PATH = {
   '04': '/asp/htmlmade/heiwajima/rank/rank.htm', // 平和島「予選得点率」
   '05': RANK_A, // 多摩川
   '06': RANK_A, // 浜名湖
-  '08': RANK_A, // 常滑（表ではなく並べた形かもしれない）
+  '08': RANK_A, // 常滑（見出しだけが表で、選手は表の外に並ぶ。本文の文字から読む）
   '09': RANK_A, // 津（節の間はデータ無し）
   10: RANK_A, // 三国
-  11: RANK_A, // びわこ
+  11: RANK_A, // びわこ（12/16 は表が 0。ページの後から中身を描く作りらしい）
   12: '/asp/htmlmade/suminoe/rank/rank.htm', // 住之江「得点率ランキング」
   13: RANK_A, // 尼崎
   14: RANK_A, // 鳴門
@@ -296,6 +383,9 @@ export const VENUE_PATH = {
   22: '/modules/raceinfo/?page=index_tokuten', // 福岡「得点率ランキング」
   23: RANK_A, // 唐津「得点率ランキング」
 };
+
+// 場のサイトの得点率ランキングが boatrace.jp の得点率一覧そのもの（2026-12-16、大村のメニュー→レース情報→得点率ランキング）
+export const VENUE_SAME_AS_OFFICIAL = { 24: true };
 
 // 文字コード: content-type か meta の charset。読めない名前は utf-8 にする。
 function decodeBody(buf, contentType) {
@@ -329,6 +419,8 @@ export async function readVenue(jcd, opt) {
   const base = VENUE_BASE[jcd];
   const path = VENUE_PATH[jcd];
   const venue = { url: base && path ? base + path : null, status: null, charset: null };
+  // 大村はサイトのメニューの「得点率ランキング」が boatrace.jp の得点率一覧（先に読んだもの）を開く
+  if (VENUE_SAME_AS_OFFICIAL[jcd]) return { ok: false, reason: 'venue_same_as_official', rows: [], diag: { venue } };
   if (!venue.url) return { ok: false, reason: 'venue_no_page', rows: [], diag: { venue } };
   try {
     const pg = await getPage(venue.url, opt);
