@@ -403,40 +403,40 @@ await t(
     assert.strictEqual(r.headers.get('cache-control'), 'public, max-age=600');
   }
 );
+// 尼崎などのサイトの形（2026-12-16 に読んだ写し）: 順位 / 級別 / 登録番号 / 選手名 / 支部 / 得点率 / 得点 / 減点 /
+//   出走回数 / 節間成績 / 早見 / 備考。下の表は、それに近い形を Shift_JIS で書いたもの。
 await t(
-  '場のサイト: 場所の分からない場はトップの「得点」のリンク（同じサイトの中だけ）を辿る。Shift_JIS も読む',
+  '場のサイト: ページの場所は場ごとに決め打ち（尼崎は raceinfo の得点率ランキング）。Shift_JIS も読む',
   async () => {
     page = '<html>表なし</html>';
-    const base = 'https://www.boatrace-tamagawa.com';
-    venue[base + '/'] =
-      '<a href="javascript:void(0)">得点率</a><a href="https://other.example/rank">得点率ランキング</a>' +
-      '<a href="/modules/data/seiseki.php">得点ほか成績</a><a href="kouryaku/rank.php?x=1&amp;y=2"><img alt="得点率ランキング"></a>';
+    const url = 'https://www.boatrace-amagasaki.jp/modules/raceinfo/?page=index_tokutenrank';
     const sjis =
       '3c68746d6c3e3c686561643e3c6d65746120687474702d65717569763d22436f6e74656e742d547970652220636f6e74656e743d22746578742f68746d6c3b20636861727365743d53686966745f4a4953223e3c7469746c653e93be935f97a683898393834c8393834f3c2f7469746c653e3c2f686561643e3c626f64793e3c703e91e6825089f183658358836794742032303236944e31328c8e313493fa816032303236944e31328c8e313993fa3c2f703e3c7461626c653e3c74723e3c74683e8f8788ca3c2f74683e3c74683e936f94d43c2f74683e3c74683e91498ee896bc3c2f74683e3c74683e93be935f97a63c2f74683e3c74683e93be935f3c2f74683e3c74683e8cb8935f3c2f74683e3c74683e8f6f919689f190943c2f74683e3c74683e90df8ad490ac90d13c2f74683e3c2f74723e3c74723e3c74643e313c2f74643e3c74643e343130303c2f74643e3c74643e91498ee820303c2f74643e3c74643e392e30303c2f74643e3c74643e31383c2f74643e3c74643e3c2f74643e3c74643e323c2f74643e3c74643e82502082513c2f74643e3c2f74723e3c74723e3c74643e323c2f74643e3c74643e343130313c2f74643e3c74643e91498ee820313c2f74643e3c74643e382e35303c2f74643e3c74643e31373c2f74643e3c74643e3c2f74643e3c74643e323c2f74643e3c74643e82502082513c2f74643e3c2f74723e3c74723e3c74643e333c2f74643e3c74643e343130323c2f74643e3c74643e91498ee820323c2f74643e3c74643e382e30303c2f74643e3c74643e31363c2f74643e3c74643e3c2f74643e3c74643e323c2f74643e3c74643e82502082513c2f74643e3c2f74723e3c74723e3c74643e343c2f74643e3c74643e343130333c2f74643e3c74643e91498ee820333c2f74643e3c74643e372e35303c2f74643e3c74643e31353c2f74643e3c74643e3c2f74643e3c74643e323c2f74643e3c74643e82502082513c2f74643e3c2f74723e3c74723e3c74643e353c2f74643e3c74643e343130343c2f74643e3c74643e91498ee820343c2f74643e3c74643e372e30303c2f74643e3c74643e31343c2f74643e3c74643e3c2f74643e3c74643e323c2f74643e3c74643e82502082513c2f74643e3c2f74723e3c74723e3c74643e363c2f74643e3c74643e343130353c2f74643e3c74643e91498ee820353c2f74643e3c74643e362e35303c2f74643e3c74643e31333c2f74643e3c74643e3c2f74643e3c74643e323c2f74643e3c74643e82502082513c2f74643e3c2f74723e3c2f7461626c653e3c2f626f64793e3c2f68746d6c3e';
-    venue[base + '/kouryaku/rank.php?x=1&y=2'] = {
-      body: new Uint8Array(sjis.match(/../g).map((x) => parseInt(x, 16))),
-    };
-    const j = await (await get('?jcd=05&hd=' + TODAY)).json();
+    venue[url] = { body: new Uint8Array(sjis.match(/../g).map((x) => parseInt(x, 16))) };
+    const j = await (await get('?jcd=13&hd=' + TODAY)).json();
     assert.strictEqual(j.ok, true, JSON.stringify(j));
-    assert.deepStrictEqual(
-      j.diag.venue.links.map((l) => l.href),
-      [base + '/kouryaku/rank.php?x=1&y=2', base + '/modules/data/seiseki.php'],
-      '得点率のリンクが先。別のサイトと javascript は辿らない'
-    );
-    assert.strictEqual(j.diag.venue.url, base + '/kouryaku/rank.php?x=1&y=2');
-    assert.strictEqual(j.diag.venue.charset, 'shift_jis');
+    assert.deepStrictEqual([j.source, j.diag.venue.url, j.diag.venue.charset], ['venue', url, 'shift_jis']);
     assert.strictEqual(j.rows.length, 6);
     assert.deepStrictEqual(j.rows[0], { no: 4100, rank: 1, rate: 9, pts: 18, n: 2 });
-    assert.strictEqual(calls.length, 3);
+    assert.deepStrictEqual(
+      calls.map((c) => c.url),
+      [`https://www.boatrace.jp/owpc/pc/race/pointrank?jcd=13&hd=${TODAY}`, url],
+      'トップページには行かない'
+    );
   }
 );
 await t(
-  '場のサイト: リンクが無い・ページが無い時は理由（venue_no_link / venue_http_NNN）。場のサイトの 403 では boatrace.jp を休まない',
+  '場のサイト: 場所を決めていない場（戸田・蒲郡・大村）は場のサイトに行かず venue_no_page。場のサイトの 403 では boatrace.jp を休まない',
   async () => {
     page = '<html>表なし</html>';
-    venue['https://www.boatrace-tamagawa.com/'] = '<title>多摩川</title><a href="/x">レース情報</a>';
-    const j = await (await get('?jcd=05&hd=' + TODAY)).json();
-    assert.deepStrictEqual([j.ok, j.reason, j.diag.venue.links, j.diag.title], [false, 'venue_no_link', [], '多摩川']);
+    for (const jcd of ['02', '07', '24']) {
+      calls = [];
+      const j = await (await get(`?jcd=${jcd}&hd=` + TODAY)).json();
+      assert.deepStrictEqual([j.ok, j.reason, j.diag.venue.url], [false, 'venue_no_page', null], jcd);
+      assert.strictEqual(calls.length, 1, jcd + ' は boatrace.jp だけ');
+    }
+    assert.strictEqual(Object.keys(PO.VENUE_PATH).length, 21);
+    for (const k of Object.keys(PO.VENUE_PATH)) assert.ok(PO.VENUE_BASE[k] && PO.VENUE_PATH[k].startsWith('/'), k);
     venue[EDO] = { status: 403 };
     const j2 = await (await get('?jcd=03&hd=' + TODAY)).json();
     assert.deepStrictEqual([j2.reason, j2.diag.venue.status], ['venue_http_403', 403]);

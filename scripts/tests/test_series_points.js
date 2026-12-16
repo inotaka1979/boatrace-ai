@@ -571,8 +571,8 @@ t('公式: 使えない時は列を出さず、理由を表の下に（断られ
     ],
     [() => new Error('offline'), '取得できませんでした'],
     [
-      () => ({ body: { ok: false, reason: 'venue_no_link' } }),
-      'レース場のサイトに得点率のページが見つかりませんでした',
+      () => ({ body: { ok: false, reason: 'venue_no_page' } }),
+      'レース場のサイトの得点率のページの場所が分かっていません',
     ],
     [() => ({ body: { ok: false, reason: 'venue_http_404' } }), 'レース場のサイトから読めませんでした'],
     [() => ({ body: { ok: false, reason: 'zzz' } }), '取得できませんでした'],
