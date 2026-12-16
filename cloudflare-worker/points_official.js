@@ -99,26 +99,52 @@ function rowsOf(tableHtml) {
   return out;
 }
 
-// 見出しの行（「得点率」の文字のセルを含む行）→ 列の位置（colspan を広げた位置）
-function headerIndex(cells) {
+// 表を「行 × 列」の升目にする。colspan は横に、rowspan は下の行へ同じ文字を広げる。
+// 公式の得点率一覧は見出しが 2 段（1 段目に 順位・登録番号… が rowspan=2、「節間成績」が colspan=4、
+// 2 段目に 得点率・着順・得点・減点）なので、升目にしないと 2 段目の「得点率」が 1 列目に見えてしまう。
+function grid(trs) {
+  const carry = [];
+  return trs.map((cells) => {
+    const out = [];
+    let col = 0;
+    const skipCarried = () => {
+      while (carry[col] && carry[col].left > 0) {
+        out[col] = carry[col].t;
+        carry[col].left--;
+        col++;
+      }
+    };
+    for (const c of cells) {
+      skipCarried();
+      for (let i = 0; i < c.span; i++) {
+        out[col] = c.t;
+        carry[col] = c.rs > 1 ? { t: c.t, left: c.rs - 1 } : null;
+        col++;
+      }
+    }
+    for (let k = col; k < carry.length; k++) {
+      if (carry[k] && carry[k].left > 0) {
+        out[k] = carry[k].t;
+        carry[k].left--;
+      }
+    }
+    for (let k = 0; k < out.length; k++) if (out[k] === undefined) out[k] = '';
+    return out;
+  });
+}
+
+// 見出しの升目の行 → 列の位置
+function headerIndex(texts) {
   const idx = {};
-  let pos = 0;
-  for (const c of cells) {
-    const t = c.t.replace(/\s/g, '');
+  texts.forEach((raw, pos) => {
+    const t = String(raw).replace(/\s/g, '');
     if (t === '得点率' && idx.rate === undefined) idx.rate = pos;
     else if (/^(順位|順)$/.test(t) && idx.rank === undefined) idx.rank = pos;
     else if (/^(得点|総得点|合計得点)$/.test(t) && idx.pts === undefined) idx.pts = pos;
     else if (/^(出走回数|出走数|出走)$/.test(t) && idx.n === undefined) idx.n = pos;
-    pos += c.span;
-  }
+    else if (/^着順$/.test(t) && idx.order === undefined) idx.order = pos;
+  });
   return idx;
-}
-
-// 行のセルを、colspan を広げた位置で引けるようにする
-function expand(cells) {
-  const out = [];
-  for (const c of cells) for (let i = 0; i < c.span; i++) out.push(c.t);
-  return out;
 }
 
 const NUM = /^-?\d+(?:\.\d+)?$/;
@@ -159,27 +185,34 @@ export function parsePointRank(html) {
   const seen = new Set();
   for (const tbl of tables) {
     const trs = rowsOf(tbl);
+    const g = grid(trs);
     let idx = null;
-    for (const cells of trs) {
+    for (let r = 0; r < trs.length; r++) {
+      const cells = trs[r];
+      const texts = g[r];
       if (!idx) {
-        const h = headerIndex(cells);
+        const h = headerIndex(texts);
         if (h.rate !== undefined) {
           idx = h;
-          if (!diag.header) diag.header = cells.map((c) => c.t).slice(0, 30);
+          if (!diag.header) diag.header = texts.slice(0, 30);
         }
         continue;
       }
       if (!cells.length || cells.every((c) => c.th)) continue;
       diag.rows++;
-      const texts = expand(cells);
       const rate = num(texts[idx.rate]);
-      const skip = new Set([idx.rate, idx.rank, idx.pts, idx.n].filter((x) => x !== undefined));
+      const skip = new Set([idx.rate, idx.rank, idx.pts, idx.n, idx.order].filter((x) => x !== undefined));
       const no = racerNo(texts, skip);
       if (no === null || rate === null || rate < -50 || rate > 15 || seen.has(no)) continue;
       seen.add(no);
       const rank = idx.rank !== undefined ? num(texts[idx.rank]) : null;
       const pts = idx.pts !== undefined ? num(texts[idx.pts]) : null;
-      const n = idx.n !== undefined ? num(texts[idx.n]) : null;
+      let n = idx.n !== undefined ? num(texts[idx.n]) : null;
+      // 出走回数の列が無い表は、着順（「3 12」「331」の形）の数字の数を出走回数にする。F や欠場が混じるときは数えない。
+      if (idx.n === undefined && idx.order !== undefined) {
+        const o = String(texts[idx.order] || '').replace(/\s/g, '');
+        n = /^[1-6]+$/.test(o) ? o.length : null;
+      }
       rows.push({
         no,
         rank: rank !== null && rank >= 1 && rank <= 99 && Math.floor(rank) === rank ? rank : null,

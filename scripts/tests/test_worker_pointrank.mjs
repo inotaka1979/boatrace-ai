@@ -137,6 +137,95 @@ await t('読む: 登録番号が別の欄・見出しが td・同じ選手が 2 
     ]
   );
 });
+// 公式の得点率一覧の実物の形（2026-12-16 グランプリ 2 日目を Worker の diag で見た）:
+//   1 段目 [順位]|r2 [登録番号]|r2 [ボートレーサー]|r2 [級別]|r2 [節間成績]|c4 [早見(2日目)]|c2 [備考]|r2
+//   2 段目 [得点率] [着順] [得点] [減点] [1走目] [2走目]
+//   行     1 / 4166 / 吉田 拡郎 / A1 / 14.00 / 1 1 / 28 / 0 / 11R / / （表は 2 つ: グランプリとシリーズ）
+function officialHtml(tables) {
+  const head =
+    '<tr><th rowspan="2">順位</th><th rowspan="2">登録番号</th><th rowspan="2">ボートレーサー</th>' +
+    '<th rowspan="2">級別</th><th colspan="4">節間成績</th><th colspan="2">早見(2日目)</th><th rowspan="2">備考</th></tr>' +
+    '<tr><th>得点率</th><th>着順</th><th>得点</th><th>減点</th><th>1走目</th><th>2走目</th></tr>';
+  return (
+    '<html><head><title>得点率一覧|BOAT RACE オフィシャルウェブサイト</title></head><body>' +
+    tables
+      .map(
+        (rows) =>
+          '<table><thead>' +
+          head +
+          '</thead><tbody>' +
+          rows
+            .map(
+              (r) =>
+                `<tr><td>${r[0]}</td><td>${r[1]}</td><td>名 ${r[1]}</td><td>A1</td><td>${r[2]}</td>` +
+                `<td>${r[3]}</td><td>${r[4]}</td><td>${r[5]}</td><td>11R</td><td></td><td></td></tr>`
+            )
+            .join('') +
+          '</tbody></table>'
+      )
+      .join('') +
+    '</body></html>'
+  );
+}
+await t('読む: 公式の実物の形（見出し 2 段で 得点率 が 5 列目、表が 2 つ）。順位を得点率と読み違えない', () => {
+  const gp = [
+    [1, 4166, '14.00', '1 1', 28, 0],
+    [1, 4939, '14.00', '1', 14, 0],
+    [3, 4418, '12.00', '2', 12, 0],
+    [4, 4238, '11.50', '3 2', 23, 0],
+    [5, 4445, '11.00', '3', 11, 0],
+    [6, 4371, '10.50', '2 4', 21, 0],
+  ];
+  const series = [
+    [1, 4685, '8.67', '2 21', 26, 0],
+    [2, 4760, '8.00', '411', 24, 0],
+    [3, 4604, '5.33', 'F 31', 16, 7],
+    [4, 4188, '-1.00', '6', 1, 2],
+  ];
+  const p = PO.parsePointRank(officialHtml([gp, series]));
+  assert.strictEqual(p.ok, true, JSON.stringify(p.diag));
+  assert.strictEqual(p.rows.length, 10);
+  assert.deepStrictEqual(p.rows[0], { no: 4166, rank: 1, rate: 14, pts: 28, n: 2 });
+  assert.deepStrictEqual(p.rows[1], { no: 4939, rank: 1, rate: 14, pts: 14, n: 1 }, '同順位も読む');
+  assert.deepStrictEqual(p.rows[6], { no: 4685, rank: 1, rate: 8.67, pts: 26, n: 3 }, '2 つ目の表も読む');
+  assert.deepStrictEqual(
+    p.rows[7],
+    { no: 4760, rank: 2, rate: 8, pts: 24, n: 3 },
+    '着順が「411」と続けて書かれていても 3 走'
+  );
+  assert.deepStrictEqual(
+    p.rows[8],
+    { no: 4604, rank: 3, rate: 5.33, pts: 16, n: null },
+    'F が混じる着順は出走回数を数えない'
+  );
+  assert.deepStrictEqual(p.rows[9], { no: 4188, rank: 4, rate: -1, pts: 1, n: 1 }, '減点でマイナスの得点率も読む');
+  assert.deepStrictEqual(p.diag.header.slice(0, 8), [
+    '順位',
+    '登録番号',
+    'ボートレーサー',
+    '級別',
+    '得点率',
+    '着順',
+    '得点',
+    '減点',
+  ]);
+  assert.deepStrictEqual([p.diag.tables, p.diag.with_rate, p.diag.rows, p.diag.read], [2, 2, 10, 10]);
+});
+await t('升目: 本文の行の rowspan も下の行へ広げる（同順位を 1 つのセルにまとめた表）', () => {
+  let h = '<table><tr><th>順位</th><th>登録番号</th><th>得点率</th></tr>';
+  h += '<tr><td rowspan="2">1</td><td>5001</td><td>9.00</td></tr><tr><td>5002</td><td>9.00</td></tr>';
+  for (let i = 3; i <= 6; i++) h += `<tr><td>${i}</td><td>${5000 + i}</td><td>${10 - i}.00</td></tr>`;
+  const p = PO.parsePointRank(h + '</table>');
+  assert.strictEqual(p.ok, true, JSON.stringify(p.diag));
+  assert.deepStrictEqual(
+    p.rows.slice(0, 3).map((r) => [r.no, r.rank, r.rate]),
+    [
+      [5001, 1, 9],
+      [5002, 1, 9],
+      [5003, 3, 7],
+    ]
+  );
+});
 await t('読めない時: 表が無い / 見出しが無い / 6 人に満たない（理由と diag を返す）', () => {
   assert.strictEqual(PO.parsePointRank('<html>メンテナンス中</html>').reason, 'no_table');
   assert.strictEqual(PO.parsePointRank('<table><tr><td>得点率は後で</td></tr></table>').reason, 'no_header');
