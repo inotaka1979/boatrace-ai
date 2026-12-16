@@ -278,6 +278,12 @@ export function parsePointRank(html) {
         const h = headerIndex(texts);
         if (h.rate !== undefined) {
           idx = h;
+          // 見出しが 2 段で「得点率」が 1 段目にある表（蒲郡: 得減点 の下に 得点・減点・計）は、2 段目の列も足す
+          const next = trs[r + 1];
+          if (next && next.length && next.every((c) => c.th)) {
+            const h2 = headerIndex(g[r + 1]);
+            for (const k of Object.keys(h2)) if (idx[k] === undefined) idx[k] = h2[k];
+          }
           width = texts.length;
           if (!diag.header) diag.header = texts.slice(0, 30);
         }
@@ -378,8 +384,8 @@ export const VENUE_BASE = {
   24: 'https://omurakyotei.jp',
 };
 // 得点率のページの場所（2026-12-16、各場のサイトのメニューのリンクと、ページの中身で確かめた。※ は同じ作りの
-// サイトからの見込みで、ページはまだ見ていない）。戸田・蒲郡はトップにもメニューにも「得点」のリンクが無い
-// （venue_no_page。12/16 は両場とも開催なし）。大村はメニュー→レース情報→得点率ランキングが boatrace.jp の得点率一覧への
+// サイトからの見込みで、ページはまだ見ていない）。戸田はトップにもメニューにも「得点」のリンクが無い
+// （venue_no_page。12/16 は開催なし）。蒲郡は情報サイトの横のメニューにある（12/17、利用者が教えてくれた）。大村はメニュー→レース情報→得点率ランキングが boatrace.jp の得点率一覧への
 // リンク（venue_same_as_official）。
 // 最初の版はトップページのリンクを辿ったが、本番でそれらの場が全部エラーになった（トップは 100KB を超える）ので、
 // 場所を決め打ちにした。
@@ -390,6 +396,9 @@ export const VENUE_PATH = {
   '04': '/asp/htmlmade/heiwajima/rank/rank.htm', // 平和島「予選得点率」
   '05': RANK_A, // 多摩川
   '06': RANK_A, // 浜名湖
+  // 蒲郡: 情報サイトの横のメニュー「予選得点率ランキング」。ファイル名に日付が入る（2026-12-17、利用者が場所を
+  //   教えてくれた。初日のレース前は「ただいまデータはございません」）
+  '07': (hd) => '/asp/gamagori/kyogi/kyogihtml/tokuten_yosen/tokuten_yosen' + hd + '07.htm',
   '08': RANK_A, // 常滑（見出しだけが表で、選手は表の外に並ぶ。本文の文字から読む）
   '09': RANK_A, // 津（節の間はデータ無し）
   10: RANK_A, // 三国
@@ -438,10 +447,13 @@ async function getPage(pageUrl, opt) {
   return { ok: true, status: res.status, ms, html: d.text, charset: d.charset };
 }
 
+const NO_DATA = /(ただいま|現在)?データ(は|が)(ございません|ありません)/;
+
 // 場のサイトの得点率のページを読む → { ok, reason, rows, diag }（diag.venue に読んだ所）
-export async function readVenue(jcd, opt) {
+export async function readVenue(jcd, opt, hd) {
   const base = VENUE_BASE[jcd];
-  const path = VENUE_PATH[jcd];
+  const p0 = VENUE_PATH[jcd];
+  const path = typeof p0 === 'function' ? (/^\d{8}$/.test(String(hd)) ? p0(hd) : null) : p0;
   const venue = { url: base && path ? base + path : null, status: null, charset: null };
   // 大村はサイトのメニューの「得点率ランキング」が boatrace.jp の得点率一覧（先に読んだもの）を開く
   if (VENUE_SAME_AS_OFFICIAL[jcd]) return { ok: false, reason: 'venue_same_as_official', rows: [], diag: { venue } };
@@ -452,9 +464,11 @@ export async function readVenue(jcd, opt) {
     if (!pg.ok) return { ok: false, reason: 'venue_http_' + pg.status, rows: [], diag: { venue } };
     venue.charset = pg.charset;
     const p = parsePointRank(pg.html);
+    // 表がまだ無いページ（蒲郡の初日のレース前「ただいまデータはございません」など）は、データ待ちとして返す
+    const noData = !p.ok && NO_DATA.test(pg.html);
     return {
       ok: p.ok,
-      reason: p.reason ? 'venue_' + p.reason : undefined,
+      reason: noData ? 'venue_no_data' : p.reason ? 'venue_' + p.reason : undefined,
       rows: p.rows,
       diag: { ...p.diag, bytes: pg.html.length, ms: pg.ms, venue },
     };
@@ -535,7 +549,7 @@ export async function handlePointRank(url, ctx, cors) {
     // 一般戦など boatrace.jp に表が無い時（または &src=venue）は、その場のサイトの得点率のページを読む
     if (src === 'venue' || (out && out.reason === 'no_table')) {
       const official = out ? { reason: out.reason, title: out.diag && out.diag.title } : null;
-      out = await readVenue(jcd, opt);
+      out = await readVenue(jcd, opt, hd);
       if (official) out.diag.official = official;
       if (out.ok) out.source = 'venue';
     }
