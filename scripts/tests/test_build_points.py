@@ -97,6 +97,7 @@ class TestPoints(unittest.TestCase):
         self.assertEqual(by[4001]["rate"], 5.5)
         self.assertEqual((by[4006]["n"], by[4006]["pts"], by[4006]["acc"]), (1, 0, 1))  # F = 0 点、欠場は数えない
         self.assertEqual(by[4006]["rate"], 0.0)
+        self.assertEqual((by[4006]["accs"], by[4001]["accs"]), (["F"], []))  # 事故の印（欠場は入れない）
         self.assertEqual((by[4005]["n"], by[4005]["pts"]), (2, 12))
         self.assertEqual(st["races"], 2)
         self.assertEqual(st["phase"], "yosen")
@@ -108,6 +109,44 @@ class TestPoints(unittest.TestCase):
         self.assertEqual(by[4001]["name"], "選手 4001")
         self.assertEqual(by[4001]["cls"], "A1")
         self.assertEqual(by[4002]["cls"], "A2")
+
+    def test_accident_codes_in_order(self):
+        # 2026-12-16「それだと減点等がわからない」: 減点は引かず、どの事故があったかを起きた順に残す
+        d1 = "20261214"
+        _labels(self.d, d1, label="初日")
+        _w(self.d, f"programs/{d1}.json", {"race_date": _iso(d1), "programs": [
+            P(3, 1, d1, [4001, 4002, 4003, 4004, 4005, 4006]),
+            P(3, 2, d1, [4001, 4002, 4003, 4004, 4005, 4006])]})
+        _w(self.d, f"results/{d1}.json", {"results": [
+            R(3, 1, d1, [(4002, 1), (4003, 2), (4004, 3), (4005, 4)], out=[(4001, "妨"), (4006, "L")]),
+            R(3, 2, d1, [(4002, 1), (4003, 2), (4004, 3), (4005, 4)], out=[(4001, "F"), (4006, "Ｘ")]),
+        ]})
+        by = {r["no"]: r for r in self._build()["stadiums"]["3"]["racers"]}
+        self.assertEqual((by[4001]["accs"], by[4001]["acc"], by[4001]["pts"]), (["妨", "F"], 2, 0))
+        self.assertEqual(by[4006]["accs"], ["L", "他"])
+        self.assertEqual(by[4002]["accs"], [])
+
+    def test_special_races_marked_not_rescored(self):
+        # 2026-12-16「ドリーム戦等の特典も変わるはず」: 点数は節ごとに違うので通常の点で数え、出た選手に印を残す
+        d1 = "20261214"
+        _labels(self.d, d1, label="初日")
+        _w(self.d, f"programs/{d1}.json", {"race_date": _iso(d1), "programs": [
+            P(3, 1, d1, [4001, 4002, 4003, 4004, 4005, 4006], sub="予選選抜"),
+            P(3, 11, d1, [4001, 4002, 4003, 4004, 4005, 4006], sub="記者選抜戦"),
+            P(3, 12, d1, [4001, 4002, 4003, 4004, 4005, 4006], sub=" ドリーム戦 ")]})
+        _w(self.d, f"results/{d1}.json", {"results": [
+            R(3, 1, d1, [(4001, 1), (4002, 2), (4003, 3), (4004, 4), (4005, 5), (4006, 6)]),
+            R(3, 11, d1, [(4001, 2), (4002, 1), (4003, 3), (4004, 4), (4005, 5)], out=[(4006, "F")]),
+            R(3, 12, d1, [(4001, 1), (4002, 2), (4003, 3), (4004, 4), (4005, 5), (4006, 6)]),
+        ]})
+        st = self._build()["stadiums"]["3"]
+        by = {r["no"]: r for r in st["racers"]}
+        self.assertEqual(by[4001]["sps"], ["選2", "ド1"])  # 予選選抜は印なし
+        self.assertEqual(by[4006]["sps"], ["選F", "ド6"])
+        self.assertEqual(by[4001]["pts"], 28)  # 10 + 8 + 10（通常の点）
+        self.assertEqual([(x["rno"], x["name"]) for x in st["specials"]], [(11, "記者選抜戦"), (12, "ドリーム戦")])
+        self.assertEqual((bp._special("ドリームレース"), bp._special("特別選抜戦"), bp._special("特選"),
+                          bp._special("予選特選"), bp._special(None), bp._special(" 予選選抜")), ("ド", "選", "", "", "", ""))
 
     def test_order_and_ties(self):
         d1 = "20261213"

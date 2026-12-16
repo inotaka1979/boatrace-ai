@@ -22,6 +22,7 @@
 //   GET /api/refresh-now — 手動 refresh トリガ (デバッグ用)
 //   GET /odds-proxy     — boatrace.jp odds CORS pass-through
 //   GET /racer-proxy    — 選手の今後の出場予定・過去 3 節（公式の選手ページ、edge に 3 時間）
+//   GET /api/pointrank  — 公式の得点率（得点率順位のページ、edge に 10 分。points_official.js）
 //   /push/*             — 締切前通知 (Web Push) の登録・解除・テスト送信（push.js）
 //
 // cron は 3 本: データ更新（日中 5 分毎・夜間 30 分毎）と、締切前通知の確認（毎分、push.js の pushTick）。
@@ -31,6 +32,7 @@
 //   scheduled() は event.cron で「毎分の通知確認 (PUSH_CRON)」と「データ更新 (MAIN_CRONS)」を振り分ける。
 import { MAIN_CRONS, PUSH_CRON, PUSH_KEYS, handlePush, pushTick, writePushIndex } from './push.js';
 import { labOddsTick, handleLabOdds } from './lab_odds.js';
+import { handlePointRank } from './points_official.js';
 
 const UPSTREAM = {
   previews: 'https://boatraceopenapi.github.io/previews/v2/today.json',
@@ -2597,6 +2599,8 @@ export default {
     }
     // 2026-12-15: 裏ページの比べ用に控えた、締切直前のオッズ（lab_odds.js）
     if (url.pathname === '/api/lab-odds') return handleLabOdds(env, url, CORS);
+    // 2026-12-16: 公式の得点率（points_official.js）。アプリが得点率の欄を開いた時だけ。edge に 10 分
+    if (url.pathname === '/api/pointrank') return handlePointRank(url, ctx, CORS);
     if (url.pathname === '/api/previews') return serveFromKV(env, 'previews', ctx);
     if (url.pathname === '/api/programs') return serveFromKV(env, 'programs', ctx);
     if (url.pathname === '/api/results')  return serveFromKV(env, 'results', ctx);

@@ -22,10 +22,17 @@
   {"date": "YYYYMMDD", "updated_at": ..., "stadiums": {
      "<sid>": {"title": 開催名, "day_label": "4日目", "phase": "yosen" | "done", "last": bool, "seats": int | null,
                "days": [数えた日 YYYYMMDD], "races": 数えたレース数,
+               "specials": [{"date", "rno", "name"}],
                "racers": [{"no", "name", "cls", "branch", "n", "pts", "rate", "rank",
-                           "win", "acc", "left"}]}}}
+                           "win", "acc", "accs", "sps", "left"}]}}}
   phase = "yosen": 予選中（今日も予選の日）/ "done": 予選が終わった（準優・優勝戦の日以降。数字は予選の最後で止まる）。
   left = 今日の予選で、まだ確定していない出走の数（予選中だけ）。
+  accs = 事故の印（結果の racer_out。F・L・転・落・沈・エ・妨・不・失。知らない印は「他」）を起きた順に。
+    2026-12-16 利用者の指摘「それだと減点等がわからない」: 減点の点数は節ごとに違い手元のデータに無いので、
+    点数は引かずに、どの事故があったかを表に出す（公式の得点率はアプリが Worker /api/pointrank から取って並べる）。
+  sps / specials = ドリーム戦（ド）・選抜戦（選。「予選選抜」は除く）に出た選手の着順（"ド1"・"選F" …）と、そのレース。
+    2026-12-16 利用者の指摘「ドリーム戦等の特典も変わるはず」: 着順点は節ごとに違い（例: 江戸川の公開資料では
+    記者選抜と江戸川選抜で別の表）手元のデータに無いので、通常の点で数えたうえで、どの選手が出たかを表に出す。
 
 ネットワークは使わない。内容が変わらなければ書かない（updated_at だけの commit を作らない）。
 
@@ -45,6 +52,7 @@ from time_utils import utc_iso_seconds  # noqa: E402
 
 OUT_FILE = "points.json"
 PLACE_POINTS = {1: 10, 2: 8, 3: 6, 4: 4, 5: 2, 6: 1}
+ACC_CODES = {"F", "L", "転", "落", "沈", "エ", "妨", "不", "失"}  # 事故の印（accs に入れる。ほかは「他」）
 NOT_STARTED = {"欠"}  # 欠場は 1 走に数えない。ほかの事故（F・L・転・落・沈・エ・妨・不・失）は 0 点で 1 走
 CLASS_NAMES = {1: "A1", 2: "A2", 3: "B1", 4: "B2"}
 
@@ -100,6 +108,19 @@ def _is_trial(sub) -> bool:
     return isinstance(sub, str) and "トライアル" in sub
 
 
+def _special(sub) -> str:
+    """ドリーム戦・選抜戦の印（"ド" / "選"）。違えば ""。着順点が節ごとに違うレース（点数は手元のデータに無い）。
+    「予選選抜」「特選」「特賞」などは普通の点のことが多く、ここでは見分けない。"""
+    if not isinstance(sub, str):
+        return ""
+    sub = sub.strip()
+    if "ドリーム" in sub:
+        return "ド"
+    if "選抜" in sub and not sub.startswith("予選"):
+        return "選"
+    return ""
+
+
 def _finished(r: dict) -> bool:
     """確定したレース（build_series と同じ判定。中止・未確定は boats が空か決まり手が無い）。"""
     return r.get("race_technique_number") is not None and bool(r.get("boats"))
@@ -134,7 +155,7 @@ def build_stadium(today: str, tabs: list[str], progs_by_date: dict[str, list], r
         e = racers.get(no)
         if e is None:
             e = racers[no] = {"no": int(no), "name": "", "cls": "", "branch": "",
-                              "n": 0, "pts": 0, "win": 0, "acc": 0, "left": 0}
+                              "n": 0, "pts": 0, "win": 0, "acc": 0, "accs": [], "sps": [], "left": 0}
         if b:
             if not e["name"] and isinstance(b.get("racer_name"), str):
                 e["name"] = " ".join(b["racer_name"].replace("　", " ").split())
@@ -147,10 +168,15 @@ def build_stadium(today: str, tabs: list[str], progs_by_date: dict[str, list], r
 
     title = ""
     n_races = 0
+    specials: list[dict] = []
     for d in days:
         progs = progs_by_date.get(d, [])
         trial = {p.get("race_number") for p in progs if _is_trial(p.get("race_subtitle"))}
         progs = [p for p in progs if p.get("race_number") not in trial]
+        kinds = {p.get("race_number"): _special(p.get("race_subtitle")) for p in progs}
+        for p in progs:
+            if kinds.get(p.get("race_number")):
+                specials.append({"date": d, "rno": p.get("race_number"), "name": str(p.get("race_subtitle")).strip()})
         for p in progs:
             if not title and isinstance(p.get("race_title"), str):
                 title = p["race_title"]
@@ -163,6 +189,7 @@ def build_stadium(today: str, tabs: list[str], progs_by_date: dict[str, list], r
                 continue
             done_rnos.add(r.get("race_number"))
             n_races += 1
+            kind = kinds.get(r.get("race_number"), "")
             for b in r.get("boats") or []:
                 no = b.get("racer_number")
                 place = b.get("racer_place_number")
@@ -173,6 +200,8 @@ def build_stadium(today: str, tabs: list[str], progs_by_date: dict[str, list], r
                 e["pts"] += PLACE_POINTS[place]
                 if place == 1:
                     e["win"] += 1
+                if kind:
+                    e["sps"].append(kind + str(place))
             for b in r.get("out_boats") or []:
                 no = b.get("racer_number")
                 if not no or b.get("racer_out") in NOT_STARTED:
@@ -180,6 +209,10 @@ def build_stadium(today: str, tabs: list[str], progs_by_date: dict[str, list], r
                 e = ent(str(no), None)
                 e["n"] += 1
                 e["acc"] += 1
+                code = b.get("racer_out")
+                e["accs"].append(code if code in ACC_CODES else "他")
+                if kind:
+                    e["sps"].append(kind + (code if code in ACC_CODES else "他"))
         if d == today and phase == "yosen":
             for p in progs:
                 if p.get("race_number") in done_rnos:
@@ -206,7 +239,7 @@ def build_stadium(today: str, tabs: list[str], progs_by_date: dict[str, list], r
             prev = key
         e["rank"] = rank
     return {"title": title, "phase": phase, "last": last, "seats": seats, "days": days, "races": n_races,
-            "racers": rows}
+            "specials": specials, "racers": rows}
 
 
 def build(data_dir: str = "data") -> dict | None:

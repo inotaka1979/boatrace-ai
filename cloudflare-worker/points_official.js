@@ -1,0 +1,246 @@
+// 2026-12-16: 公式の得点率（boatrace.jp の得点率順位のページ）を、アプリが「得点率」の欄を開いた時だけ取って返す。
+//
+//   利用者の指摘「それだと減点等がわからない」。アプリの得点率は手元の結果からの自前の計算（scripts/build_points.py）で、
+//   節ごとの減点（不良航法・待機行動違反・失格など）や、選抜戦の着順点の違いが入らない。公式のページには、それが
+//   入った得点率が載っている。
+//
+//   - GET /api/pointrank?jcd=NN&hd=YYYYMMDD → { ok, rows: [{ no, rank, rate, pts, n }], diag, fetched_at }
+//     （ok: false の時は reason と diag。アプリは自前の計算に戻り、理由を表の下に出す）
+//   - KV には書かない（無料枠の書込を使わない）。edge に 10 分置き、場ごとに 10 分に 1 ページまでしか取りに行かない。
+//     cron も使わない（アプリが欄を開いた時だけ）。
+//   - 作業環境から boatrace.jp に繋がらず、ページの実物を見ないで書いた読み方。表の見出しの「得点率」の列の位置で
+//     読み、見出しが見つからない・数が読めない時は ok: false と diag（表の数・見出し・読めた行の数）を返す。
+//     公開後に /api/pointrank を開けば、何が読めたかを確かめられる。アプリは、自前の計算と大きく食い違う時は使わない。
+//   - 取得は正直な bot の UA で 1 ページずつ。拒否（403 / 429）されたら、この isolate では 10 分取りに行かない。
+
+export const POINTRANK_TTL_SEC = 600;
+export const POINTRANK_FAIL_TTL_SEC = 120;
+export const POINTRANK_BLOCK_PAUSE_MS = 10 * 60000;
+export const POINTRANK_MAX_PER_MIN = 20;
+const POINTRANK_TIMEOUT_MS = 20000;
+const UA = 'Mozilla/5.0 boatrace-scrape-worker/1.2';
+
+let _blockedUntil = 0;
+let _log = [];
+export function _resetPointRankState() {
+  _blockedUntil = 0;
+  _log = [];
+}
+
+function allowed(nowMs) {
+  _log = _log.filter((t) => nowMs - t < 60000 && nowMs >= t);
+  if (_log.length >= POINTRANK_MAX_PER_MIN) return false;
+  _log.push(nowMs);
+  return true;
+}
+
+// ─── 表を読む ───────────────────────────────────────────────
+const ENT = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ' };
+function cellText(s) {
+  return String(s)
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&(?:amp|lt|gt|quot|#39|nbsp);/g, (m) => ENT[m])
+    .replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[\s　]+/g, ' ')
+    .trim();
+}
+
+// 行 → セル [{ t: 文字, span: colspan }]（td と th の両方）
+function rowCells(trInner) {
+  const cells = [];
+  const re = /<(td|th)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+  let c;
+  while ((c = re.exec(trInner))) {
+    const span = parseInt((/\bcolspan\s*=\s*"?(\d+)/i.exec(c[2]) || [])[1], 10);
+    cells.push({ t: cellText(c[3]), span: span > 1 ? Math.min(span, 20) : 1, th: c[1].toLowerCase() === 'th' });
+  }
+  return cells;
+}
+
+function rowsOf(tableHtml) {
+  const out = [];
+  const re = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  let m;
+  while ((m = re.exec(tableHtml))) out.push(rowCells(m[1]));
+  return out;
+}
+
+// 見出しの行（「得点率」の文字のセルを含む行）→ 列の位置（colspan を広げた位置）
+function headerIndex(cells) {
+  const idx = {};
+  let pos = 0;
+  for (const c of cells) {
+    const t = c.t.replace(/\s/g, '');
+    if (t === '得点率' && idx.rate === undefined) idx.rate = pos;
+    else if (/^(順位|順)$/.test(t) && idx.rank === undefined) idx.rank = pos;
+    else if (/^(得点|総得点|合計得点)$/.test(t) && idx.pts === undefined) idx.pts = pos;
+    else if (/^(出走回数|出走数|出走)$/.test(t) && idx.n === undefined) idx.n = pos;
+    pos += c.span;
+  }
+  return idx;
+}
+
+// 行のセルを、colspan を広げた位置で引けるようにする
+function expand(cells) {
+  const out = [];
+  for (const c of cells) for (let i = 0; i < c.span; i++) out.push(c.t);
+  return out;
+}
+
+const NUM = /^-?\d+(?:\.\d+)?$/;
+function num(s) {
+  const t = String(s == null ? '' : s).replace(/[,\s]/g, '');
+  return NUM.test(t) ? Number(t) : null;
+}
+
+// 登録番号: 行のどこかにある 4 桁の数（選手名のセルに「4677 片橋幸貴」の形で入っていることもある）
+function racerNo(texts, skip) {
+  for (let i = 0; i < texts.length; i++) {
+    if (skip.has(i)) continue;
+    const m = /(?:^|\D)(\d{4})(?:\D|$)/.exec(texts[i]);
+    if (m) {
+      const n = Number(m[1]);
+      if (n >= 1000 && n <= 9999) return n;
+    }
+  }
+  return null;
+}
+
+export function parsePointRank(html) {
+  const diag = { tables: 0, with_rate: 0, header: null, rows: 0, read: 0 };
+  const tables = [];
+  const re = /<table\b[^>]*>([\s\S]*?)<\/table>/gi;
+  let m;
+  while ((m = re.exec(String(html || '')))) {
+    diag.tables++;
+    if (/得点率/.test(m[1])) tables.push(m[1]);
+  }
+  diag.with_rate = tables.length;
+  const rows = [];
+  const seen = new Set();
+  for (const tbl of tables) {
+    const trs = rowsOf(tbl);
+    let idx = null;
+    for (const cells of trs) {
+      if (!idx) {
+        const h = headerIndex(cells);
+        if (h.rate !== undefined) {
+          idx = h;
+          if (!diag.header) diag.header = cells.map((c) => c.t).slice(0, 30);
+        }
+        continue;
+      }
+      if (!cells.length || cells.every((c) => c.th)) continue;
+      diag.rows++;
+      const texts = expand(cells);
+      const rate = num(texts[idx.rate]);
+      const skip = new Set([idx.rate, idx.rank, idx.pts, idx.n].filter((x) => x !== undefined));
+      const no = racerNo(texts, skip);
+      if (no === null || rate === null || rate < -50 || rate > 15 || seen.has(no)) continue;
+      seen.add(no);
+      const rank = idx.rank !== undefined ? num(texts[idx.rank]) : null;
+      const pts = idx.pts !== undefined ? num(texts[idx.pts]) : null;
+      const n = idx.n !== undefined ? num(texts[idx.n]) : null;
+      rows.push({
+        no,
+        rank: rank !== null && rank >= 1 && rank <= 99 && Math.floor(rank) === rank ? rank : null,
+        rate,
+        pts: pts !== null && Math.abs(pts) <= 300 ? pts : null,
+        n: n !== null && n >= 0 && n <= 30 && Math.floor(n) === n ? n : null,
+      });
+    }
+  }
+  diag.read = rows.length;
+  if (!diag.with_rate) return { ok: false, reason: 'no_table', rows: [], diag };
+  if (!diag.header) return { ok: false, reason: 'no_header', rows: [], diag };
+  if (rows.length < 6) return { ok: false, reason: 'few_rows', rows, diag };
+  return { ok: true, rows, diag };
+}
+
+// ─── /api/pointrank ─────────────────────────────────────────
+function jstYmd(ms) {
+  const d = new Date(ms + 9 * 3600000);
+  return d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0');
+}
+
+export async function handlePointRank(url, ctx, cors) {
+  const jcd = url.searchParams.get('jcd') || '';
+  const hd = url.searchParams.get('hd') || '';
+  const json = (obj, status, extra) =>
+    new Response(JSON.stringify(obj), {
+      status: status || 200,
+      headers: { 'content-type': 'application/json; charset=utf-8', ...(extra || {}), ...cors },
+    });
+  const noStore = { 'cache-control': 'no-store' };
+  if (!/^(0[1-9]|1\d|2[0-4])$/.test(jcd) || !/^\d{8}$/.test(hd)) return json({ error: 'bad params' }, 400, noStore);
+  // 今日と昨日の分だけ（誰でも呼べる口なので、過去の日付を総なめにさせない）
+  const now = Date.now();
+  if (hd !== jstYmd(now) && hd !== jstYmd(now - 86400000)) return json({ error: 'bad date' }, 400, noStore);
+  const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
+  const cacheKey = new Request(`https://pointrank-cache.invalid/v1?jcd=${jcd}&hd=${hd}`);
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey);
+      if (hit) {
+        const h = new Headers(hit.headers);
+        h.set('x-cache', 'HIT');
+        return new Response(hit.body, { status: hit.status, headers: h });
+      }
+    } catch (_) {
+      /* cache miss と同じ扱い */
+    }
+  }
+  if (now < _blockedUntil) {
+    const wait = Math.max(1, Math.ceil((_blockedUntil - now) / 1000));
+    return json({ ok: false, reason: 'blocked' }, 503, { ...noStore, 'retry-after': String(wait) });
+  }
+  if (!allowed(now)) return json({ ok: false, reason: 'busy' }, 429, { ...noStore, 'retry-after': '60' });
+
+  const job = (async () => {
+    const opt = { headers: { 'User-Agent': UA } };
+    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+      opt.signal = AbortSignal.timeout(POINTRANK_TIMEOUT_MS);
+    }
+    const t0 = Date.now();
+    let out;
+    try {
+      const res = await fetch(`https://www.boatrace.jp/owpc/pc/race/pointrank?jcd=${jcd}&hd=${hd}`, opt);
+      const ms = Date.now() - t0;
+      if (!res.ok) {
+        if (res.status === 403 || res.status === 429) _blockedUntil = Date.now() + POINTRANK_BLOCK_PAUSE_MS;
+        out = { ok: false, reason: 'http_' + res.status, rows: [], diag: { status: res.status, ms } };
+      } else {
+        const html = await res.text();
+        const p = parsePointRank(html);
+        out = { ok: p.ok, reason: p.reason, rows: p.rows, diag: { ...p.diag, status: res.status, bytes: html.length, ms } };
+      }
+    } catch (e) {
+      out = { ok: false, reason: 'fetch_error', rows: [], diag: { error: String((e && e.name) || 'error'), ms: Date.now() - t0 } };
+    }
+    if (!out.ok) delete out.rows;
+    if (out.ok) delete out.reason;
+    out.jcd = jcd;
+    out.hd = hd;
+    out.fetched_at = new Date().toISOString();
+    const ttl = out.ok ? POINTRANK_TTL_SEC : POINTRANK_FAIL_TTL_SEC;
+    const body = JSON.stringify(out);
+    const headers = {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': `public, max-age=${ttl}`,
+      'x-cache': 'MISS',
+      ...cors,
+    };
+    if (cache) {
+      try {
+        await cache.put(cacheKey, new Response(body, { headers }));
+      } catch (_) {
+        /* cache は best effort */
+      }
+    }
+    return { body, headers };
+  })();
+  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(job.catch(() => {}));
+  const r = await job;
+  return new Response(r.body, { status: 200, headers: r.headers });
+}
