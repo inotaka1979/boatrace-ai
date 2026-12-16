@@ -145,6 +145,38 @@ await t('読めない時: 表が無い / 見出しが無い / 6 人に満たな�
   assert.strictEqual(PO.parsePointRank(null).reason, 'no_table');
 });
 
+await t('diag: 表の最初の行（[見出し]・|c 横の結合・|r 縦の結合）・題名・「得点率」の前後の本文', () => {
+  const p = PO.parsePointRank(
+    '<head><title>得点率順位｜BOAT RACE</title></head><script>var x="得点率";</script>' + pageHtml()
+  );
+  assert.strictEqual(p.diag.title, '得点率順位|BOAT RACE');
+  assert.strictEqual(p.diag.sample.length, 1);
+  assert.deepStrictEqual(p.diag.sample[0][0], [
+    '[順位]|r2',
+    '[ボートレーサー]|r2',
+    '[得点率]|r2',
+    '[1日目]|c2',
+    '[2日目]|c2',
+    '[得点]|r2',
+    '[出走回数]|r2',
+  ]);
+  assert.deepStrictEqual(p.diag.sample[0][1], ['[前半]', '[後半]', '[前半]', '[後半]']);
+  assert.deepStrictEqual(p.diag.sample[0][2].slice(0, 3), ['1', '4677 片橋 幸貴', '8.33']);
+  assert.strictEqual(p.diag.sample[0].length, 8, '8 行まで');
+  assert.ok(p.diag.text.startsWith('開催 順位') && !p.diag.text.includes('var x'), p.diag.text.slice(0, 40));
+  const long =
+    '<table><tr>' + '<td>得点率' + 'あ'.repeat(40) + '</td>'.repeat(1) + '<td>x</td>'.repeat(30) + '</tr></table>';
+  const s = PO.parsePointRank(long).diag.sample[0][0];
+  assert.strictEqual(s.length, 16, '16 セルまで');
+  assert.strictEqual(s[0].length, 24, '1 セル 24 文字まで');
+  const none = PO.parsePointRank(
+    '<html><title>t</title><body><nav>メニュー</nav><p>データがありません</p></body></html>'
+  );
+  assert.deepStrictEqual([none.reason, none.diag.text, none.diag.sample], ['no_table', 'データがありません', []]);
+  const tables = '<table><tr><td>得点率</td></tr></table>'.repeat(3);
+  assert.strictEqual(PO.parsePointRank(tables).diag.sample.length, 2, '表は 2 つまで');
+});
+
 // ─── /api/pointrank ─────────────────────────────────────────
 await t('口: jcd は 01〜24・hd は今日か昨日だけ（ほかは 400 で公式に行かない）', async () => {
   for (const q of ['', '?jcd=3&hd=' + TODAY, '?jcd=25&hd=' + TODAY, '?jcd=03&hd=2026121', '?jcd=03&hd=20200101']) {
