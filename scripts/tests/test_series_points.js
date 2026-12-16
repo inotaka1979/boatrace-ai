@@ -224,6 +224,61 @@ t('名前: 公式の表の名前 → 今日の番組表の名前 → 登録番�
   assert.ok(html.includes('1位 片橋 &lt;b&gt;幸貴&lt;/b&gt; 9.00'));
 });
 
+// ---- 表が分かれている場（大村の 12/16: グランプリとグランプリシリーズ） ----
+// 12/16 の番組表の形: 1R〜10R は「予選」（シリーズ）、11R・12R は「トライアル１」（グランプリ）
+function omuraCtx() {
+  const ctx = ctxWith(['24']);
+  const races = {};
+  for (let rno = 1; rno <= 12; rno++) {
+    const gp = rno >= 11;
+    const boats = [];
+    for (let b = 1; b <= 6; b++) {
+      const no = gp ? 4100 + (rno - 11) * 6 + b : 5000 + (((rno - 1) * 6 + b) % 30);
+      boats.push({ racer_boat_number: b, racer_number: no, racer_name: '選手' + no });
+    }
+    races[rno] = Object.assign(makeRow(ctx, 24, rno, boats), { race_subtitle: gp ? 'トライアル１' : '予選' });
+  }
+  ctx.programData = { 24: races };
+  const rows = [];
+  for (let i = 0; i < 12; i++) rows.push({ no: 4101 + i, rank: i + 1, rate: 14 - i * 0.5, pts: 28 - i, n: 2, g: 0 });
+  for (let i = 0; i < 30; i++) rows.push({ no: 5000 + i, rank: i + 1, rate: 9 - i * 0.2, pts: 18 - i, n: 2, g: 1 });
+  stubFetch(ctx, () => ({ body: { ok: true, source: 'official', rows, fetched_at: '2026-12-16T12:36:00Z' } }));
+  return ctx;
+}
+t('表が 2 つ（大村）: 表ごとに分け、名前は今日走るレースとレースの名前。1 行には表ごとの 1 位', async () => {
+  const ctx = omuraCtx();
+  await loaded(ctx, '24');
+  const off = ctx._seriesOfficialFor('24');
+  assert.strictEqual(ctx._spGroups(ctx._spRowsOf(off)).length, 2);
+  assert.strictEqual(
+    ctx._spLead(off, {}, '24'),
+    '11R・12R（トライアル１） 1位 4101 14.00、1R〜10R（予選） 1位 5000 9.00（21:36 時点）'
+  );
+  const html = openHtml(ctx, '24');
+  const a = html.indexOf('<div class="vt-note"><b>11R・12R（トライアル１）</b></div>');
+  const b = html.indexOf('<div class="vt-note"><b>1R〜10R（予選）</b></div>');
+  assert.ok(a > 0 && b > a, html.slice(0, 400));
+  assert.strictEqual((html.match(/<table /g) || []).length, 2, '表は 2 つ');
+  const gp = html.slice(a, b);
+  assert.strictEqual((gp.match(/<tr><td>/g) || []).length, 12, 'グランプリの表は 12 人');
+  assert.ok(!gp.includes('data-arg-id="5000"'), 'シリーズの選手は混ざらない');
+  assert.strictEqual((html.slice(b).match(/<tr><td>/g) || []).length, 30);
+  assert.ok(html.includes('別々の開催の表なので、順位と得点率は表ごとです。'));
+  assert.ok(html.includes('>選手4101</th>'), '名前は番組表から');
+});
+t('表が 2 つでも、番組表に選手がいない表は「表 N」。表が 1 つ（g が無い）なら今までどおり', async () => {
+  const ctx = omuraCtx();
+  ctx.programData = { 24: { 1: makeRow(ctx, 24, 1) } };
+  await loaded(ctx, '24');
+  assert.ok(ctx._spLead(ctx._seriesOfficialFor('24'), {}, '24').startsWith('表 1 1位 4101 14.00、表 2 1位 5000 9.00'));
+  const one = ctxWith(['3']);
+  stubFetch(one, edo());
+  await loaded(one);
+  const html = openHtml(one);
+  assert.strictEqual((html.match(/<table /g) || []).length, 1);
+  assert.ok(!html.includes('別々の開催'));
+});
+
 // ---- 外から来る値 ----
 t('外から来る値: 得点率が数でない行・登録番号が整数でない行は飛ばす。順位・走・得点が変なら「−」', async () => {
   const ctx = ctxWith(['3']);

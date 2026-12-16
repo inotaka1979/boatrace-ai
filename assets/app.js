@@ -17756,14 +17756,79 @@ async function _loadNextOpen(){
     };
     return p(d.getUTCHours()) + ":" + p(d.getUTCMinutes());
   }
-  function _spLead(off, names) {
+  function _spGroups(rows) {
+    var multi = rows.some(function(r) {
+      return _spInt(r.g) !== null;
+    });
+    if (!multi) return [rows];
+    var order = [];
+    var by = {};
+    rows.forEach(function(r) {
+      var g = _spInt(r.g);
+      var k = g === null ? "x" : String(g);
+      if (!by[k]) {
+        by[k] = [];
+        order.push(k);
+      }
+      by[k].push(r);
+    });
+    return order.map(function(k) {
+      return by[k];
+    });
+  }
+  function _spGroupLabel(sid, grows, i) {
+    var st = typeof programData !== "undefined" && programData ? programData[String(sid)] : null;
+    var mine = {};
+    grows.forEach(function(r) {
+      mine[r.no] = true;
+    });
+    var rnos = [];
+    var subs = {};
+    if (st && typeof st === "object") {
+      Object.keys(st).forEach(function(k) {
+        var race = st[k];
+        var boats = race && Array.isArray(race.boats) ? race.boats : [];
+        var hit = boats.some(function(b2) {
+          return b2 && mine[b2.racer_number];
+        });
+        var rno = parseInt(k, 10);
+        if (!hit || !(rno >= 1 && rno <= 12)) return;
+        rnos.push(rno);
+        var sub = typeof race.race_subtitle === "string" ? race.race_subtitle.trim() : "";
+        if (sub) subs[sub] = (subs[sub] || 0) + 1;
+      });
+    }
+    if (!rnos.length) return "\u8868 " + (i + 1);
+    rnos.sort(function(a2, b2) {
+      return a2 - b2;
+    });
+    var parts = [];
+    for (var a = 0; a < rnos.length; ) {
+      var b = a;
+      while (b + 1 < rnos.length && rnos[b + 1] === rnos[b] + 1) b++;
+      parts.push(b - a >= 2 ? rnos[a] + "R\u301C" + rnos[b] + "R" : rnos.slice(a, b + 1).join("R\u30FB") + "R");
+      a = b + 1;
+    }
+    var top = "";
+    Object.keys(subs).forEach(function(k) {
+      if (!top || subs[k] > subs[top]) top = k;
+    });
+    return _spEsc(parts.join("\u30FB") + (top ? "\uFF08" + top + "\uFF09" : ""));
+  }
+  function _spTop(rows, names) {
+    var top = rows[0];
+    var name = _spEsc(_spName(top, names || {})) || String(top.no);
+    return _spInt(top.rank) === 1 ? "1\u4F4D " + name + " " + top.rate.toFixed(2) : rows.length + "\u4EBA";
+  }
+  function _spLead(off, names, sid) {
     if (off && off.loading) return "\u53D6\u308A\u306B\u884C\u3063\u3066\u3044\u307E\u3059";
     var rows = _spRowsOf(off);
     if (!rows.length) return "\u51FA\u305B\u307E\u305B\u3093\uFF08" + _spWhy(off && off.reason) + "\uFF09";
-    var top = rows[0];
     var hm = _spHm(off.fetched_at);
-    var name = _spEsc(_spName(top, names || {})) || String(top.no);
-    var s = _spInt(top.rank) === 1 ? "1\u4F4D " + name + " " + top.rate.toFixed(2) : rows.length + "\u4EBA";
+    var groups = _spGroups(rows);
+    var s = groups.length === 1 ? _spTop(rows, names) : groups.map(function(g, i) {
+      return _spGroupLabel(sid, g, i) + " " + _spTop(g, names);
+    }).join("\u3001");
     return s + (hm ? "\uFF08" + hm + " \u6642\u70B9\uFF09" : "");
   }
   function _spRowHtml(r, names) {
@@ -17783,8 +17848,16 @@ async function _loadNextOpen(){
     });
     return h + "</table></div>";
   }
-  function _spNoteHtml(off) {
+  function _spTablesHtml(sid, rows, names) {
+    var groups = _spGroups(rows);
+    if (groups.length === 1) return _spTableHtml(rows, names);
+    return groups.map(function(g, i) {
+      return '<div class="vt-note"><b>' + _spGroupLabel(sid, g, i) + "</b></div>" + _spTableHtml(g, names);
+    }).join("");
+  }
+  function _spNoteHtml(off, groups) {
     var s = (off.source === "venue" ? "\u30EC\u30FC\u30B9\u5834\u306E\u30B5\u30A4\u30C8\u306E\u5F97\u70B9\u7387\u30E9\u30F3\u30AD\u30F3\u30B0" : "\u516C\u5F0F\u30B5\u30A4\u30C8\u306E\u5F97\u70B9\u7387\u4E00\u89A7") + "\u306E\u5024\u3067\u3059\uFF08\u4E8B\u6545\u306E\u6E1B\u70B9\u3084\u30C9\u30EA\u30FC\u30E0\u6226\u30FB\u9078\u629C\u6226\u306E\u70B9\u304C\u5165\u3063\u3066\u3044\u307E\u3059\uFF09\u3002";
+    if (groups > 1) s += "\u5225\u3005\u306E\u958B\u50AC\u306E\u8868\u306A\u306E\u3067\u3001\u9806\u4F4D\u3068\u5F97\u70B9\u7387\u306F\u8868\u3054\u3068\u3067\u3059\u3002";
     if (typeof off.last_fail === "string") s += "\u6700\u65B0\u306E\u53D6\u5F97\u306B\u5931\u6557\u3057\u305F\u306E\u3067\u3001\u524D\u306B\u53D6\u3063\u305F\u5024\u3067\u3059\u3002";
     return '<div class="vt-note">' + s + "</div>";
   }
@@ -17795,11 +17868,11 @@ async function _loadNextOpen(){
     if (!off) return "";
     var names = _spProgramNames(sid);
     var rows = _spRowsOf(off);
-    var lead = '<span class="vt-lead"><span class="vt-tag">\u5F97\u70B9\u7387</span>' + _spLead(off, names) + "</span>";
+    var lead = '<span class="vt-lead"><span class="vt-tag">\u5F97\u70B9\u7387</span>' + _spLead(off, names, sid) + "</span>";
     if (!rows.length) return '<div class="vt"><div class="vt-head">' + lead + "</div></div>";
     var open = globalThis._spOpen === true;
     var name = typeof STADIUMS !== "undefined" && STADIUMS[parseInt(sid, 10)] || "";
-    return '<div class="vt"><button type="button" class="vt-head" id="spHead" data-action="spToggle" aria-expanded="' + (open ? "true" : "false") + '" aria-controls="spBody">' + lead + '<span class="vt-more" id="spMore">' + (open ? "\u9589\u3058\u308B \u25B4" : "\u304F\u308F\u3057\u304F \u25BE") + '</span></button><div class="vt-body" id="spBody" role="region" aria-label="' + name + '\u306E\u5F97\u70B9\u7387"' + (open ? "" : " hidden") + ">" + _spTableHtml(rows, names) + _spNoteHtml(off) + "</div></div>";
+    return '<div class="vt"><button type="button" class="vt-head" id="spHead" data-action="spToggle" aria-expanded="' + (open ? "true" : "false") + '" aria-controls="spBody">' + lead + '<span class="vt-more" id="spMore">' + (open ? "\u9589\u3058\u308B \u25B4" : "\u304F\u308F\u3057\u304F \u25BE") + '</span></button><div class="vt-body" id="spBody" role="region" aria-label="' + name + '\u306E\u5F97\u70B9\u7387"' + (open ? "" : " hidden") + ">" + _spTablesHtml(sid, rows, names) + _spNoteHtml(off, _spGroups(rows).length) + "</div></div>";
   }
   function _spRefresh() {
     if (typeof document === "undefined") return;
@@ -17836,6 +17909,7 @@ async function _loadNextOpen(){
   globalThis._spToggle = _spToggle;
   globalThis._spLead = _spLead;
   globalThis._spRowsOf = _spRowsOf;
+  globalThis._spGroups = _spGroups;
 })();
 
 /* BUILD:REPORTING_SERIES_POINTS:END */
