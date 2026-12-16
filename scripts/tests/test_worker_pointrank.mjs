@@ -116,8 +116,8 @@ await t('読む: 見出し 2 段・colspan・登録番号が選手名のセル�
   const p = PO.parsePointRank(pageHtml());
   assert.strictEqual(p.ok, true, JSON.stringify(p.diag));
   assert.strictEqual(p.rows.length, 7);
-  assert.deepStrictEqual(p.rows[0], { no: 4677, rank: 1, rate: 8.33, pts: 50, n: 6 });
-  assert.deepStrictEqual(p.rows[6], { no: 3897, rank: 7, rate: -1.4, pts: -7, n: 5 }, '減点でマイナスの得点率も読む');
+  assert.deepStrictEqual(p.rows[0], { no: 4677, name: '片橋 幸貴', rank: 1, rate: 8.33, pts: 50, n: 6 });
+  assert.deepStrictEqual(p.rows[6], { no: 3897, name: '白井 英治', rank: 7, rate: -1.4, pts: -7, n: 5 }, '減点でマイナスの得点率も読む');
   assert.deepStrictEqual(
     [p.diag.tables, p.diag.with_rate, p.diag.rows, p.diag.read],
     [2, 1, 7, 7],
@@ -193,20 +193,20 @@ await t('読む: 公式の実物の形（見出し 2 段で 得点率 が 5 列�
   const p = PO.parsePointRank(officialHtml([gp, series]));
   assert.strictEqual(p.ok, true, JSON.stringify(p.diag));
   assert.strictEqual(p.rows.length, 10);
-  assert.deepStrictEqual(p.rows[0], { no: 4166, rank: 1, rate: 14, pts: 28, n: 2 });
-  assert.deepStrictEqual(p.rows[1], { no: 4939, rank: 1, rate: 14, pts: 14, n: 1 }, '同順位も読む');
-  assert.deepStrictEqual(p.rows[6], { no: 4685, rank: 1, rate: 8.67, pts: 26, n: 3 }, '2 つ目の表も読む');
+  assert.deepStrictEqual(p.rows[0], { no: 4166, name: '名', rank: 1, rate: 14, pts: 28, n: 2 });
+  assert.deepStrictEqual(p.rows[1], { no: 4939, name: '名', rank: 1, rate: 14, pts: 14, n: 1 }, '同順位も読む');
+  assert.deepStrictEqual(p.rows[6], { no: 4685, name: '名', rank: 1, rate: 8.67, pts: 26, n: 3 }, '2 つ目の表も読む');
   assert.deepStrictEqual(
     p.rows[7],
-    { no: 4760, rank: 2, rate: 8, pts: 24, n: 3 },
+    { no: 4760, name: '名', rank: 2, rate: 8, pts: 24, n: 3 },
     '着順が「411」と続けて書かれていても 3 走'
   );
   assert.deepStrictEqual(
     p.rows[8],
-    { no: 4604, rank: 3, rate: 5.33, pts: 16, n: null },
+    { no: 4604, name: '名', rank: 3, rate: 5.33, pts: 16, n: null },
     'F が混じる着順は出走回数を数えない'
   );
-  assert.deepStrictEqual(p.rows[9], { no: 4188, rank: 4, rate: -1, pts: 1, n: 1 }, '減点でマイナスの得点率も読む');
+  assert.deepStrictEqual(p.rows[9], { no: 4188, name: '名', rank: 4, rate: -1, pts: 1, n: 1 }, '減点でマイナスの得点率も読む');
   assert.deepStrictEqual(p.diag.header.slice(0, 8), [
     '順位',
     '登録番号',
@@ -387,9 +387,9 @@ await t(
     assert.strictEqual(j.ok, true, JSON.stringify(j));
     assert.strictEqual(j.source, 'venue');
     assert.strictEqual(j.reason, undefined);
-    assert.deepStrictEqual(j.rows[0], { no: 5073, rank: 1, rate: 11, pts: 11, n: 1 });
-    assert.deepStrictEqual(j.rows[3], { no: 4364, rank: 3, rate: 10, pts: 20, n: 2 }, '同順位');
-    assert.deepStrictEqual(j.rows[6], { no: 4000, rank: 7, rate: -1, pts: 3, n: 2 }, '減点でマイナス');
+    assert.deepStrictEqual(j.rows[0], { no: 5073, name: '上原 健次郎', rank: 1, rate: 11, pts: 11, n: 1 });
+    assert.deepStrictEqual(j.rows[3], { no: 4364, name: '池永 太', rank: 3, rate: 10, pts: 20, n: 2 }, '同順位');
+    assert.deepStrictEqual(j.rows[6], { no: 4000, name: '減点 例', rank: 7, rate: -1, pts: 3, n: 2 }, '減点でマイナス');
     assert.deepStrictEqual(j.diag.official, { reason: 'no_table', title: '得点率一覧' });
     assert.strictEqual(j.diag.venue.url, EDO);
     assert.deepStrictEqual(
@@ -417,7 +417,7 @@ await t(
     assert.strictEqual(j.ok, true, JSON.stringify(j));
     assert.deepStrictEqual([j.source, j.diag.venue.url, j.diag.venue.charset], ['venue', url, 'shift_jis']);
     assert.strictEqual(j.rows.length, 6);
-    assert.deepStrictEqual(j.rows[0], { no: 4100, rank: 1, rate: 9, pts: 18, n: 2 });
+    assert.deepStrictEqual(j.rows[0], { no: 4100, name: '選手 0', rank: 1, rate: 9, pts: 18, n: 2 });
     assert.deepStrictEqual(
       calls.map((c) => c.url),
       [`https://www.boatrace.jp/owpc/pc/race/pointrank?jcd=13&hd=${TODAY}`, url],
@@ -426,15 +426,20 @@ await t(
   }
 );
 await t(
-  '場のサイト: 場所を決めていない場（戸田・蒲郡・大村）は場のサイトに行かず venue_no_page。場のサイトの 403 では boatrace.jp を休まない',
+  '場のサイト: 場所が見つからない場（戸田・蒲郡）は venue_no_page、大村は公式と同じページなので venue_same_as_official。どちらも場のサイトに行かない。場のサイトの 403 では boatrace.jp を休まない',
   async () => {
     page = '<html>表なし</html>';
-    for (const jcd of ['02', '07', '24']) {
+    for (const [jcd, reason] of [
+      ['02', 'venue_no_page'],
+      ['07', 'venue_no_page'],
+      ['24', 'venue_same_as_official'],
+    ]) {
       calls = [];
       const j = await (await get(`?jcd=${jcd}&hd=` + TODAY)).json();
-      assert.deepStrictEqual([j.ok, j.reason, j.diag.venue.url], [false, 'venue_no_page', null], jcd);
+      assert.deepStrictEqual([j.ok, j.reason], [false, reason], jcd);
       assert.strictEqual(calls.length, 1, jcd + ' は boatrace.jp だけ');
     }
+    assert.strictEqual(PO.VENUE_PATH['24'], undefined);
     assert.strictEqual(Object.keys(PO.VENUE_PATH).length, 21);
     for (const k of Object.keys(PO.VENUE_PATH)) assert.ok(PO.VENUE_BASE[k] && PO.VENUE_PATH[k].startsWith('/'), k);
     venue[EDO] = { status: 403 };
@@ -465,6 +470,47 @@ await t(
     assert.strictEqual(plain.status, 503, 'src の無い口は別の edge の置き場で、boatrace.jp を休む');
   }
 );
+
+// ─── 2026-12-16 本番で読んで分かった形 ───────────────────────────
+await t('読む: 見出しが全部 rowspan=2 で 2 段目が無い表（浜名湖）でも 1 位の行を落とさない', () => {
+  let h =
+    '<table><tr><th rowspan="2">順位</th><th rowspan="2">登番</th><th rowspan="2">選手名</th>' +
+    '<th rowspan="2">得点率</th><th rowspan="2">得点</th><th rowspan="2">出走</th></tr>';
+  for (let i = 0; i < 7; i++)
+    h += `<tr><td>${i + 1}</td><td>${4786 + i}</td><td>選手 ${i}</td><td>${(9.63 - i).toFixed(2)}</td><td>${50 - i}</td><td>6</td></tr>`;
+  const p = PO.parsePointRank(h + '</table>');
+  assert.strictEqual(p.ok, true, JSON.stringify(p.diag));
+  assert.strictEqual(p.rows.length, 7);
+  assert.deepStrictEqual(p.rows[0], { no: 4786, name: '選手 0', rank: 1, rate: 9.63, pts: 50, n: 6 });
+});
+await t('読む: 「計」（得点 − 減点）の列があれば、それを得点にする（丸亀）', () => {
+  let h = '<table><tr><th>順位</th><th>登番</th><th>氏名</th><th>得点率</th><th>得点</th><th>減点</th><th>計</th><th>出走回数</th></tr>';
+  for (let i = 0; i < 6; i++)
+    h += `<tr><td>${i + 1}</td><td>${5000 + i}</td><td>名 ${i}</td><td>${8 - i}.00</td><td>${40 - i}</td><td>-5</td><td>${35 - i}</td><td>5</td></tr>`;
+  const p = PO.parsePointRank(h + '</table>');
+  assert.strictEqual(p.ok, true, JSON.stringify(p.diag));
+  assert.deepStrictEqual(p.rows[0], { no: 5000, name: '名 0', rank: 1, rate: 8, pts: 35, n: 5 });
+});
+await t('読む: 見出しだけが表で、選手は表の外に並ぶページ（常滑）は、文字の並びから読む', () => {
+  const head =
+    '<table><tr><th>順位</th><th>級別</th><th>登録番号</th><th>選手名</th><th>支部</th><th>得点率</th><th>得点</th><th>出走回数</th></tr></table>';
+  const people = [
+    '1 A1 3908 重成 一人 香 川 8.25 66 8 ２ ２ １',
+    '2 A1 4024 井口 佳典 三 重 8.00 64 8',
+    '3 A2 4444 桐生 順平 埼 玉 7.50 45 6',
+    '4 B1 5121 定松 勇樹 佐 賀 7.00 42 6',
+    '5 A1 4320 峰 竜太 佐 賀 6.50 39 6',
+    '6 A1 3941 池田 浩二 愛 知 6.00 36 6',
+    '7 B1 4000 減点 例 東 京 -1.00 8 -10 2',
+  ];
+  const html = '<html><body>' + head + people.map((x) => '<div>' + x + '</div>').join('') + '</body></html>';
+  const p = PO.parsePointRank(html);
+  assert.strictEqual(p.ok, true, JSON.stringify(p.diag));
+  assert.strictEqual(p.diag.from_text, true);
+  assert.strictEqual(p.rows.length, 7);
+  assert.deepStrictEqual(p.rows[0], { no: 3908, name: null, rank: 1, rate: 8.25, pts: 66, n: 8 });
+  assert.deepStrictEqual(p.rows[6], { no: 4000, name: null, rank: 7, rate: -1, pts: -2, n: 2 }, '得点 減点 走（得点は減点を引いた値）');
+});
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

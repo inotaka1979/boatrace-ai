@@ -78,9 +78,6 @@ step "Python unit tests (long-term racer / motor aggregates)" \
 # 2026-11-20: 今節成績を選手番号で引ける形に（racedata 取得後の確定結果で埋める）
 step "Python unit tests (series results by racer)" \
      "python3 -m unittest scripts.tests.test_build_series -v"
-# 2026-12-16: 今節の得点率（目安）。番組表と結果から数える（着順点・事故・予選の日・準優の席）
-step "Python unit tests (series points rate)" \
-     "python3 -m unittest scripts.tests.test_build_points -v"
 # 2026-11-20: 開催日タブ（何日目 / 最終日 / 中止）とレース中止の判定
 step "Python unit tests (day labels / race cancelled)" \
      "python3 -m unittest scripts.tests.test_day_labels -v"
@@ -376,7 +373,7 @@ step "Venue traits: generator (course / kimarite / wind effects from 3 years of 
 step "Venue traits: card under the race-list heading (real data file)" \
      "node scripts/tests/test_venue_traits.js"
 
-# 2026-12-16: 開催中の各場の予選得点率（目安）をレース一覧の見出しの下に出す（data/racedata/points.json）
+# 2026-12-16: 開催中の各場の得点率（公式・レース場のサイト。Worker /api/pointrank）をレース一覧の見出しの下に出す
 step "Series points rate: card under the race-list heading" \
      "node scripts/tests/test_series_points.js"
 

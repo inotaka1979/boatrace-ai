@@ -646,15 +646,6 @@ def main() -> int:
     except Exception as e:  # noqa: BLE001
         log.warning("  build_series error: %s (non-fatal)", e)
 
-    # 2026-12-16: 今節の得点率（目安）を、取ってある番組表と結果から数える（data/racedata/points.json）。
-    #   ネットワークは使わず数秒。変わらなければ書かない。補助タスクなので失敗は数えない。
-    try:
-        pts = _run_subprocess("build_points.py", timeout_sec=60)
-        if pts != 0:
-            log.warning("  build_points exit=%d (non-fatal)", pts)
-    except Exception as e:  # noqa: BLE001
-        log.warning("  build_points error: %s (non-fatal)", e)
-
     # 2026-11-26: 選手ごとの出走ログ（data/db/racer_log/NN.json）。前日までの確定結果から作る。
     #   内容が変わらなければ何も書かない。補助タスクなので失敗は数えない。
     #   2026-12-06: 2 日前より前の日は上流の過去日で作る（job の残り時間がある時だけ取りに行く。_build_racer_log）。

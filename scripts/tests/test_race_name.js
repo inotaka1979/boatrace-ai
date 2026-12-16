@@ -117,6 +117,8 @@ function ctxWith(rows, opts) {
   ctx.document.getElementById = (id) => els[id] || (els[id] = fakeEl(id));
   ctx.window.scrollTo = () => {};
   ctx._els = els;
+  // 得点率（Worker から取る公式の値）は scripts/tests/test_series_points.js で見る。ここでは出さない
+  ctx._seriesPointsHtml = () => '';
   return ctx;
 }
 

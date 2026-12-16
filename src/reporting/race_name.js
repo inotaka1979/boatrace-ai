@@ -130,7 +130,7 @@ function _racesHeadTraits(sid) {
   return '';
 }
 
-// 2026-12-16: 見出しの下に入れる「得点率（目安）」（series_points.js。場の特徴と同じ app-rest-detail にあるので、
+// 2026-12-16: 見出しの下に入れる「得点率」（公式。series_points.js。場の特徴と同じ app-rest-detail にあるので、
 //   読み込み前は何も足さない。読み込みは _racesHeadTraits が待ち、届いたら見出しごと書き直す）
 function _racesHeadPoints(sid) {
   var fn = globalThis._seriesPointsHtml;
