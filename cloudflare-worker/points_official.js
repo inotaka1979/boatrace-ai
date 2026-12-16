@@ -264,6 +264,10 @@ export function parsePointRank(html) {
   for (let ti = 0; ti < tables.length; ti++) {
     const tbl = tables[ti];
     const trs = rowsOf(tbl);
+    // 同じ選手を落とすのは同じ表の中だけ。大村の 12/16〜: トライアル1st で敗退した 6 人は、グランプリの表にも
+    //   シリーズの表にも載る（シリーズの表では 1 位など）。表をまたいで落とすと、シリーズの上位が消えていた
+    const tseen = new Set();
+    const trows = [];
     const g = grid(trs);
     let idx = null;
     let width = 0;
@@ -289,8 +293,8 @@ export function parsePointRank(html) {
         [idx.rate, idx.rank, idx.pts, idx.n, idx.order, idx.net].filter((x) => x !== undefined),
       );
       const no = racerNo(texts, skip);
-      if (no === null || rate === null || rate < -50 || rate > 15 || seen.has(no)) continue;
-      seen.add(no);
+      if (no === null || rate === null || rate < -50 || rate > 15 || tseen.has(no)) continue;
+      tseen.add(no);
       const rank = idx.rank !== undefined ? num(texts[idx.rank]) : null;
       // 「計」（得点 − 減点）があればそれを得点にする（丸亀）
       const net = idx.net !== undefined ? num(texts[idx.net]) : null;
@@ -302,17 +306,27 @@ export function parsePointRank(html) {
         const o = String(texts[idx.order] || '').replace(/\s/g, '');
         n = /^[1-6]+$/.test(o) ? o.length : null;
       }
-      if (used[used.length - 1] !== ti) used.push(ti);
-      rows.push({
+      trows.push({
         no,
         name,
         rank: rank !== null && rank >= 1 && rank <= 99 && Math.floor(rank) === rank ? rank : null,
         rate,
         pts: pts !== null && Math.abs(pts) <= 300 ? pts : null,
         n: n !== null && n >= 0 && n <= 30 && Math.floor(n) === n ? n : null,
-        g: used.length - 1,
       });
     }
+    if (!trows.length) continue;
+    // 前の表と同じ選手しかいない表（同じ順位表をもう一度載せたページ）は、別の表として数えない
+    if (trows.every((r) => seen.has(r.no))) {
+      diag.dup_tables = (diag.dup_tables || 0) + 1;
+      continue;
+    }
+    used.push(ti);
+    trows.forEach((r) => {
+      seen.add(r.no);
+      r.g = used.length - 1;
+      rows.push(r);
+    });
   }
   // 1 つのページに別々の開催の表が並ぶ時（大村の 12/16: グランプリとグランプリシリーズ）は、順位も得点率も
   //   表ごとなので、行に表の番号 g（0 から）を残す。表が 1 つなら付けない

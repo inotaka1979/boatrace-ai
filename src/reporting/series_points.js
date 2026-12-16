@@ -122,11 +122,16 @@ function _spGroups(rows) {
 
 // 表の名前: その表の選手が今日走るレース（番組表）と、そのレースの名前（予選・トライアル１ など）
 //   例「11R・12R（トライアル１）」「1R〜10R（予選）」。番組表に無ければ「表 N」
-function _spGroupLabel(sid, grows, i) {
+// 表ごとの見出し。レースは「出る選手がいちばん多い表」に割り当てる（同数なら前の表）。
+// 大村のグランプリ開催のように、同じ選手が両方の表に載る時も、見出しのレースが重ならない
+function _spGroupLabel(sid, groups, i) {
   var st = typeof programData !== 'undefined' && programData ? programData[String(sid)] : null;
-  var mine = {};
-  grows.forEach(function (r) {
-    mine[r.no] = true;
+  var mine = groups.map(function (g) {
+    var m = {};
+    g.forEach(function (r) {
+      m[r.no] = true;
+    });
+    return m;
   });
   var rnos = [];
   var subs = {};
@@ -134,9 +139,18 @@ function _spGroupLabel(sid, grows, i) {
     Object.keys(st).forEach(function (k) {
       var race = st[k];
       var boats = race && Array.isArray(race.boats) ? race.boats : [];
-      var hit = boats.some(function (b) {
-        return b && mine[b.racer_number];
+      var best = -1;
+      var bestN = 0;
+      mine.forEach(function (m, gi) {
+        var c = boats.filter(function (b) {
+          return b && m[b.racer_number];
+        }).length;
+        if (c > bestN) {
+          bestN = c;
+          best = gi;
+        }
       });
+      var hit = best === i;
       var rno = parseInt(k, 10);
       if (!hit || !(rno >= 1 && rno <= 12)) return;
       rnos.push(rno);
@@ -180,7 +194,7 @@ function _spLead(off, names, sid) {
       ? _spTop(rows, names)
       : groups
           .map(function (g, i) {
-            return _spGroupLabel(sid, g, i) + ' ' + _spTop(g, names);
+            return _spGroupLabel(sid, groups, i) + ' ' + _spTop(g, names);
           })
           .join('、');
   return s + (hm ? '（' + hm + ' 時点）' : '');
@@ -217,7 +231,7 @@ function _spTablesHtml(sid, rows, names) {
   if (groups.length === 1) return _spTableHtml(rows, names);
   return groups
     .map(function (g, i) {
-      return '<div class="vt-note"><b>' + _spGroupLabel(sid, g, i) + '</b></div>' + _spTableHtml(g, names);
+      return '<div class="vt-note"><b>' + _spGroupLabel(sid, groups, i) + '</b></div>' + _spTableHtml(g, names);
     })
     .join('');
 }
@@ -226,7 +240,18 @@ function _spNoteHtml(off, groups) {
   var s =
     (off.source === 'venue' ? 'レース場のサイトの得点率ランキング' : '公式サイトの得点率一覧') +
     'の値です（事故の減点やドリーム戦・選抜戦の点が入っています）。';
-  if (groups > 1) s += '別々の開催の表なので、順位と得点率は表ごとです。';
+  if (groups.length > 1) {
+    s += '別々の開催の表なので、順位と得点率は表ごとです。';
+    var seen = {};
+    var both = groups.some(function (g, gi) {
+      return g.some(function (r) {
+        if (seen[r.no] !== undefined && seen[r.no] !== gi) return true;
+        seen[r.no] = gi;
+        return false;
+      });
+    });
+    if (both) s += '同じ選手が両方の表に載っていることがあります（公式の表のとおり）。';
+  }
   if (typeof off.last_fail === 'string') s += '最新の取得に失敗したので、前に取った値です。';
   return '<div class="vt-note">' + s + '</div>';
 }
@@ -257,7 +282,7 @@ function _seriesPointsHtml(sid) {
     (open ? '' : ' hidden') +
     '>' +
     _spTablesHtml(sid, rows, names) +
-    _spNoteHtml(off, _spGroups(rows).length) +
+    _spNoteHtml(off, _spGroups(rows)) +
     '</div></div>'
   );
 }
