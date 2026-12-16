@@ -9872,6 +9872,10 @@
     }
     return "";
   }
+  function _racesHeadPoints(sid) {
+    var fn = globalThis._seriesPointsHtml;
+    return typeof fn === "function" ? fn(sid) : "";
+  }
   function _racesHead(sid) {
     if (typeof document === "undefined") return;
     var el = document.getElementById("racesTitle");
@@ -9881,7 +9885,7 @@
     if (!first) return;
     var name = typeof STADIUMS !== "undefined" && STADIUMS[parseInt(sid, 10)] || "\u5834" + sid;
     var title = _raceTitleOf(first);
-    el.innerHTML = escText(name) + " " + _raceGradeHtml(first) + _raceDayHtml(sid) + (title ? '<div class="rh-title">' + escText(title) + "</div>" : "") + _racesHeadTraits(sid);
+    el.innerHTML = escText(name) + " " + _raceGradeHtml(first) + _raceDayHtml(sid) + (title ? '<div class="rh-title">' + escText(title) + "</div>" : "") + _racesHeadTraits(sid) + _racesHeadPoints(sid);
   }
   function _raceInfoLineHtml(sid, rn) {
     var race = _raceOf(sid, rn);

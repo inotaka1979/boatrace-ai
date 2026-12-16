@@ -29,6 +29,55 @@
 /* BUILD:DISCOVERY_RACER_STATS:END */
 
 
+/* BUILD:DISCOVERY_SERIES_POINTS:START */
+"use strict";
+(() => {
+  // ../src/discovery/series_points_loader.js
+  var SP_URL = "data/racedata/points.json";
+  var SP_TTL_MS = 5 * 6e4;
+  var _spLoad = { loading: false, at: 0 };
+  function _spIsObj(x) {
+    return !!x && typeof x === "object" && !Array.isArray(x);
+  }
+  function _seriesPointsOk(j) {
+    return _spIsObj(j) && typeof j.date === "string" && /^\d{8}$/.test(j.date) && _spIsObj(j.stadiums);
+  }
+  function _seriesPointsFor(sid, today) {
+    var j = globalThis._seriesPoints;
+    if (!_seriesPointsOk(j)) return null;
+    var d = typeof today === "string" ? today : typeof todayStr === "function" ? todayStr() : "";
+    if (j.date !== d) return null;
+    var st = j.stadiums[String(sid)];
+    return _spIsObj(st) && Array.isArray(st.racers) ? st : null;
+  }
+  function _loadSeriesPoints(onLoaded, now) {
+    var t = typeof now === "number" ? now : Date.now();
+    if (_spLoad.loading || typeof fetch !== "function") return false;
+    if (_spLoad.at && t - _spLoad.at < SP_TTL_MS) return false;
+    _spLoad.loading = true;
+    _spLoad.at = t;
+    fetch(SP_URL + "?t=" + t, { cache: "no-cache" }).then(function(r) {
+      return r && r.ok ? r.json() : null;
+    }).then(function(j) {
+      if (!_seriesPointsOk(j)) return;
+      var prev = globalThis._seriesPoints;
+      globalThis._seriesPoints = j;
+      var same = _seriesPointsOk(prev) && prev.date === j.date && prev.updated_at === j.updated_at;
+      if (!same && typeof onLoaded === "function") onLoaded();
+    }).catch(function() {
+    }).then(function() {
+      _spLoad.loading = false;
+    });
+    return true;
+  }
+  globalThis._loadSeriesPoints = _loadSeriesPoints;
+  globalThis._seriesPointsOk = _seriesPointsOk;
+  globalThis._seriesPointsFor = _seriesPointsFor;
+})();
+
+/* BUILD:DISCOVERY_SERIES_POINTS:END */
+
+
 /* BUILD:DISCOVERY_VENUE_TRAITS:START */
 "use strict";
 (() => {
@@ -1252,6 +1301,133 @@
 })();
 
 /* BUILD:REPORTING_RACE_DETAIL_PREDICTION:END */
+
+
+/* BUILD:REPORTING_SERIES_POINTS:START */
+"use strict";
+(() => {
+  // ../src/reporting/series_points.js
+  var SP_CLASSES = ["A1", "A2", "B1", "B2"];
+  function _spNum(x) {
+    return typeof x === "number" && Number.isFinite(x) ? x : null;
+  }
+  function _spInt(x) {
+    var n = _spNum(x);
+    return n !== null && n >= 0 && Math.floor(n) === n ? n : null;
+  }
+  function _spEsc(s) {
+    return typeof s === "string" ? escText(s) : "";
+  }
+  function _spRows(st) {
+    return st.racers.filter(function(r) {
+      return r && typeof r === "object" && _spInt(r.no) !== null && (r.rate === null || _spNum(r.rate) !== null);
+    });
+  }
+  function _spDays(st) {
+    return Array.isArray(st.days) ? st.days.filter(function(d) {
+      return typeof d === "string";
+    }).length : 0;
+  }
+  function _spLead(st) {
+    var rows = _spRows(st);
+    var days = _spDays(st);
+    var parts = [];
+    if (st.phase === "done") parts.push("\u4E88\u9078" + days + "\u65E5\u9593\u306E\u6700\u7D42");
+    else if (days) parts.push("\u4E88\u9078" + days + "\u65E5\u76EE\u307E\u3067" + (st.last === true ? "\uFF08\u4ECA\u65E5\u304C\u4E88\u9078\u306E\u6700\u7D42\u65E5\uFF09" : ""));
+    var top = rows[0];
+    if (top && _spNum(top.rate) !== null && _spInt(top.rank) === 1)
+      parts.push("1\u4F4D " + _spEsc(top.name) + " " + top.rate.toFixed(2));
+    else if (!rows.some(function(r) {
+      return _spInt(r.n) > 0;
+    }))
+      parts.push("\u307E\u3060\u78BA\u5B9A\u3057\u305F\u30EC\u30FC\u30B9\u304C\u3042\u308A\u307E\u305B\u3093");
+    return parts.join("\u30FB");
+  }
+  function _spRowHtml(r, left) {
+    var rank = _spInt(r.rank);
+    var n = _spInt(r.n);
+    var pts = _spInt(r.pts);
+    var rate = _spNum(r.rate);
+    var acc = _spInt(r.acc);
+    var cls = SP_CLASSES.indexOf(r.cls) >= 0 ? r.cls : "";
+    var h = "<tr><td>" + (rank !== null ? rank : "\u2212") + "</td>";
+    h += '<th class="racer-link" role="button" tabindex="0" data-action="openRacer" data-arg-id="' + r.no + '">' + (_spEsc(r.name) || String(r.no)) + (cls ? ' <span class="vt-sub">' + cls + "</span>" : "") + (acc ? ' <span class="vt-up">\u4E8B\u6545' + acc + "</span>" : "") + "</th>";
+    h += "<td>" + (n !== null ? n : "\u2212") + "</td><td>" + (pts !== null ? pts : "\u2212") + "</td>";
+    h += "<td><b>" + (rate !== null ? rate.toFixed(2) : "\u2212") + "</b></td>";
+    if (left) {
+      var l = _spInt(r.left);
+      h += "<td>" + (l ? l : "") + "</td>";
+    }
+    return h + "</tr>";
+  }
+  function _spTableHtml(st) {
+    var rows = _spRows(st);
+    var left = st.phase !== "done" && rows.some(function(r) {
+      return _spInt(r.left) > 0;
+    });
+    var seats = _spInt(st.seats);
+    var h = '<div class="vt-scroll"><table class="vt-t sp-t"><tr><th>\u9806\u4F4D</th><th>\u9078\u624B</th><th>\u8D70</th><th>\u5F97\u70B9</th><th>\u5F97\u70B9\u7387</th>';
+    if (left) h += "<th>\u4ECA\u65E5\u6B8B\u308A</th>";
+    h += "</tr>";
+    var inSeat = function(r) {
+      var k = r ? _spInt(r.rank) : null;
+      return k !== null && k <= seats;
+    };
+    rows.forEach(function(r, i) {
+      var row = _spRowHtml(r, left);
+      if (seats && inSeat(r) && !inSeat(rows[i + 1])) row = row.replace("<tr>", '<tr class="sp-cut">');
+      h += row;
+    });
+    return h + "</table></div>";
+  }
+  function _spNoteHtml(st) {
+    var seats = _spInt(st.seats);
+    var races = _spInt(st.races);
+    var s = "\u81EA\u524D\u306E\u8A08\u7B97\u3067\u3059\uFF08\u7740\u9806\u70B9 1\u774010\u30FB2\u77408\u30FB3\u77406\u30FB4\u77404\u30FB5\u77402\u30FB6\u77401\u3001\u4E8B\u6545\u306F0\u70B9\uFF09\u3002\u516C\u5F0F\u306E\u5F97\u70B9\u7387\u3068\u9055\u3046\u3053\u3068\u304C\u3042\u308A\u307E\u3059\u3002";
+    if (seats) s += "\u7DDA\u306F\u6E96\u512A\u306E" + seats + "\u5E2D\u306E\u76EE\u5B89\u3067\u3059\u3002";
+    if (races !== null) s += "\u6570\u3048\u305F\u30EC\u30FC\u30B9: " + races + "\u3002";
+    return '<div class="vt-note">' + s + "</div>";
+  }
+  function _seriesPointsHtml(sid) {
+    if (typeof globalThis._loadSeriesPoints === "function") globalThis._loadSeriesPoints(_spRefresh);
+    var fn = globalThis._seriesPointsFor;
+    var st = typeof fn === "function" ? fn(sid) : null;
+    if (!st || !_spRows(st).length) return "";
+    var open = globalThis._spOpen === true;
+    var name = typeof STADIUMS !== "undefined" && STADIUMS[parseInt(sid, 10)] || "";
+    return '<div class="vt"><button type="button" class="vt-head" id="spHead" data-action="spToggle" aria-expanded="' + (open ? "true" : "false") + '" aria-controls="spBody"><span class="vt-lead"><span class="vt-tag">\u5F97\u70B9\u7387</span>' + _spLead(st) + '</span><span class="vt-more" id="spMore">' + (open ? "\u9589\u3058\u308B \u25B4" : "\u304F\u308F\u3057\u304F \u25BE") + '</span></button><div class="vt-body" id="spBody" role="region" aria-label="' + name + '\u306E\u5F97\u70B9\u7387"' + (open ? "" : " hidden") + ">" + _spTableHtml(st) + _spNoteHtml(st) + "</div></div>";
+  }
+  function _spRefresh() {
+    if (typeof document === "undefined") return;
+    var page = document.getElementById("pageRaces");
+    if (!page || !page.classList || !page.classList.contains("active")) return;
+    if (typeof currentStadium === "undefined" || currentStadium == null) return;
+    var head = globalThis._racesHead;
+    if (typeof head === "function") head(currentStadium);
+  }
+  function _spToggle() {
+    var open = globalThis._spOpen !== true;
+    globalThis._spOpen = open;
+    if (typeof document === "undefined") return;
+    var body = document.getElementById("spBody");
+    var btn = document.getElementById("spHead");
+    var more = document.getElementById("spMore");
+    if (body) body.hidden = !open;
+    if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (more) more.textContent = open ? "\u9589\u3058\u308B \u25B4" : "\u304F\u308F\u3057\u304F \u25BE";
+  }
+  if (typeof ACTION_HANDLERS === "object" && ACTION_HANDLERS) {
+    ACTION_HANDLERS.spToggle = function() {
+      _spToggle();
+    };
+  }
+  globalThis._seriesPointsHtml = _seriesPointsHtml;
+  globalThis._spRefresh = _spRefresh;
+  globalThis._spToggle = _spToggle;
+  globalThis._spLead = _spLead;
+})();
+
+/* BUILD:REPORTING_SERIES_POINTS:END */
 
 
 /* BUILD:REPORTING_VENUE_TRAITS:START */

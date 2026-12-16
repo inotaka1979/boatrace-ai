@@ -45,6 +45,7 @@ DATA_FILES = [
     "data/orig_exhibition/today.json",
     "data/previews/today.json",
     "data/programs/today.json",
+    "data/racedata/points.json",
     "data/racedata/series.json",
     "data/racedata/today.json",
     "data/results/today.json",

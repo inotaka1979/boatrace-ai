@@ -47,7 +47,7 @@ data/**                        取得したデータ（workflow が commit す�
 - オッズ: Worker `/odds-proxy`（締切前のレースをその都度）と `data/odds/today.json`。
   ほかの Worker の口: `/beforeinfo-proxy` `/result-proxy` `/racer-proxy` `/orig-exhibition-proxy` `/push/*` `/health` `/api/refresh-now`。
 - 同じサイトの `data/` から読むもの: `db/`（racerDB・racer_ext・racer_stats_view・racer_log/・stadiumDB・venue_traits・form）、
-  `racedata/`（今節成績。today・series）、`schedule/`（day_labels・next_open・tomorrow）、tide、orig_exhibition、photos。
+  `racedata/`（今節成績。today・series・points）、`schedule/`（day_labels・next_open・tomorrow）、tide、orig_exhibition、photos。
 - Worker の cron: 5 分毎（JST 8〜22 時）・30 分毎（夜）= データ更新、毎分 = 締切前通知。sentinel は 5 分毎。
 - GitHub Actions: `scrape-all.yml`（`scripts/scrape_all.py`: 結果・展示・オッズ・番組表・今節成績・
   翌日の出走と番組表・アーカイブと集計）ほか（月に 1 回の `build-venue-traits.yml` = 場の特徴）。
@@ -212,7 +212,7 @@ GitHub:
 
 ## 8. 記録の場所
 
-- `docs/history/`（一覧は README.md。語で探す時は `grep -rn "語" docs/history/`）:
+- `docs/history/`（一覧は README.md）:
   - `2026-05.md` 最初の改善・表示速度・iOS で起動しなかった件
   - `2026-06-08.md` リアルタイム更新・結果一覧・コード監査
   - `2026-11-1.md`（11/11〜20）sentinel・取得の軽量化・予測の検証・中止の表示
@@ -225,6 +225,7 @@ GitHub:
   - `2026-12-2.md`（12/4〜6）1 コースが負ける時・穴予想・場の締切の遅れ
   - `2026-12-3.md`（12/6〜）締切の遅れ・唐津のオリジナル展示・日和式の評価
   - `2026-12-4.md`（12/8〜）版の入れ替え・閉じていた間の記録・的中の判定・裏ページ
+  - `2026-12-5.md`（12/16〜）得点率
 - `docs/RUNBOOK.md`: §3.1 E2E / §8 Worker の監視と復旧 / §10 VRT / §11 取得元の拒否・遅延・/racer-proxy / §12 Web Push /
   §13 気象と風向 / §14 展示・払戻が消える / §15 番組表と schedule の遅れ / §16 レース名 / §17 配信元の障害・アカウント制限・予備の置き場 /
   §18 場の特徴 / §19 欠場 / §20 集計 (form) / §21 選手の評価 / §22 版の入れ替え・成績の数

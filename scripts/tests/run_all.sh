@@ -78,6 +78,9 @@ step "Python unit tests (long-term racer / motor aggregates)" \
 # 2026-11-20: 今節成績を選手番号で引ける形に（racedata 取得後の確定結果で埋める）
 step "Python unit tests (series results by racer)" \
      "python3 -m unittest scripts.tests.test_build_series -v"
+# 2026-12-16: 今節の得点率（目安）。番組表と結果から数える（着順点・事故・予選の日・準優の席）
+step "Python unit tests (series points rate)" \
+     "python3 -m unittest scripts.tests.test_build_points -v"
 # 2026-11-20: 開催日タブ（何日目 / 最終日 / 中止）とレース中止の判定
 step "Python unit tests (day labels / race cancelled)" \
      "python3 -m unittest scripts.tests.test_day_labels -v"
@@ -289,7 +292,7 @@ step "Post-deploy check of /racer-proxy (scripts/verify_racer_proxy.sh)" \
 step "Watched races: the result notice fires once per race per day / stars belong to the day they were set" \
      "node scripts/tests/test_watched_notify.js"
 step "Racer tests under other dates (no real-clock dependence)" \
-     "( for w in 2027-01-05T09:00:00+09:00 2027-07-02T23:55:00+09:00 2025-03-01T00:10:00+09:00; do for f in test_racer_fav.js test_racer_page.js test_racer_log.js test_tomorrow.js test_fav_notify.js test_watched_notify.js test_fav_push.js test_push_worker.mjs test_push_crypto.mjs test_preview_weather.mjs test_preview_weather_app.js test_worker_serve_stale.mjs test_worker_payout_carry.mjs test_worker_late_payouts.mjs test_worker_programs_eve.mjs test_worker_close_times.mjs test_stadium_waiting.js test_race_name.js test_origin_guard.js test_venue_traits.js test_wind_score.js test_worker_protocol.js test_absent_boats.js test_absent_worker.mjs test_l2_pretrained.js test_order_model.js test_form_state.js test_form_loader.js test_build_form.mjs test_features_pipeline.js test_race_list_hit.js test_hit_consistency.js test_exacta_hidden.js test_daily_rollup.js test_deadline_lock.js test_learn_once.js test_app_update.js test_settings_model_status.js test_data_sources_freshness.js; do FAKE_NOW=\$w node -r ./scripts/tests/_fake_clock.js scripts/tests/\$f >/dev/null 2>&1 || { echo \"FAIL: \$f at \$w\"; exit 1; }; done; done )"
+     "( for w in 2027-01-05T09:00:00+09:00 2027-07-02T23:55:00+09:00 2025-03-01T00:10:00+09:00; do for f in test_racer_fav.js test_racer_page.js test_racer_log.js test_tomorrow.js test_fav_notify.js test_watched_notify.js test_fav_push.js test_push_worker.mjs test_push_crypto.mjs test_preview_weather.mjs test_preview_weather_app.js test_worker_serve_stale.mjs test_worker_payout_carry.mjs test_worker_late_payouts.mjs test_worker_programs_eve.mjs test_worker_close_times.mjs test_stadium_waiting.js test_race_name.js test_origin_guard.js test_venue_traits.js test_series_points.js test_wind_score.js test_worker_protocol.js test_absent_boats.js test_absent_worker.mjs test_l2_pretrained.js test_order_model.js test_form_state.js test_form_loader.js test_build_form.mjs test_features_pipeline.js test_race_list_hit.js test_hit_consistency.js test_exacta_hidden.js test_daily_rollup.js test_deadline_lock.js test_learn_once.js test_app_update.js test_settings_model_status.js test_data_sources_freshness.js; do FAKE_NOW=\$w node -r ./scripts/tests/_fake_clock.js scripts/tests/\$f >/dev/null 2>&1 || { echo \"FAIL: \$f at \$w\"; exit 1; }; done; done )"
 # 2026-11-25: 意図した見た目の変更の申告（tests/e2e/vrt-baseline-request → VRT の baseline を自動で差し替える）
 step "VRT baseline request (scripts/vrt_request.sh)" \
      "python3 -m unittest scripts.tests.test_vrt_request -v"
@@ -372,6 +375,10 @@ step "Venue traits: generator (course / kimarite / wind effects from 3 years of 
      "python3 -m unittest scripts.tests.test_build_venue_traits"
 step "Venue traits: card under the race-list heading (real data file)" \
      "node scripts/tests/test_venue_traits.js"
+
+# 2026-12-16: 開催中の各場の予選得点率（目安）をレース一覧の見出しの下に出す（data/racedata/points.json）
+step "Series points rate: card under the race-list heading" \
+     "node scripts/tests/test_series_points.js"
 
 # 2026-11-29: 予想の風の採点を、過去 3 年の集計の表に置き換えた / 展示が届く前のレースで 1 号艇に展示の加点が付いていた
 #   - 表の引き方（風の区分・場・コース）、採点（波高・交差項は無い）、理由の文、埋め込みの表と月 1 回のデータの差

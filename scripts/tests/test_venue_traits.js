@@ -728,6 +728,8 @@ t('データがまだ無い時: 見出しはそのまま出て 1 回だけ取り
   let release;
   ctx.fetch = (url, opts) => {
     ctx._fetches.push({ url, opts });
+    // 得点率（data/racedata/points.json）など、ほかの取得は待たせない（release を取り違えない）
+    if (url !== 'data/db/venue_traits.json') return Promise.reject(new Error('other'));
     return new Promise((res) => {
       release = () => res({ ok: true, json: () => Promise.resolve(real()) });
     });
@@ -751,6 +753,8 @@ t('届いた時に別の画面にいたら、見出しを書き直さない（�
   let release;
   ctx.fetch = (url, opts) => {
     ctx._fetches.push({ url, opts });
+    // 得点率（data/racedata/points.json）など、ほかの取得は待たせない（release を取り違えない）
+    if (url !== 'data/db/venue_traits.json') return Promise.reject(new Error('other'));
     return new Promise((res) => {
       release = () => res({ ok: true, json: () => Promise.resolve(real()) });
     });
@@ -772,6 +776,8 @@ t('届くまでに別の場へ移っていたら、今の場の特徴を出す',
   let release;
   ctx.fetch = (url, opts) => {
     ctx._fetches.push({ url, opts });
+    // 得点率（data/racedata/points.json）など、ほかの取得は待たせない（release を取り違えない）
+    if (url !== 'data/db/venue_traits.json') return Promise.reject(new Error('other'));
     return new Promise((res) => {
       release = () => res({ ok: true, json: () => Promise.resolve(real()) });
     });

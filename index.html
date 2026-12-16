@@ -57,8 +57,8 @@
 <!-- PI-fix: critical + rest の両方を preload して起動を確実にする
      （rest 内に renderStats / predictRace / openRace / calcTodayStats 等
       ユーザ操作で即必要な関数があり、lazy load では race condition の温床） -->
-<link rel="preload" href="assets/app-critical.min.js?v=82f70fb8" as="script">
-<link rel="preload" href="assets/app-rest.min.js?v=82f70fb8" as="script">
+<link rel="preload" href="assets/app-critical.min.js?v=df5ecb2e" as="script">
+<link rel="preload" href="assets/app-rest.min.js?v=df5ecb2e" as="script">
 <!-- PG-8: critical data fetch を preload で先行（HTML parse と並列化） -->
 <link rel="preload" href="https://boatraceopenapi.github.io/programs/v2/today.json" as="fetch" crossorigin>
 <link rel="preload" href="https://boatraceopenapi.github.io/previews/v2/today.json" as="fetch" crossorigin>
@@ -302,6 +302,10 @@ table.lg td{white-space:nowrap}table.lg .lg-v{text-align:left}table.lg .pl{margi
 .vt-nat th,.vt-nat td,.vt-t td.vt-natc{color:var(--text-dim)}
 .vt-up{color:#C62828}
 .vt-dn{color:#1565C0}
+/* 2026-12-16: 得点率（目安。場の特徴の下。series_points.js）。表は場の特徴と同じ見た目、準優の席の目安の下に線 */
+.sp-t td:first-child{text-align:center}
+.sp-t th:nth-child(2){text-align:left}
+.sp-t tr.sp-cut td,.sp-t tr.sp-cut th{border-bottom:2px solid var(--accent)}
 #detailRaceInfo{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:-2px 0 8px;font-size:12px;line-height:18px;color:var(--text-sub)}
 #detailRaceInfo:empty{display:none}
 #detailRaceInfo .rh-day{margin-left:0}
@@ -983,9 +987,9 @@ button.action-btn:active{background:#F0F0F0}
      旧 lazy 方式は code split 境界で race condition を起こし、ユーザ操作で
      ReferenceError が頻発するため撤廃。?v=N は HTTP cache bypass の
      cache-bust（SW は normalizeRequest で query を剥がす）。 -->
-<script src="assets/app-critical.min.js?v=82f70fb8" defer></script>
-<script src="assets/app-rest.min.js?v=82f70fb8" defer></script>
+<script src="assets/app-critical.min.js?v=df5ecb2e" defer></script>
+<script src="assets/app-rest.min.js?v=df5ecb2e" defer></script>
 <!-- 2026-12-08: 新しい版を公開した後、前の版の JS が動いていたら 1 回だけ読み直す見張り役（assets/app-guard.min.js） -->
-<script src="assets/app-guard.min.js?v=82f70fb8" defer></script>
+<script src="assets/app-guard.min.js?v=df5ecb2e" defer></script>
 </body>
 </html>
