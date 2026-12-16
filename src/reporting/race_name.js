@@ -130,7 +130,14 @@ function _racesHeadTraits(sid) {
   return '';
 }
 
-// レース一覧の見出し（#racesTitle）: 場名・グレード・何日目 + 開催名 + 場の特徴
+// 2026-12-16: 見出しの下に入れる「得点率（目安）」（series_points.js。場の特徴と同じ app-rest-detail にあるので、
+//   読み込み前は何も足さない。読み込みは _racesHeadTraits が待ち、届いたら見出しごと書き直す）
+function _racesHeadPoints(sid) {
+  var fn = globalThis._seriesPointsHtml;
+  return typeof fn === 'function' ? fn(sid) : '';
+}
+
+// レース一覧の見出し（#racesTitle）: 場名・グレード・何日目 + 開催名 + 場の特徴 + 得点率
 function _racesHead(sid) {
   if (typeof document === 'undefined') return;
   var el = document.getElementById('racesTitle');
@@ -147,7 +154,8 @@ function _racesHead(sid) {
     _raceGradeHtml(first) +
     _raceDayHtml(sid) +
     (title ? '<div class="rh-title">' + escText(title) + '</div>' : '') +
-    _racesHeadTraits(sid);
+    _racesHeadTraits(sid) +
+    _racesHeadPoints(sid);
 }
 
 // レース詳細の見出しの下の 1 行: レース名・距離・グレード・何日目・開催名（何も分からなければ ''）

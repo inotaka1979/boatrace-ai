@@ -281,6 +281,9 @@ REST_ONLY_BUILD_MARKERS = {
     # 2026-11-29: 場の特徴（取得と表示）。レース一覧の見出し（rest の race_name.js）から typeof guard で呼ぶ。
     'DISCOVERY_VENUE_TRAITS',
     'REPORTING_VENUE_TRAITS',
+    # 2026-12-16: 得点率（目安。取得と表示）。場の特徴と同じく、見出しから typeof guard で呼ぶ。
+    'DISCOVERY_SERIES_POINTS',
+    'REPORTING_SERIES_POINTS',
     'REPORTING_RACE_DETAIL_PREDICTION',
     'REPORTING_RACE_DETAIL_BETS',
     # 2026-12-15: 裏ページで選んだ買い方（レース詳細の買い目の下・履歴の lab_bets）。予想を履歴に残す時にも呼ぶので
@@ -327,6 +330,8 @@ REST_DETAIL_BUILD_MARKERS = {
     'DISCOVERY_RACER_STATS',             # 2026-11-20: 出走表の長期集計 (data/db/racer_stats_view.json) の取得
     'DISCOVERY_VENUE_TRAITS',            # 2026-11-29: 場の特徴 (data/db/venue_traits.json) の取得
     'REPORTING_VENUE_TRAITS',            # 2026-11-29: 場の特徴の表示（レース一覧の見出しの下）
+    'DISCOVERY_SERIES_POINTS',           # 2026-12-16: 得点率（目安。data/racedata/points.json）の取得
+    'REPORTING_SERIES_POINTS',           # 2026-12-16: 得点率（目安）の表示（場の特徴の下）
     'REPORTING_RACE_DETAIL_PREDICTION',  # 番組予想 + 直前予想
     'REPORTING_RACE_DETAIL_BETS',        # 買い目 + 穴予想
 }

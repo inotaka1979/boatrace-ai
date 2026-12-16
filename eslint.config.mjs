@@ -189,6 +189,8 @@ export default [
       'src/discovery/origin_health.js',
       'src/discovery/venue_traits_loader.js',
       'src/reporting/venue_traits.js',
+      'src/discovery/series_points_loader.js',
+      'src/reporting/series_points.js',
       'src/reporting/lab_picks.js', // 2026-12-15: 裏ページで選んだ買い方（買い目の確率・オッズの鮮度・escText を app.js から借りる）
     ],
     languageOptions: {

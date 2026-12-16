@@ -158,6 +158,8 @@ async function main() {
     { marker: 'DISCOVERY_RACER_STATS', src: 'discovery/racer_stats_loader.js' }, // 2026-11-20: 長期集計の取得 (rest-detail)
     { marker: 'DISCOVERY_VENUE_TRAITS', src: 'discovery/venue_traits_loader.js' }, // 2026-11-29: 場の特徴の取得 (rest-detail)
     { marker: 'REPORTING_VENUE_TRAITS', src: 'reporting/venue_traits.js' }, // 2026-11-29: 場の特徴の表示 (rest-detail)
+    { marker: 'DISCOVERY_SERIES_POINTS', src: 'discovery/series_points_loader.js' }, // 2026-12-16: 得点率（目安）の取得 (rest-detail)
+    { marker: 'REPORTING_SERIES_POINTS', src: 'reporting/series_points.js' }, // 2026-12-16: 得点率（目安）の表示 (rest-detail)
     { marker: 'REPORTING_RACE_DETAIL_BOATS', src: 'reporting/race_detail_boats.js' },           // Phase 2 完遂続編 (boats card)
     { marker: 'REPORTING_RACE_DETAIL_PREDICTION', src: 'reporting/race_detail_prediction.js' }, // Phase 2 完遂続編 (番組 + 直前予想)
     { marker: 'REPORTING_RACE_DETAIL_BETS', src: 'reporting/race_detail_bets.js' },             // Phase 2 完遂続編 (買い目 + 穴予想)
