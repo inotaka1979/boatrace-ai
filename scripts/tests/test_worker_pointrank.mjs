@@ -236,6 +236,42 @@ await t('読む: 公式の実物の形（見出し 2 段で 得点率 が 5 列�
     '大村の 12/16（グランプリとシリーズ）: 表ごとに分ける'
   );
 });
+await t('読む: 同じ選手が両方の表に載る時（大村 12/17）は両方に残す。同じ選手だけの表は数えない', () => {
+  const gp = [
+    [1, 4166, '14.00', '1 1', 28, 0],
+    [2, 4418, '10.00', '2 5', 20, 0],
+    [3, 4238, '9.50', '3 4', 19, 0],
+    [4, 4445, '9.00', '4 3', 18, 0],
+  ];
+  const series = [
+    [1, 4418, '10.00', '2 5', 20, 0],
+    [2, 4685, '8.67', '2 21', 26, 0],
+    [3, 4760, '8.00', '411', 24, 0],
+    [4, 4604, '7.00', '3 3', 14, 0],
+  ];
+  const p = PO.parsePointRank(officialHtml([gp, series]));
+  assert.strictEqual(p.ok, true, JSON.stringify(p.diag));
+  assert.deepStrictEqual(
+    p.rows.map((r) => [r.no, r.rank, r.g]),
+    [
+      [4166, 1, 0],
+      [4418, 2, 0],
+      [4238, 3, 0],
+      [4445, 4, 0],
+      [4418, 1, 1],
+      [4685, 2, 1],
+      [4760, 3, 1],
+      [4604, 4, 1],
+    ],
+    'シリーズの 1 位 4418 も残る'
+  );
+  assert.deepStrictEqual([p.diag.rows, p.diag.read, p.diag.groups], [8, 8, 2]);
+  const dup = PO.parsePointRank(officialHtml([gp.concat(series.slice(1)), gp]));
+  assert.strictEqual(dup.rows.length, 7, '同じ選手だけの表をもう一度載せたページは 1 つ分');
+  assert.strictEqual(dup.diag.groups, 1);
+  assert.strictEqual(dup.diag.dup_tables, 1);
+  assert.ok(dup.rows.every((r) => r.g === undefined));
+});
 await t('升目: 本文の行の rowspan も下の行へ広げる（同順位を 1 つのセルにまとめた表）', () => {
   let h = '<table><tr><th>順位</th><th>登録番号</th><th>得点率</th></tr>';
   h += '<tr><td rowspan="2">1</td><td>5001</td><td>9.00</td></tr><tr><td>5002</td><td>9.00</td></tr>';

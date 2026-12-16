@@ -264,7 +264,34 @@ t('表が 2 つ（大村）: 表ごとに分け、名前は今日走るレース
   assert.ok(!gp.includes('data-arg-id="5000"'), 'シリーズの選手は混ざらない');
   assert.strictEqual((html.slice(b).match(/<tr><td>/g) || []).length, 30);
   assert.ok(html.includes('別々の開催の表なので、順位と得点率は表ごとです。'));
+  assert.ok(!html.includes('同じ選手が両方'), '重なりが無ければ出さない');
   assert.ok(html.includes('>選手4101</th>'), '名前は番組表から');
+});
+t('同じ選手が両方の表に載る（大村 12/17: トライアル1st 敗退の選手がシリーズにも）: 両方に出し、見出しのレースは重ならない', async () => {
+  const ctx = omuraCtx();
+  const off0 = ctx.programData;
+  // 3R と 10R にグランプリの選手 4101・4102 が 1 人ずつ混じる
+  off0[24][3].boats[0].racer_number = 4101;
+  off0[24][10].boats[0].racer_number = 4102;
+  const rows = [];
+  for (let i = 0; i < 12; i++) rows.push({ no: 4101 + i, rank: i + 1, rate: 14 - i * 0.5, pts: 28 - i, n: 2, g: 0 });
+  rows.push({ no: 4101, rank: 1, rate: 10, pts: 20, n: 2, g: 1 });
+  rows.push({ no: 4102, rank: 2, rate: 9.5, pts: 19, n: 2, g: 1 });
+  for (let i = 0; i < 28; i++) rows.push({ no: 5000 + i, rank: i + 3, rate: 9 - i * 0.2, pts: 18 - i, n: 2, g: 1 });
+  stubFetch(ctx, () => ({ body: { ok: true, source: 'official', rows, fetched_at: '2026-12-16T12:36:00Z' } }));
+  await loaded(ctx, '24');
+  const off = ctx._seriesOfficialFor('24');
+  assert.strictEqual(
+    ctx._spLead(off, {}, '24'),
+    '11R・12R（トライアル１） 1位 4101 14.00、1R〜10R（予選） 1位 4101 10.00（21:36 時点）',
+    '3R・10R はシリーズの選手が多いのでシリーズの表のレース'
+  );
+  const html = openHtml(ctx, '24');
+  const b = html.indexOf('<div class="vt-note"><b>1R〜10R（予選）</b></div>');
+  assert.ok(b > 0, html.slice(0, 400));
+  assert.strictEqual((html.slice(b).match(/<tr><td>/g) || []).length, 30, 'シリーズの表は 30 人（2 人はグランプリにも）');
+  assert.ok(html.slice(b).includes('data-arg-id="4101"'));
+  assert.ok(html.includes('同じ選手が両方の表に載っていることがあります'));
 });
 t('表が 2 つでも、番組表に選手がいない表は「表 N」。表が 1 つ（g が無い）なら今までどおり', async () => {
   const ctx = omuraCtx();
