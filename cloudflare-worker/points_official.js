@@ -449,6 +449,9 @@ async function getPage(pageUrl, opt) {
 
 const NO_DATA = /(ただいま|現在)?データ(は|が)(ございません|ありません)/;
 
+// boatrace.jp に断られた・つながらなかった理由（場のサイトから取り直す）
+const REFUSED = new Set(['http_403', 'http_429', 'blocked', 'fetch_error']);
+
 // 場のサイトの得点率のページを読む → { ok, reason, rows, diag }（diag.venue に読んだ所）
 export async function readVenue(jcd, opt, hd) {
   const base = VENUE_BASE[jcd];
@@ -512,10 +515,6 @@ export async function handlePointRank(url, ctx, cors) {
       /* cache miss と同じ扱い */
     }
   }
-  if (!src && now < _blockedUntil) {
-    const wait = Math.max(1, Math.ceil((_blockedUntil - now) / 1000));
-    return json({ ok: false, reason: 'blocked' }, 503, { ...noStore, 'retry-after': String(wait) });
-  }
   if (!allowed(now)) return json({ ok: false, reason: 'busy' }, 429, { ...noStore, 'retry-after': '60' });
 
   const job = (async () => {
@@ -529,7 +528,10 @@ export async function handlePointRank(url, ctx, cors) {
     };
     const t0 = Date.now();
     let out;
-    if (!src) {
+    // 403 / 429 の後の 10 分は boatrace.jp に行かない（場のサイトがある場は、そちらを読む）
+    if (!src && Date.now() < _blockedUntil) {
+      out = { ok: false, reason: 'blocked', rows: [], diag: {} };
+    } else if (!src) {
       try {
         const res = await fetch(`https://www.boatrace.jp/owpc/pc/race/pointrank?jcd=${jcd}&hd=${hd}`, opt());
         const ms = Date.now() - t0;
@@ -546,12 +548,24 @@ export async function handlePointRank(url, ctx, cors) {
       }
       if (out.ok) out.source = 'official';
     }
-    // 一般戦など boatrace.jp に表が無い時（または &src=venue）は、その場のサイトの得点率のページを読む
-    if (src === 'venue' || (out && out.reason === 'no_table')) {
+    // 一般戦など boatrace.jp に表が無い時（または &src=venue）は、その場のサイトの得点率のページを読む。
+    // boatrace.jp に断られた時・つながらなかった時も、場のサイトから取り直す（2026-12-17、利用者の指示）
+    const refused = !!out && REFUSED.has(out.reason);
+    if (src === 'venue' || (out && out.reason === 'no_table') || refused) {
       const official = out ? { reason: out.reason, title: out.diag && out.diag.title } : null;
-      out = await readVenue(jcd, opt, hd);
-      if (official) out.diag.official = official;
-      if (out.ok) out.source = 'venue';
+      const v = await readVenue(jcd, opt, hd);
+      if (official) v.diag.official = official;
+      if (v.ok) {
+        out = v;
+        out.source = 'venue';
+        if (refused) out.official_refused = official.reason;
+      } else if (refused) {
+        // 場のサイトも読めない時は、公式に断られた理由のまま返す（場のサイトの理由は diag に）
+        out.diag.venue = v.diag && v.diag.venue;
+        out.diag.venue_reason = v.reason;
+      } else {
+        out = v;
+      }
     }
     if (!out.ok) delete out.rows;
     if (out.ok) delete out.reason;
