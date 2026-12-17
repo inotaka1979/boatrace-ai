@@ -239,8 +239,13 @@ function _spTablesHtml(sid, rows, names) {
 
 function _spNoteHtml(off, groups) {
   var s =
-    (off.source === 'venue' ? 'レース場のサイトの得点率ランキング' : '公式サイトの得点率一覧') +
-    'の値です（事故の減点やドリーム戦・選抜戦の点が入っています）。';
+    (off.source === 'venue'
+      ? (off.official_refused === 'fetch_error'
+          ? '公式サイトにつながらなかったので、'
+          : typeof off.official_refused === 'string'
+            ? '公式サイトに断られたので、'
+            : '') + 'レース場のサイトの得点率ランキング'
+      : '公式サイトの得点率一覧') + 'の値です（事故の減点やドリーム戦・選抜戦の点が入っています）。';
   if (groups.length > 1) {
     s += '別々の開催の表なので、順位と得点率は表ごとです。';
     var seen = {};

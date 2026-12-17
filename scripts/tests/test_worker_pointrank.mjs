@@ -376,16 +376,29 @@ await t('口: 読めない時は ok:false と理由（行は付けない）。ed
   page = pageHtml();
   assert.strictEqual((await (await get('?jcd=08&hd=' + TODAY)).json()).ok, true, '500 では休まない');
 });
-await t('口: 403 の後は 10 分、公式に行かず 503（blocked）を返す', async () => {
+await t('口: 403 の後は 10 分、公式に行かない（blocked）。場のサイトがあればそこを読む', async () => {
   page = { status: 403 };
   const j = await (await get('?jcd=03&hd=' + TODAY)).json();
   assert.strictEqual(j.reason, 'http_403');
+  assert.strictEqual(j.diag.venue_reason, 'venue_http_404', '江戸川のサイトも読めない（この試験では 404）');
   page = pageHtml();
+  calls = [];
   const r = await get('?jcd=04&hd=' + TODAY);
-  assert.strictEqual(r.status, 503);
-  assert.strictEqual((await r.json()).reason, 'blocked');
-  assert.ok(Number(r.headers.get('retry-after')) > 500);
-  assert.strictEqual(calls.length, 1);
+  const j2 = await r.json();
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual([j2.ok, j2.reason, j2.diag.venue_reason], [false, 'blocked', 'venue_http_404']);
+  assert.ok(
+    calls.every((c) => !c.url.includes('boatrace.jp')),
+    'boatrace.jp には行かない'
+  );
+  calls = [];
+  const j3 = await (await get('?jcd=24&hd=' + TODAY)).json();
+  assert.deepStrictEqual(
+    [j3.reason, j3.diag.venue_reason],
+    ['blocked', 'venue_same_as_official'],
+    '大村は場のサイトも無い'
+  );
+  assert.strictEqual(calls.length, 0);
 });
 await t('口: 1 分に 20 回まで（21 回目は 429 busy で公式に行かない）', async () => {
   page = pageHtml();
@@ -526,22 +539,25 @@ function gamagoriHtml() {
   for (const r of rows) h += '<tr>' + r.map((c) => `<td>${c}</td>`).join('') + '</tr>';
   return h + '</table></body></html>';
 }
-await t('場のサイト: 蒲郡はその日のファイルを読む。レース前の「ただいまデータはございません」は venue_no_data', async () => {
-  page = '<html>表なし</html>';
-  const url = `https://www.gamagori-kyotei.com/asp/gamagori/kyogi/kyogihtml/tokuten_yosen/tokuten_yosen${TODAY}07.htm`;
-  venue[url] =
-    '<html><head><title>予選得点率ランキング</title></head><body><h1>予選得点率ランキング</h1><p>ただいまデータはございません</p></body></html>';
-  const j = await (await get('?jcd=07&hd=' + TODAY + '&src=venue')).json();
-  assert.deepStrictEqual([j.ok, j.reason, j.diag.venue.url], [false, 'venue_no_data', url]);
-  venue[url] = gamagoriHtml();
-  const j2 = await (await get('?jcd=07&hd=' + TODAY)).json();
-  assert.strictEqual(j2.ok, true, JSON.stringify(j2));
-  assert.strictEqual(j2.source, 'venue');
-  assert.strictEqual(j2.rows.length, 6);
-  assert.deepStrictEqual(j2.rows[0], { no: 3590, name: '濱野谷 憲吾', rank: 1, rate: 9.4, pts: 47, n: 5 });
-  assert.deepStrictEqual(j2.rows[5], { no: 4000, name: '減点 例', rank: 6, rate: 5, pts: 20, n: 4 }, '減点の後の計');
-  assert.strictEqual(PO.VENUE_PATH['07'](TODAY), url.replace('https://www.gamagori-kyotei.com', ''));
-});
+await t(
+  '場のサイト: 蒲郡はその日のファイルを読む。レース前の「ただいまデータはございません」は venue_no_data',
+  async () => {
+    page = '<html>表なし</html>';
+    const url = `https://www.gamagori-kyotei.com/asp/gamagori/kyogi/kyogihtml/tokuten_yosen/tokuten_yosen${TODAY}07.htm`;
+    venue[url] =
+      '<html><head><title>予選得点率ランキング</title></head><body><h1>予選得点率ランキング</h1><p>ただいまデータはございません</p></body></html>';
+    const j = await (await get('?jcd=07&hd=' + TODAY + '&src=venue')).json();
+    assert.deepStrictEqual([j.ok, j.reason, j.diag.venue.url], [false, 'venue_no_data', url]);
+    venue[url] = gamagoriHtml();
+    const j2 = await (await get('?jcd=07&hd=' + TODAY)).json();
+    assert.strictEqual(j2.ok, true, JSON.stringify(j2));
+    assert.strictEqual(j2.source, 'venue');
+    assert.strictEqual(j2.rows.length, 6);
+    assert.deepStrictEqual(j2.rows[0], { no: 3590, name: '濱野谷 憲吾', rank: 1, rate: 9.4, pts: 47, n: 5 });
+    assert.deepStrictEqual(j2.rows[5], { no: 4000, name: '減点 例', rank: 6, rate: 5, pts: 20, n: 4 }, '減点の後の計');
+    assert.strictEqual(PO.VENUE_PATH['07'](TODAY), url.replace('https://www.gamagori-kyotei.com', ''));
+  }
+);
 await t(
   '場のサイト: &src=venue は boatrace.jp に行かず場のサイトだけ。boatrace.jp が 403 で休んでいる間も読める',
   async () => {
@@ -557,12 +573,46 @@ await t(
       calls.map((c) => c.url),
       [EDO]
     );
-    const plain = await get('?jcd=03&hd=' + TODAY);
-    assert.strictEqual(plain.status, 503, 'src の無い口は別の edge の置き場で、boatrace.jp を休む');
+    calls = [];
+    const plain = await (await get('?jcd=03&hd=' + TODAY)).json();
+    assert.deepStrictEqual(
+      [plain.ok, plain.official_refused],
+      [true, 'blocked'],
+      'src の無い口は boatrace.jp を休み、場のサイトを読む'
+    );
+    assert.deepStrictEqual(
+      calls.map((c) => c.url),
+      [EDO]
+    );
   }
 );
 
 // ─── 2026-12-16 本番で読んで分かった形 ───────────────────────────
+await t(
+  '場のサイト: boatrace.jp に断られた（403）・つながらない時は、場のサイトから取り直す（official_refused）',
+  async () => {
+    page = { status: 403 };
+    venue[EDO] = edogawaHtml();
+    const j = await (await get('?jcd=03&hd=' + TODAY)).json();
+    assert.deepStrictEqual([j.ok, j.source, j.official_refused], [true, 'venue', 'http_403'], JSON.stringify(j));
+    assert.strictEqual(j.reason, undefined);
+    assert.strictEqual(j.rows.length, 7);
+    assert.deepStrictEqual(j.diag.official, { reason: 'http_403' });
+    assert.deepStrictEqual(
+      calls.map((c) => c.url),
+      [`https://www.boatrace.jp/owpc/pc/race/pointrank?jcd=03&hd=${TODAY}`, EDO]
+    );
+    PO._resetPointRankState();
+    store.clear();
+    page = new Error('timeout');
+    const j2 = await (await get('?jcd=03&hd=' + TODAY)).json();
+    assert.deepStrictEqual(
+      [j2.ok, j2.official_refused],
+      [true, 'fetch_error'],
+      'つながらない時も ' + JSON.stringify(j2)
+    );
+  }
+);
 await t('読む: 見出しが全部 rowspan=2 で 2 段目が無い表（浜名湖）でも 1 位の行を落とさない', () => {
   let h =
     '<table><tr><th rowspan="2">順位</th><th rowspan="2">登番</th><th rowspan="2">選手名</th>' +
