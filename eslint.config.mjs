@@ -183,6 +183,7 @@ export default [
       'src/reporting/race_detail_boats.js',
       'src/reporting/race_detail_prediction.js',
       'src/reporting/race_detail_bets.js',
+      'src/reporting/race_detail_reason.js', // 2026-12-17: 予想の根拠（重み l2weights・FEATURE_PIPELINE を app.js から借りる）
       'src/reporting/stadium_results.js',
       'src/reporting/stadium_day.js',
       'src/reporting/race_name.js',

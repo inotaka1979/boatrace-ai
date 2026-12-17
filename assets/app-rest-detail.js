@@ -213,6 +213,7 @@
     var preview = previewData && previewData[sid] && previewData[sid][rn] ? previewData[sid][rn] : null;
     var result = resultData && resultData[sid] && resultData[sid][rn] ? resultData[sid][rn] : null;
     var pred = predictRace(sid, parseInt(rn));
+    var livePred = pred;
     var _lockedPred = false;
     if (result && result.isFinished) {
       if (pred && typeof savePrediction === "function") savePrediction(todayStr(), sid, rn, pred, result);
@@ -430,6 +431,7 @@
       race,
       pred,
       lockedPred: _lockedPred,
+      livePred,
       preview,
       result,
       popularity,
@@ -516,77 +518,21 @@
     var lockedPred = !!ctx.lockedPred;
     var activePred = (hasRealPreview || lockedPred) && pred ? pred : null;
     var activePredLabel = lockedPred ? "\u7DE0\u5207\u306E\u6642\u70B9\u306E\u4E88\u60F3" : hasRealPreview ? "\u76F4\u524D\u4E88\u60F3" : "\u756A\u7D44\u4E88\u60F3";
-    function _emptyBetsNote(list, settingVal, def) {
-      if (list && list.length) return "";
-      var msg = _parseBetCount(settingVal, def) === 0 ? "0\u70B9\uFF08\u8CB7\u308F\u306A\u3044\u8A2D\u5B9A\uFF09" : "\u8A72\u5F53\u306A\u3057";
-      return '<span class="fs-9 c-dim">' + msg + "</span>";
-    }
     if (activePred || progPred) {
       predHtml += '<div style="background:var(--card-bg);border:2px solid var(--accent);border-radius:10px;padding:12px;margin:8px 0">';
-      predHtml += '<div style="font-weight:700;font-size:14px;color:var(--accent);margin-bottom:8px">\u63A8\u5968\u8CB7\u3044\u76EE <span style="font-size:11px;color:var(--text-dim);font-weight:400">\u2605' + activePredLabel + "\u30D9\u30FC\u30B9</span></div>";
-      predHtml += '<div style="font-size:12px;color:var(--text-dim);margin-bottom:6px">\u904E\u53BB 2 \u5E74\u306E\u691C\u8A3C: \u4E09\u9023\u5358 \u78BA\u7387\u9806 10 \u70B9\u306E\u7684\u4E2D\u7387 53%\u30FB\u56DE\u53CE\u7387 <b style="color:var(--danger)">81%</b>\uFF08\u5358\u52DD 1 \u53F7\u8247\u30D9\u30BF\u8CB7\u3044 90%\uFF09\u3002\u9577\u671F\u7684\u306B\u306F\u640D\u5931\u306B\u306A\u308B\u524D\u63D0\u3067\u3001\u53C2\u8003\u60C5\u5831\u3068\u3057\u3066\u304A\u4F7F\u3044\u304F\u3060\u3055\u3044\u3002</div>';
-      if (raceOdds && typeof _raceOddsAgeMin === "function") {
-        var _oa = _raceOddsAgeMin(raceOdds);
-        if (_oa != null) {
-          var _stale = _oa > ODDS_STALE_EV_MIN;
-          predHtml += '<div style="font-size:12px;margin-bottom:6px;color:' + (_stale ? "var(--danger)" : "var(--text-dim)") + '">\u30AA\u30C3\u30BA: ' + _oa + " \u5206\u524D\u306B\u53D6\u5F97" + (_stale ? " \u26A0 \u53E4\u3044\u30AA\u30C3\u30BA\u306E EV \u306F\u904E\u5927\u306B\u51FA\u307E\u3059\uFF08\u7DE0\u5207\u76F4\u524D\u306F\u4EBA\u6C17\u306E\u7D44\u307B\u3069\u4E0B\u304C\u308B\uFF09" : "") + "</div>";
-        }
-      }
-      if (activePred && activePred.evSkippedStale) {
-        predHtml += '<div style="font-size:12px;margin-bottom:6px;color:var(--danger)">EV \u30E2\u30FC\u30C9: \u30AA\u30C3\u30BA\u304C ' + ODDS_STALE_EV_MIN + " \u5206\u3088\u308A\u53E4\u3044\u305F\u3081\u78BA\u7387\u9806\u3067\u9078\u3093\u3067\u3044\u307E\u3059</div>";
-      }
-      if (activePred && activePred.trifecta) {
-        predHtml += '<div class="bet-label">3\u9023\u5358\u63A8\u5968 <span class="bet-method">[' + escText(activePred.methodLabel || "") + ']</span></div><div class="bet-combos">';
-        activePred.trifecta.forEach(function(t) {
-          var liveOdds = raceOdds && raceOdds.trifecta ? raceOdds.trifecta[t.combo] : null;
-          var odds3 = liveOdds != null ? liveOdds : t.odds != null ? t.odds : null;
-          var _hasP = Number.isFinite(t.prob);
-          var ev3 = odds3 != null && _hasP ? calcEV(t.prob, odds3) : t.ev != null ? t.ev : null;
-          var evHtml = evBadge(ev3);
-          if (activePred.evApplied && ev3 != null && ev3 < 1) {
-            evHtml += '<span style="font-size:11px;color:var(--danger);font-weight:700;margin-left:4px">\u5999\u5473\u6D88\u5931</span>';
-          }
-          var oddsStr = odds3 != null ? '<span class="odds-val"> ' + Number(odds3).toFixed(1) + "\u500D</span>" : "";
-          var stakeStr = t.stakeYen && !t.stakeSuppressed ? '<span style="font-size:11px;color:var(--accent);font-weight:700;margin-left:4px">\xA5' + t.stakeYen.toLocaleString() + "</span>" : "";
-          predHtml += '<span class="bet-chip">' + t.combo + (_hasP ? ' <span class="fs-9 c-dim">' + (t.prob * 100).toFixed(1) + "%</span>" : "") + oddsStr + evHtml + stakeStr + "</span>";
+      if (typeof _renderRaceReason === "function")
+        predHtml += _renderRaceReason({
+          pred: activePred || progPred,
+          livePred: activePred ? lockedPred ? ctx.livePred || null : activePred : progPred,
+          race: ctx.race,
+          preview: activePred ? ctx.preview || null : null,
+          label: activePred ? activePredLabel : "\u756A\u7D44\u4E88\u60F3"
         });
-        predHtml += _emptyBetsNote(activePred.trifecta, settings.betCount3, 10);
-        predHtml += "</div>";
-        var _stakeShown = activePred.trifecta.some(function(t) {
-          return t.stakeYen && !t.stakeSuppressed;
-        });
-        if (activePred.evApplied && _stakeShown) {
-          var totalStake = activePred.trifecta.reduce(function(a, t) {
-            return a + (t.stakeSuppressed ? 0 : t.stakeYen || 0);
-          }, 0);
-          predHtml += '<div style="font-size:11px;color:var(--accent);margin-top:4px">EV \u30D9\u30FC\u30B9\u6295\u8CC7\u5408\u8A08: \xA5' + totalStake.toLocaleString() + "</div>";
-        }
-        if (!raceOdds)
-          predHtml += '<div style="font-size:11px;color:var(--text-dim);margin-bottom:6px">\u30AA\u30C3\u30BA\u672A\u53D6\u5F97 -- \u78BA\u7387\u30D9\u30FC\u30B9\u306E\u63A8\u5B9A\u5024</div>';
-        predHtml += '<div class="bet-label">2\u9023\u5358\u63A8\u5968</div><div class="bet-combos">';
-        activePred.exacta.forEach(function(t) {
-          predHtml += '<span class="bet-chip">' + t.combo + "</span>";
-        });
-        predHtml += _emptyBetsNote(activePred.exacta, settings.betCount2, 5);
-        predHtml += "</div>";
-      } else if (progPred) {
+      if (!activePred && progPred) {
         var betCount3 = _parseBetCount(settings.betCount3, 10);
         var betCount2 = _parseBetCount(settings.betCount2, 5);
         var method = resolveBetMethod(settings.betMethod || "auto", false);
         var progBets = generateBetsV2(progPred.marks, method, betCount3, betCount2);
-        predHtml += '<div class="bet-label">3\u9023\u5358\u63A8\u5968</div><div class="bet-combos">';
-        progBets.trifecta.forEach(function(t) {
-          predHtml += '<span class="bet-chip">' + t.combo + ' <span class="fs-9 c-dim">' + (t.prob * 100).toFixed(1) + "%</span></span>";
-        });
-        predHtml += _emptyBetsNote(progBets.trifecta, settings.betCount3, 10);
-        predHtml += "</div>";
-        predHtml += '<div class="bet-label">2\u9023\u5358\u63A8\u5968</div><div class="bet-combos">';
-        progBets.exacta.forEach(function(t) {
-          predHtml += '<span class="bet-chip">' + t.combo + "</span>";
-        });
-        predHtml += _emptyBetsNote(progBets.exacta, settings.betCount2, 5);
-        predHtml += "</div>";
-        predHtml += '<div style="font-size:11px;color:#FF9800;margin-top:6px">\u203B\u5C55\u793A\u822A\u8D70\u5F8C\u306B\u6700\u7D42\u7248\u306E\u8CB7\u3044\u76EE\u306B\u66F4\u65B0\u3055\u308C\u307E\u3059</div>';
       }
       var anaSrc = activePred || progPred;
       var anaTopN = Math.min(6, _parseBetCount(settings.betCountAna, 3));
@@ -1301,6 +1247,9 @@
       progPred,
       hasRealPreview,
       lockedPred,
+      livePred: ctx.livePred || null,
+      // 2026-12-17: 今の予想（締切の時点の予想を出す時、予想の根拠の計算に使う）
+      preview,
       raceOdds
     });
     if ((hasRealPreview || lockedPred) && pred) {
@@ -1321,6 +1270,363 @@
 })();
 
 /* BUILD:REPORTING_RACE_DETAIL_PREDICTION:END */
+
+
+/* BUILD:REPORTING_RACE_DETAIL_REASON:START */
+"use strict";
+(() => {
+  // ../src/reporting/race_detail_reason.js
+  var REASON_GROUP_OF = {
+    // コース（そのコースの定数・場のコースの強さ）
+    one: "course",
+    courseNorm: "course",
+    stadCWR: "course",
+    vcWin: "course",
+    vcTop2: "course",
+    vcTop3: "course",
+    // 選手の力（全体）
+    natWinPct: "racer",
+    classNorm: "racer",
+    localWinPct: "racer",
+    localTop2Pct: "racer",
+    natTop2: "racer",
+    natTop3: "racer",
+    localTop3: "racer",
+    localNone: "racer",
+    ageNorm: "racer",
+    formScore: "racer",
+    recentWinRate: "racer",
+    classFieldSpread: "racer",
+    pairwiseH2H: "racer",
+    rsN: "racer",
+    rsRes: "racer",
+    rlN: "racer",
+    rlRes: "racer",
+    racerRating: "racer",
+    racerNone: "racer",
+    // その選手の、そのコースでの成績
+    racerCWR: "racerCourse",
+    rcN: "racerCourse",
+    rcWin: "racerCourse",
+    rcTop2: "racerCourse",
+    rcTop3: "racerCourse",
+    rcFin: "racerCourse",
+    racerRatingCourse: "racerCourse",
+    // 今節
+    serN: "series",
+    serRes: "series",
+    serEx: "series",
+    serWin: "series",
+    serNone: "series",
+    // モーター・ボート
+    motorRate: "motor",
+    motorNone: "motor",
+    boatRate: "motor",
+    mtN: "motor",
+    mtRes: "motor",
+    mtTop2: "motor",
+    mtEx: "motor",
+    mtN30: "motor",
+    mtRes30: "motor",
+    mtNone: "motor",
+    motorRating: "motor",
+    motorFieldRank: "motor",
+    // 展示タイム
+    etRankNorm: "exhibit",
+    etComp: "exhibit",
+    exDiff: "exhibit",
+    exNone: "exhibit",
+    // スタート
+    stRankNorm: "start",
+    avgStAdv: "start",
+    exSt: "start",
+    exStF: "start",
+    exStNone: "start",
+    rcSt: "start",
+    rcStNone: "start",
+    rsSt: "start",
+    rlSt: "start",
+    rlStNone: "start",
+    serSt: "start",
+    // フライング・出遅れ
+    fCount: "flying",
+    lCount: "flying",
+    rsF: "flying",
+    rlF: "flying",
+    // 隣の艇との比べ
+    stAdvIn: "neighbors",
+    stAdvOut: "neighbors",
+    stAdvC1: "neighbors",
+    inRating: "neighbors",
+    outSt: "neighbors",
+    exStAdvIn: "neighbors",
+    exStAdvOut: "neighbors",
+    c1St: "neighbors",
+    c1Rating: "neighbors",
+    nInSlow: "neighbors",
+    // 風・波・水面
+    windCourse: "weather",
+    wind: "weather",
+    windTail: "weather",
+    windCross: "weather",
+    wave: "weather",
+    temp: "weather",
+    waterTemp: "weather",
+    weatherNo: "weather",
+    wxNone: "weather",
+    windTable: "weather",
+    waveCourse: "weather",
+    tidePhaseCourse: "weather",
+    // 進入の動き
+    courseMoved: "entry",
+    mvAny: "entry",
+    mvN: "entry",
+    mvDir: "entry",
+    // 体重・チルト
+    weightZ: "body",
+    weightAdjust: "body",
+    tiltAlign: "body",
+    tiltRaw: "body"
+  };
+  var REASON_MIN_DIFF = 0.2;
+  function _reasonGroupOf(name) {
+    if (/^venue\d\d$/.test(name)) return "course";
+    return REASON_GROUP_OF[name] || null;
+  }
+  function _reasonContrib(base) {
+    if (!base || !Array.isArray(base.x) || typeof FEATURE_PIPELINE === "undefined") return null;
+    var w = typeof l2weights !== "undefined" && l2weights && l2weights.length ? l2weights : null;
+    if (!w) return null;
+    var c = base.course >= 1 && base.course <= 6 ? base.course : 1;
+    var off = L2_HEAD + ((base.mode === 1 ? 6 : 0) + (c - 1)) * L2_NB;
+    var out = { course: typeof COURSE_LOG_PRIOR !== "undefined" ? COURSE_LOG_PRIOR[c - 1] || 0 : 0 };
+    var head = [1, base.mode === 1 ? 1 : 0, 0, c / 6];
+    for (var h = 0; h < head.length; h++) out.course += head[h] * (w[h] || 0);
+    for (var i = 0; i < base.x.length && i < FEATURE_PIPELINE.length; i++) {
+      var v = base.x[i];
+      if (!v) continue;
+      var g = _reasonGroupOf(FEATURE_PIPELINE[i].name) || "other";
+      out[g] = (out[g] || 0) + v * (w[off + i] || 0);
+    }
+    return out;
+  }
+  function _raceReasonData(pred, livePred) {
+    if (!pred || !Array.isArray(pred.marks) || !pred.marks.length) return null;
+    var top = pred.marks[0];
+    var second = pred.marks[1] || null;
+    var src = livePred || pred;
+    var zOn = typeof TUNING !== "undefined" && TUNING.PREDICTION && TUNING.PREDICTION.ENABLE_ZSCORE;
+    var canL2 = src.formOk && Array.isArray(src.l2base) && Array.isArray(src.l2boats) && src.l2base.length === src.l2boats.length;
+    if (canL2 && !zOn) {
+      var srcTop = src.marks && src.marks[0] ? src.marks[0].boat : null;
+      if (srcTop !== top.boat) return { kind: "changed" };
+      var byBoat = {};
+      for (var i = 0; i < src.l2boats.length; i++) byBoat[src.l2boats[i]] = _reasonContrib(src.l2base[i]);
+      var me = byBoat[top.boat];
+      if (!me) return null;
+      var groups = {};
+      Object.keys(byBoat).forEach(function(b) {
+        Object.keys(byBoat[b] || {}).forEach(function(g) {
+          groups[g] = true;
+        });
+      });
+      var others = Object.keys(byBoat).filter(function(b) {
+        return +b !== top.boat && byBoat[b];
+      });
+      var diffs = Object.keys(groups).filter(function(g) {
+        return g !== "other";
+      }).map(function(g) {
+        var avg = 0;
+        others.forEach(function(b) {
+          avg += byBoat[b][g] || 0;
+        });
+        avg = others.length ? avg / others.length : 0;
+        return { g, d: (me[g] || 0) - avg };
+      });
+      var plus = diffs.filter(function(x) {
+        return x.d >= REASON_MIN_DIFF;
+      }).sort(function(a, b) {
+        return b.d - a.d;
+      }).slice(0, 3);
+      if (!plus.length) {
+        var best = diffs.slice().sort(function(a, b) {
+          return b.d - a.d;
+        })[0];
+        if (best && best.d > 0) plus = [best];
+      }
+      var minus = diffs.filter(function(x) {
+        return x.d <= -REASON_MIN_DIFF;
+      }).sort(function(a, b) {
+        return a.d - b.d;
+      }).slice(0, 2);
+      var sec = null;
+      if (second && byBoat[second.boat]) {
+        var you = byBoat[second.boat];
+        var over = Object.keys(groups).filter(function(g) {
+          return g !== "other";
+        }).map(function(g) {
+          return { g, d: (you[g] || 0) - (me[g] || 0) };
+        }).filter(function(x) {
+          return x.d >= REASON_MIN_DIFF;
+        }).sort(function(a, b) {
+          return b.d - a.d;
+        }).slice(0, 2);
+        if (over.length) sec = { boat: second.boat, prob: second.prob, over };
+      }
+      return { kind: "l2", top: { boat: top.boat, prob: top.prob, plus, minus }, second: sec };
+    }
+    var l1 = (src.marks || []).find(function(m) {
+      return m && m.boat === top.boat;
+    });
+    var reasons = l1 && Array.isArray(l1.reasons) ? l1.reasons.slice(0, 3) : [];
+    var risks = l1 && Array.isArray(l1.risks) ? l1.risks.slice(0, 2) : [];
+    if (!reasons.length && !risks.length) return null;
+    return { kind: "l1", top: { boat: top.boat, prob: top.prob, reasons, risks } };
+  }
+  function _reasonStStr(st) {
+    var v = parseFloat(st);
+    if (!Number.isFinite(v)) return "";
+    var s = "." + String(Math.round(Math.abs(v) * 100)).padStart(2, "0");
+    return v < 0 ? "F" + s : s;
+  }
+  function _reasonLabel(g, boat, ctx) {
+    var b = (ctx.race && Array.isArray(ctx.race.boats) ? ctx.race.boats : []).find(function(x) {
+      return x && x.racer_boat_number === boat;
+    }) || {};
+    var pv = ctx.preview && ctx.preview.boats ? ctx.preview.boats[String(boat)] || null : null;
+    var m = (ctx.src && Array.isArray(ctx.src.marks) ? ctx.src.marks : []).find(function(x) {
+      return x && x.boat === boat;
+    }) || {};
+    var base = ctx.baseOf ? ctx.baseOf(boat) : null;
+    var c = base ? base.course : m.course || boat;
+    var num = function(v) {
+      var n = parseFloat(v);
+      return Number.isFinite(n) ? n : 0;
+    };
+    var xv = function(name) {
+      if (!base || typeof FEATURE_PIPELINE === "undefined") return NaN;
+      for (var i = 0; i < FEATURE_PIPELINE.length; i++) if (FEATURE_PIPELINE[i].name === name) return base.x[i];
+      return NaN;
+    };
+    switch (g) {
+      case "course": {
+        var vw = xv("vcWin");
+        return (c === 1 ? "1\u30B3\u30FC\u30B9\uFF08\u30A4\u30F3\uFF09" : c + "\u30B3\u30FC\u30B9") + (vw > 0 ? '<span class="c-dim">\uFF08\u3053\u306E\u5834\u306E1\u7740\u7387 ' + Math.round(vw * 100) + "%\uFF09</span>" : "");
+      }
+      case "racer": {
+        var nw = num(b.racer_national_top_1_percent);
+        var cls = typeof CLASS_NAME !== "undefined" ? CLASS_NAME[b.racer_class_number] : "";
+        return "\u9078\u624B\u306E\u529B" + (nw > 0 ? '<span class="c-dim">\uFF08\u5168\u56FD\u52DD\u7387 ' + nw.toFixed(2) + (cls ? "\u30FB" + cls : "") + "\uFF09</span>" : "");
+      }
+      case "racerCourse": {
+        var rw = xv("rcWin");
+        return c + "\u30B3\u30FC\u30B9\u3067\u306E\u6210\u7E3E" + (rw > 0 ? '<span class="c-dim">\uFF081\u7740\u7387 ' + Math.round(rw * 100) + "%\uFF09</span>" : "");
+      }
+      case "series":
+        return "\u4ECA\u7BC0\u306E\u6210\u7E3E";
+      case "motor": {
+        var mr = num(b.racer_assigned_motor_top_2_percent);
+        return "\u30E2\u30FC\u30BF\u30FC" + (mr > 0 ? '<span class="c-dim">\uFF082\u9023\u7387 ' + mr.toFixed(1) + "%\uFF09</span>" : "");
+      }
+      case "exhibit": {
+        var et = pv ? num(pv.racer_exhibition_time) : 0;
+        return "\u5C55\u793A\u30BF\u30A4\u30E0" + (et > 0 ? '<span class="c-dim">\uFF08' + et.toFixed(2) + (m.etRank != null && m.etRank < 5 ? "\u30FB" + (m.etRank + 1) + "\u4F4D" : "") + "\uFF09</span>" : "");
+      }
+      case "start": {
+        var st = pv && pv.racer_start_timing != null ? _reasonStStr(pv.racer_start_timing) : "";
+        if (st) return '\u30B9\u30BF\u30FC\u30C8<span class="c-dim">\uFF08\u5C55\u793AST ' + st + "\uFF09</span>";
+        var avg = num(b.racer_average_start_timing);
+        return "\u30B9\u30BF\u30FC\u30C8" + (avg > 0 ? '<span class="c-dim">\uFF08\u5E73\u5747ST ' + avg.toFixed(2) + "\uFF09</span>" : "");
+      }
+      case "flying": {
+        var f = num(b.racer_flying_count), l = num(b.racer_late_count != null ? b.racer_late_count : b.racer_late_start_count_in_current_term);
+        return f > 0 || l > 0 ? '\u30D5\u30E9\u30A4\u30F3\u30B0\u30FB\u51FA\u9045\u308C<span class="c-dim">\uFF08F' + f + "\u30FBL" + l + "\uFF09</span>" : "\u30D5\u30E9\u30A4\u30F3\u30B0\u306A\u3057";
+      }
+      case "neighbors":
+        return '\u96A3\u306E\u8247\u3068\u306E\u6BD4\u3079<span class="c-dim">\uFF08\u30B9\u30BF\u30FC\u30C8\u3084\u5F37\u3055\uFF09</span>';
+      case "weather": {
+        var wx = ctx.preview ? ctx.preview.weather || ctx.preview : null;
+        var ws = wx ? num(wx.wind_speed != null ? wx.wind_speed : wx.race_wind) : 0;
+        var wh = wx ? num(wx.wave_height != null ? wx.wave_height : wx.race_wave) : 0;
+        return "\u98A8\u30FB\u6CE2" + (ws > 0 || wh > 0 ? '<span class="c-dim">\uFF08\u98A8' + ws + "m\u30FB\u6CE2" + wh + "cm\uFF09</span>" : "");
+      }
+      case "entry": {
+        var fr = xv("courseMoved") === 1 ? c + Math.round((xv("mvDir") || 0) * 3) : 0;
+        return fr && fr !== c ? '\u9032\u5165<span class="c-dim">\uFF08' + fr + "\u67A0\u2192" + c + "\u30B3\u30FC\u30B9\uFF09</span>" : "\u9032\u5165\u306E\u52D5\u304D";
+      }
+      case "body":
+        return "\u4F53\u91CD\u30FB\u30C1\u30EB\u30C8";
+    }
+    return escText(g);
+  }
+  function _reasonBoatHead(mark, boat, prob, ctx) {
+    var b = (ctx.race && Array.isArray(ctx.race.boats) ? ctx.race.boats : []).find(function(x) {
+      return x && x.racer_boat_number === boat;
+    }) || {};
+    var nm = (b.racer_name || "").split(/\s|\u3000/)[0];
+    return "<b>" + mark + "</b> " + boatBadge(boat) + " " + escText(nm) + (Number.isFinite(prob) ? ' <span class="c-dim">1\u7740 ' + Math.round(prob * 100) + "%</span>" : "");
+  }
+  function _renderRaceReason(ctx) {
+    var pred = ctx.pred;
+    var src = ctx.livePred || pred;
+    var data = _raceReasonData(pred, ctx.livePred);
+    var html = '<div style="font-weight:700;font-size:14px;color:var(--accent);margin-bottom:8px">\u4E88\u60F3\u306E\u6839\u62E0' + (ctx.label ? ' <span style="font-size:11px;color:var(--text-dim);font-weight:400">\u2605' + escText(ctx.label) + "\u30D9\u30FC\u30B9</span>" : "") + "</div>";
+    var body = '<div class="reason-body" style="font-size:13px;line-height:20px">';
+    if (!data) {
+      return html + body + '<div class="c-dim" style="font-size:12px">\u3053\u306E\u4E88\u60F3\u306E\u6839\u62E0\u306F\u51FA\u305B\u307E\u305B\u3093\uFF08\u4E88\u60F3\u306E\u6750\u6599\u304C\u8DB3\u308A\u307E\u305B\u3093\uFF09</div></div>';
+    }
+    if (data.kind === "changed") {
+      return html + body + '<div class="c-dim" style="font-size:12px">\u7DE0\u5207\u306E\u5F8C\u306B\u30C7\u30FC\u30BF\u304C\u5909\u308F\u308A\u3001\u4ECA\u306E\u8A08\u7B97\u3067\u306F\u25CE\u304C\u5225\u306E\u8247\u306B\u306A\u308B\u305F\u3081\u3001\u6839\u62E0\u306F\u51FA\u305B\u307E\u305B\u3093</div></div>';
+    }
+    var idx = {};
+    if (Array.isArray(src.l2boats))
+      src.l2boats.forEach(function(bn, i) {
+        idx[bn] = i;
+      });
+    var lctx = {
+      race: ctx.race,
+      preview: ctx.preview,
+      src,
+      baseOf: function(bn) {
+        return idx[bn] != null && Array.isArray(src.l2base) ? src.l2base[idx[bn]] : null;
+      }
+    };
+    var t = data.top;
+    body += "<div>" + _reasonBoatHead("\u25CE", t.boat, t.prob, lctx) + "</div>";
+    if (data.kind === "l2") {
+      var lab = function(list, bn) {
+        return list.map(function(x) {
+          return _reasonLabel(x.g, bn, lctx);
+        }).join("\u3001");
+      };
+      if (t.plus.length) body += "<div>\u30FB\u5F37\u307F: " + lab(t.plus, t.boat) + "</div>";
+      if (t.minus.length) body += "<div>\u30FB\u4E0D\u5B89: " + lab(t.minus, t.boat) + "</div>";
+      if (data.second) {
+        var s = data.second;
+        body += '<div style="margin-top:4px">' + _reasonBoatHead("\u25CB", s.boat, s.prob, lctx) + "</div><div>\u30FB\u25CE\u3088\u308A\u4E0A: " + lab(s.over, s.boat) + "</div>";
+      }
+      body += '<div class="c-dim" style="font-size:11px;margin-top:4px">AI \u306E\u8A08\u7B97\uFF08\u5B66\u7FD2\u3057\u305F\u91CD\u307F\uFF09\u3067\u3001\u307B\u304B\u306E\u8247\u3068\u306E\u5DEE\u304C\u5927\u304D\u304B\u3063\u305F\u9805\u76EE\u3067\u3059</div>';
+    } else {
+      if (t.reasons.length)
+        body += "<div>\u30FB\u5F37\u307F: " + t.reasons.map(function(r) {
+          return escText(r);
+        }).join("\u3001") + "</div>";
+      if (t.risks.length)
+        body += "<div>\u30FB\u4E0D\u5B89: " + t.risks.map(function(r) {
+          return escText(r);
+        }).join("\u3001") + "</div>";
+      body += '<div class="c-dim" style="font-size:11px;margin-top:4px">\u9078\u624B\u306E\u96C6\u8A08\u304C\u5C4A\u304F\u524D\u306E\u3001\u7C21\u6613\u306A\u63A1\u70B9\u306E\u7406\u7531\u3067\u3059</div>';
+    }
+    return html + body + "</div>";
+  }
+  globalThis.REASON_GROUP_OF = REASON_GROUP_OF;
+  globalThis._reasonGroupOf = _reasonGroupOf;
+  globalThis._reasonContrib = _reasonContrib;
+  globalThis._raceReasonData = _raceReasonData;
+  globalThis._renderRaceReason = _renderRaceReason;
+})();
+
+/* BUILD:REPORTING_RACE_DETAIL_REASON:END */
 
 
 /* BUILD:REPORTING_SERIES_POINTS:START */

@@ -163,6 +163,7 @@ async function main() {
     { marker: 'REPORTING_RACE_DETAIL_BOATS', src: 'reporting/race_detail_boats.js' },           // Phase 2 完遂続編 (boats card)
     { marker: 'REPORTING_RACE_DETAIL_PREDICTION', src: 'reporting/race_detail_prediction.js' }, // Phase 2 完遂続編 (番組 + 直前予想)
     { marker: 'REPORTING_RACE_DETAIL_BETS', src: 'reporting/race_detail_bets.js' },             // Phase 2 完遂続編 (買い目 + 穴予想)
+    { marker: 'REPORTING_RACE_DETAIL_REASON', src: 'reporting/race_detail_reason.js' },         // 2026-12-17: 予想の根拠 (rest-detail)
     { marker: 'REPORTING_LAB_PICKS', src: 'reporting/lab_picks.js' },                           // 2026-12-15: 裏ページで選んだ買い方 (rest-detail)
   ];
   // Worker bundle 群 (assets/worker_predictor.js に注入)

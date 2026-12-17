@@ -1,7 +1,7 @@
 // Phase 2 完遂続編 (Clearwing): race detail #detailPrediction セクション。
 // race_detail.js から内部分割 (400 行制限)。番組予想 + 直前予想 + 買い目 + 穴予想。
 // REST_ONLY (詳細ページ開いた時のみ)。
-// 呼出: _renderRaceDetailPrediction({sid, rn, race, pred, preview, result, popularity, raceOdds})
+// 呼出: _renderRaceDetailPrediction({sid, rn, race, pred, livePred, preview, result, popularity, raceOdds})
 
 'use strict';
 
@@ -220,6 +220,8 @@ function _renderRaceDetailPrediction(ctx) {
     progPred: progPred,
     hasRealPreview: hasRealPreview,
     lockedPred: lockedPred,
+    livePred: ctx.livePred || null, // 2026-12-17: 今の予想（締切の時点の予想を出す時、予想の根拠の計算に使う）
+    preview: preview,
     raceOdds: raceOdds,
   });
   // 2026-11-20: 展示が出た後（または確定後の締切時点予想）は、判断に使う直前予想と買い目を先頭に出し、
