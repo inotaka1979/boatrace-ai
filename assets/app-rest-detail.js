@@ -518,6 +518,11 @@
     var lockedPred = !!ctx.lockedPred;
     var activePred = (hasRealPreview || lockedPred) && pred ? pred : null;
     var activePredLabel = lockedPred ? "\u7DE0\u5207\u306E\u6642\u70B9\u306E\u4E88\u60F3" : hasRealPreview ? "\u76F4\u524D\u4E88\u60F3" : "\u756A\u7D44\u4E88\u60F3";
+    function _emptyBetsNote(list, settingVal, def) {
+      if (list && list.length) return "";
+      var msg = _parseBetCount(settingVal, def) === 0 ? "0\u70B9\uFF08\u8CB7\u308F\u306A\u3044\u8A2D\u5B9A\uFF09" : "\u8A72\u5F53\u306A\u3057";
+      return '<span class="fs-9 c-dim">' + msg + "</span>";
+    }
     if (activePred || progPred) {
       predHtml += '<div style="background:var(--card-bg);border:2px solid var(--accent);border-radius:10px;padding:12px;margin:8px 0">';
       if (typeof _renderRaceReason === "function")
@@ -528,11 +533,70 @@
           preview: activePred ? ctx.preview || null : null,
           label: activePred ? activePredLabel : "\u756A\u7D44\u4E88\u60F3"
         });
-      if (!activePred && progPred) {
+      predHtml += '<div style="font-weight:700;font-size:14px;color:var(--accent);margin:14px 0 8px;padding-top:10px;border-top:1px solid var(--border)">\u63A8\u5968\u8CB7\u3044\u76EE <span style="font-size:11px;color:var(--text-dim);font-weight:400">\u2605' + activePredLabel + "\u30D9\u30FC\u30B9</span></div>";
+      predHtml += '<div style="font-size:12px;color:var(--text-dim);margin-bottom:6px">\u904E\u53BB 2 \u5E74\u306E\u691C\u8A3C: \u4E09\u9023\u5358 \u78BA\u7387\u9806 10 \u70B9\u306E\u7684\u4E2D\u7387 53%\u30FB\u56DE\u53CE\u7387 <b style="color:var(--danger)">81%</b>\uFF08\u5358\u52DD 1 \u53F7\u8247\u30D9\u30BF\u8CB7\u3044 90%\uFF09\u3002\u9577\u671F\u7684\u306B\u306F\u640D\u5931\u306B\u306A\u308B\u524D\u63D0\u3067\u3001\u53C2\u8003\u60C5\u5831\u3068\u3057\u3066\u304A\u4F7F\u3044\u304F\u3060\u3055\u3044\u3002</div>';
+      if (raceOdds && typeof _raceOddsAgeMin === "function") {
+        var _oa = _raceOddsAgeMin(raceOdds);
+        if (_oa != null) {
+          var _stale = _oa > ODDS_STALE_EV_MIN;
+          predHtml += '<div style="font-size:12px;margin-bottom:6px;color:' + (_stale ? "var(--danger)" : "var(--text-dim)") + '">\u30AA\u30C3\u30BA: ' + _oa + " \u5206\u524D\u306B\u53D6\u5F97" + (_stale ? " \u26A0 \u53E4\u3044\u30AA\u30C3\u30BA\u306E EV \u306F\u904E\u5927\u306B\u51FA\u307E\u3059\uFF08\u7DE0\u5207\u76F4\u524D\u306F\u4EBA\u6C17\u306E\u7D44\u307B\u3069\u4E0B\u304C\u308B\uFF09" : "") + "</div>";
+        }
+      }
+      if (activePred && activePred.evSkippedStale) {
+        predHtml += '<div style="font-size:12px;margin-bottom:6px;color:var(--danger)">EV \u30E2\u30FC\u30C9: \u30AA\u30C3\u30BA\u304C ' + ODDS_STALE_EV_MIN + " \u5206\u3088\u308A\u53E4\u3044\u305F\u3081\u78BA\u7387\u9806\u3067\u9078\u3093\u3067\u3044\u307E\u3059</div>";
+      }
+      if (activePred && activePred.trifecta) {
+        predHtml += '<div class="bet-label">3\u9023\u5358\u63A8\u5968 <span class="bet-method">[' + escText(activePred.methodLabel || "") + ']</span></div><div class="bet-combos">';
+        activePred.trifecta.forEach(function(t) {
+          var liveOdds = raceOdds && raceOdds.trifecta ? raceOdds.trifecta[t.combo] : null;
+          var odds3 = liveOdds != null ? liveOdds : t.odds != null ? t.odds : null;
+          var _hasP = Number.isFinite(t.prob);
+          var ev3 = odds3 != null && _hasP ? calcEV(t.prob, odds3) : t.ev != null ? t.ev : null;
+          var evHtml = evBadge(ev3);
+          if (activePred.evApplied && ev3 != null && ev3 < 1) {
+            evHtml += '<span style="font-size:11px;color:var(--danger);font-weight:700;margin-left:4px">\u5999\u5473\u6D88\u5931</span>';
+          }
+          var oddsStr = odds3 != null ? '<span class="odds-val"> ' + Number(odds3).toFixed(1) + "\u500D</span>" : "";
+          var stakeStr = t.stakeYen && !t.stakeSuppressed ? '<span style="font-size:11px;color:var(--accent);font-weight:700;margin-left:4px">\xA5' + t.stakeYen.toLocaleString() + "</span>" : "";
+          predHtml += '<span class="bet-chip">' + t.combo + (_hasP ? ' <span class="fs-9 c-dim">' + (t.prob * 100).toFixed(1) + "%</span>" : "") + oddsStr + evHtml + stakeStr + "</span>";
+        });
+        predHtml += _emptyBetsNote(activePred.trifecta, settings.betCount3, 10);
+        predHtml += "</div>";
+        var _stakeShown = activePred.trifecta.some(function(t) {
+          return t.stakeYen && !t.stakeSuppressed;
+        });
+        if (activePred.evApplied && _stakeShown) {
+          var totalStake = activePred.trifecta.reduce(function(a, t) {
+            return a + (t.stakeSuppressed ? 0 : t.stakeYen || 0);
+          }, 0);
+          predHtml += '<div style="font-size:11px;color:var(--accent);margin-top:4px">EV \u30D9\u30FC\u30B9\u6295\u8CC7\u5408\u8A08: \xA5' + totalStake.toLocaleString() + "</div>";
+        }
+        if (!raceOdds)
+          predHtml += '<div style="font-size:11px;color:var(--text-dim);margin-bottom:6px">\u30AA\u30C3\u30BA\u672A\u53D6\u5F97 -- \u78BA\u7387\u30D9\u30FC\u30B9\u306E\u63A8\u5B9A\u5024</div>';
+        predHtml += '<div class="bet-label">2\u9023\u5358\u63A8\u5968</div><div class="bet-combos">';
+        activePred.exacta.forEach(function(t) {
+          predHtml += '<span class="bet-chip">' + t.combo + "</span>";
+        });
+        predHtml += _emptyBetsNote(activePred.exacta, settings.betCount2, 5);
+        predHtml += "</div>";
+      } else if (progPred) {
         var betCount3 = _parseBetCount(settings.betCount3, 10);
         var betCount2 = _parseBetCount(settings.betCount2, 5);
         var method = resolveBetMethod(settings.betMethod || "auto", false);
         var progBets = generateBetsV2(progPred.marks, method, betCount3, betCount2);
+        predHtml += '<div class="bet-label">3\u9023\u5358\u63A8\u5968</div><div class="bet-combos">';
+        progBets.trifecta.forEach(function(t) {
+          predHtml += '<span class="bet-chip">' + t.combo + ' <span class="fs-9 c-dim">' + (t.prob * 100).toFixed(1) + "%</span></span>";
+        });
+        predHtml += _emptyBetsNote(progBets.trifecta, settings.betCount3, 10);
+        predHtml += "</div>";
+        predHtml += '<div class="bet-label">2\u9023\u5358\u63A8\u5968</div><div class="bet-combos">';
+        progBets.exacta.forEach(function(t) {
+          predHtml += '<span class="bet-chip">' + t.combo + "</span>";
+        });
+        predHtml += _emptyBetsNote(progBets.exacta, settings.betCount2, 5);
+        predHtml += "</div>";
+        predHtml += '<div style="font-size:11px;color:#FF9800;margin-top:6px">\u203B\u5C55\u793A\u822A\u8D70\u5F8C\u306B\u6700\u7D42\u7248\u306E\u8CB7\u3044\u76EE\u306B\u66F4\u65B0\u3055\u308C\u307E\u3059</div>';
       }
       var anaSrc = activePred || progPred;
       var anaTopN = Math.min(6, _parseBetCount(settings.betCountAna, 3));
