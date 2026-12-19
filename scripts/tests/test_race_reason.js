@@ -1,10 +1,10 @@
 /**
  * レース詳細の「予想の根拠」（2026-12-17。src/reporting/race_detail_reason.js）
  *
- *   推奨買い目（3 連単・2 連単）の欄の代わりに、◎の艇がなぜ◎になったかを、予想の計算（L2 の重み × 特徴量）から出す。
+ *   ◎の艇がなぜ◎になったかを、予想の計算（L2 の重み × 特徴量）から出す。2026-12-19: その下に推奨買い目も出す（両方）。
  *     - 特徴量のどの項目も、読める単位（コース・選手の力・モーター・展示…）のどれかに入る
  *     - 単位ごとの寄与を足すと、予想の計算そのもの（l2Predict）と同じ確率になる（作り話の理由を出さない）
- *     - 画面に「推奨買い目」は出ない。🔥穴予想は残る
+ *     - 画面は 予想の根拠 → 推奨買い目（3 連単・2 連単）→ 🔥穴予想 の順
  *     - 集計が無い時（L1 だけ）は L1 の採点の理由。締切後に◎が変わった時は「出せない」と書く
  *
  *   node scripts/tests/test_race_reason.js
@@ -66,7 +66,7 @@ for (const name of ['race_konsen', 'race_honmei', 'race_arare']) {
 }
 
 console.log('[画面]');
-t('直前予想: 予想の根拠が出て、推奨買い目は出ない（🔥穴予想は残る）', () => {
+t('直前予想: 予想の根拠の下に推奨買い目が出る（🔥穴予想も残る）', () => {
   const { c, fx } = setup('race_konsen');
   const b = c.predictRace(fx.sid, fx.rno);
   const d = c._raceReasonData(b);
@@ -77,18 +77,24 @@ t('直前予想: 予想の根拠が出て、推奨買い目は出ない（🔥�
   const s = text(html);
   assert.ok(s.includes('予想の根拠') && s.includes('直前予想ベース'), s);
   assert.ok(s.includes('強み:'), s);
-  assert.ok(!s.includes('推奨買い目') && !s.includes('過去 2 年の検証') && !s.includes('長期的には損失'), '推奨買い目の欄が残っている');
+  // 2026-12-19: 推奨買い目も出す（利用者の依頼「両方出す」）。順は 根拠 → 推奨買い目 → 🔥穴予想
+  assert.ok(s.includes('推奨買い目') && s.includes('過去 2 年の検証') && s.includes('長期的には損失'), '推奨買い目の欄が無い');
+  assert.ok(s.includes('3連単推奨') && s.includes('2連単推奨'), '3 連単・2 連単の組が無い');
+  assert.ok(s.includes(b.trifecta[0].combo), '予想の 3 連単の組が出ていない');
+  assert.ok(s.indexOf('予想の根拠') < s.indexOf('推奨買い目'), '推奨買い目が根拠より上にある');
   assert.ok(s.includes('穴予想'), '🔥穴予想が消えた');
+  assert.ok(s.indexOf('推奨買い目') < s.indexOf('穴予想'), '🔥穴予想が推奨買い目より上にある');
   // 買い目は記録・的中判定のために作り続ける
   assert.ok(Array.isArray(b.trifecta) && b.trifecta.length > 0, '3 連単の買い目を作らなくなった');
 });
-t('番組予想（展示前）: 番組予想の根拠が出る', () => {
+t('番組予想（展示前）: 番組予想の根拠と、番組予想の推奨買い目が出る', () => {
   const { c, fx } = setup('race_konsen');
   const pp = c.predictRaceProgram(fx.sid, fx.rno);
   const html = c._renderRaceDetailBets({ sid: fx.sid, rn: fx.rno, race: fx.program, pred: null, progPred: pp, hasRealPreview: false, raceOdds: null });
   const s = text(html);
   assert.ok(s.includes('予想の根拠') && s.includes('番組予想ベース'), s);
-  assert.ok(!s.includes('推奨買い目'), s);
+  assert.ok(s.includes('推奨買い目') && s.includes('3連単推奨') && s.includes('展示航走後に最終版の買い目に更新されます'), s);
+  assert.ok(s.indexOf('予想の根拠') < s.indexOf('推奨買い目'), '推奨買い目が根拠より上にある');
 });
 t('集計が無い時（L1 だけ）: 簡易な採点の理由を出す', () => {
   const { c, fx } = setup('race_konsen', { noForm: true });
