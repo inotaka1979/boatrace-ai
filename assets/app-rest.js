@@ -9227,7 +9227,7 @@
   }
   var _labArchiveBusy = false;
   var _labArchiveAt = 0;
-  var LAB_ARCHIVE_DAYS = 3;
+  var LAB_ARCHIVE_DAYS = 14;
   async function _labArchivePass(opt) {
     opt = opt || {};
     var now = opt.now || Date.now();

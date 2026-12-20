@@ -17,9 +17,13 @@
 //   見出しは場を開くたび・定期更新のたびに書き直されるので、開閉の状態は globalThis._spOpen に持つ。
 //   データは外から来る JSON なので、数値は数値であることを確かめてから出し、文字列は escText を通す。
 //
+// 2026-12-20: 公式に断られて取れない時、Worker は前に取った表を stale を付けて返す（利用者の決定「3つとも」の 3 つ目）。
+//   「前に取った表です（12/19 20:40）」と書いて出す。今日走る選手の半分も表に載っていない時は、節が替わったと見て出さない
+//   （断られた理由を出す）。番組表がまだ無い時は確かめずに出す。
+//
 // Public: _seriesPointsHtml / _spRefresh / _spToggle / _spLead / _spRowsOf / _spGroups
 
-/* global escText, STADIUMS, ACTION_HANDLERS, currentStadium, programData */
+/* global escText, STADIUMS, ACTION_HANDLERS, currentStadium, programData, todayStr */
 'use strict';
 
 var SP_OFF_REASONS = {
@@ -97,6 +101,31 @@ function _spHm(iso) {
     return (n < 10 ? '0' : '') + n;
   };
   return p(d.getUTCHours()) + ':' + p(d.getUTCMinutes());
+}
+
+// 前に取った表の時刻。今日でなければ日付も（M/D HH:MM）
+function _spWhen(iso) {
+  var t = Date.parse(iso);
+  if (!isFinite(t)) return '';
+  var d = new Date(t + 9 * 3600 * 1000);
+  var ymd = d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
+  var today = typeof todayStr === 'function' ? todayStr() : '';
+  var hm = _spHm(iso);
+  return String(ymd) === today ? hm : d.getUTCMonth() + 1 + '/' + d.getUTCDate() + ' ' + hm;
+}
+
+// 前に取った表が、今日の番組表の選手と合うか（今日走る選手の半分以上が表に載っている）。番組表が無ければ合うとする
+function _spStaleFits(rows, names) {
+  var known = Object.keys(names || {});
+  if (!known.length || !rows.length) return true;
+  var inTable = {};
+  rows.forEach(function (r) {
+    inTable[r.no] = true;
+  });
+  var hit = known.filter(function (no) {
+    return inTable[no] === true;
+  }).length;
+  return hit * 2 >= known.length;
 }
 
 // 表ごとに分ける（Worker は表が 2 つ以上ある時だけ行に g を付ける。大村の 12/16: グランプリとグランプリシリーズ）
@@ -188,7 +217,7 @@ function _spLead(off, names, sid) {
   if (off && off.loading) return '取りに行っています';
   var rows = _spRowsOf(off);
   if (!rows.length) return '出せません（' + _spWhy(off && off.reason) + '）';
-  var hm = _spHm(off.fetched_at);
+  var hm = off.stale ? _spWhen(off.fetched_at) : _spHm(off.fetched_at);
   var groups = _spGroups(rows);
   var s =
     groups.length === 1
@@ -258,7 +287,10 @@ function _spNoteHtml(off, groups) {
     });
     if (both) s += '同じ選手が両方の表に載っていることがあります（公式の表のとおり）。';
   }
-  if (typeof off.last_fail === 'string') s += '最新の取得に失敗したので、前に取った値です。';
+  if (off.stale && typeof off.stale === 'object') {
+    var when = _spWhen(off.fetched_at);
+    s += '公式サイトから今は取れないので、前に取った表です' + (when ? '（' + when + ' 時点）' : '') + '。';
+  } else if (typeof off.last_fail === 'string') s += '最新の取得に失敗したので、前に取った値です。';
   return '<div class="vt-note">' + s + '</div>';
 }
 
@@ -269,6 +301,10 @@ function _seriesPointsHtml(sid) {
   var off = typeof of === 'function' ? of(sid) : null;
   if (!off) return '';
   var names = _spProgramNames(sid);
+  // 前に取った表が今日の選手と合わない（節が替わった）時は出さず、断られた理由を出す
+  if (off.stale && typeof off.stale === 'object' && !_spStaleFits(_spRowsOf(off), names)) {
+    off = { ok: false, reason: typeof off.stale.reason === 'string' ? off.stale.reason : 'fetch_error' };
+  }
   var rows = _spRowsOf(off);
   var lead = '<span class="vt-lead"><span class="vt-tag">得点率</span>' + _spLead(off, names, sid) + '</span>';
   // 数が無い時（取得中・取れない）は開くものが無いので、1 行だけ

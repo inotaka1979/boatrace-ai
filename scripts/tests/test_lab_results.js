@@ -380,6 +380,28 @@ t('同じ条件: サーバーにオッズが無いレース・要る券種が無
   assert.strictEqual(srv.calls.length, 0);
 });
 
+t('2026-12-20: サーバーの控えは 14 日残る。5 日前のレースも組にする。14 日を過ぎたレースは読みに行かない', async () => {
+  const c = env(10);
+  pick(c, ['W_top']);
+  c.savePrediction(c._day, SID, 1, pred(), null);
+  c.savePrediction(c._day, SID, 2, pred(), null);
+  const H = hist(c);
+  const ymd = (ms) => new Date(ms + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '');
+  const e1 = H.find((h) => String(h.race) === '1');
+  const e2 = H.find((h) => String(h.race) === '2');
+  e1.lab_cm -= 5 * 1440;
+  e1.date = ymd(e1.lab_cm * 60000);
+  e2.lab_cm -= 15 * 1440;
+  e2.date = ymd(e2.lab_cm * 60000);
+  c.safeSet('boatrace_history', H);
+  const srv = fakeServer(c, { [SID + '-1']: { c: e1.lab_cm, w: WIN_ODDS }, [SID + '-2']: { c: e2.lab_cm, w: WIN_ODDS } });
+  assert.strictEqual(await c._labArchivePass({ force: true, fetch: srv.f }), 1);
+  assert.ok(srv.calls.every((u) => u.includes('hd=' + e1.date)), srv.calls.join('\n'));
+  const after = hist(c);
+  assert.ok(after.find((h) => String(h.race) === '1').lab_bets2, '5 日前');
+  assert.ok(after.find((h) => String(h.race) === '2').lab_m, '15 日前は触らない');
+});
+
 t('同じ条件: 1 分に 1 回まで（force でなければ）', async () => {
   const c = env(10);
   pick(c, ['W_top']);

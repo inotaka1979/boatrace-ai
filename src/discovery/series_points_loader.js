@@ -10,6 +10,10 @@
 // 2026-12-16（3 つ目）: 利用者の決定「自前はやめる」。自前の計算（data/racedata/points.json）は取らない。
 //   公式は欄を開いた時だけでなく、見出しを書くたびに（10 分あけて）取りに行く（たたんだ 1 行にも出すため）。
 //
+// 2026-12-20: Worker は、公式に断られて取れない時に、前に取った表を stale を付けて返す（points_official.js）。
+//   前に取った表は、取り直しの間隔を 1 分にする（取れるようになったら早く替える）。手元にもっと新しい表がある時は、
+//   手元の表を残す（理由は last_fail に）。
+//
 // Public: _loadSeriesOfficial / _seriesOfficialFor (globalThis)
 
 /* global todayStr, WORKER_BASE, capabilities */
@@ -45,7 +49,7 @@ function _loadSeriesOfficial(sid, onLoaded, now) {
   if (!base) return false;
   var key = String(n);
   var e = _spOff[key];
-  var ttl = e && e.data && e.data.ok ? SPO_TTL_MS : SPO_RETRY_MS;
+  var ttl = e && e.data && e.data.ok && !e.data.stale ? SPO_TTL_MS : SPO_RETRY_MS;
   if (e && e.hd === hd && (e.loading || t - e.at < ttl)) return false;
   var keep = e && e.hd === hd ? e.data : null;
   e = _spOff[key] = { at: t, hd: hd, loading: true, data: keep };
@@ -61,8 +65,12 @@ function _loadSeriesOfficial(sid, onLoaded, now) {
     if (cur !== e) return; // 日付が変わって取り直した等
     e.loading = false;
     if (j && typeof j === 'object' && typeof j.ok === 'boolean') {
-      // 前に読めていて今回だけ読めなかった時は、前の値を残す（理由は last_fail に）
-      if (j.ok || !(e.data && e.data.ok)) e.data = j;
+      // 前に読めていて今回だけ読めなかった時は、前の値を残す（理由は last_fail に）。
+      //   Worker が返した「前に取った表」(stale) より、手元の新しい表を残す
+      var fresh = e.data && e.data.ok && !e.data.stale;
+      var staleJ = j.ok && j.stale && typeof j.stale === 'object';
+      if (staleJ && fresh) e.data.last_fail = typeof j.stale.reason === 'string' ? j.stale.reason : 'error';
+      else if (j.ok || !(e.data && e.data.ok)) e.data = j;
       else e.data.last_fail = typeof j.reason === 'string' ? j.reason : 'error';
     } else if (!(e.data && e.data.ok)) {
       e.data = { ok: false, reason: 'network' };

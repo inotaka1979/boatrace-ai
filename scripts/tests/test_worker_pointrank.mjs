@@ -658,5 +658,171 @@ await t('読む: 見出しだけが表で、選手は表の外に並ぶページ
   );
 });
 
+// ─── 2026-12-20: 最後に取れた表を KV に控え、断られた時に返す ─────────────
+console.log('[最後に取れた表の控え（KV）]');
+function makeKV({ failGet } = {}) {
+  const m = new Map();
+  const puts = [];
+  return {
+    async get(k) {
+      if (failGet) throw new Error('kv down');
+      return m.has(k) ? m.get(k) : null;
+    },
+    async put(k, v, opts) {
+      puts.push({ k, opts });
+      m.set(k, v);
+    },
+    m,
+    puts,
+  };
+}
+async function call(env, q) {
+  const waits = [];
+  const r = await PO.handlePointRank(new URL('https://w.example/api/pointrank' + q), { waitUntil: (p) => waits.push(p) }, {}, env);
+  await Promise.all(waits);
+  return r;
+}
+const lastOf = (kv, jcd) => JSON.parse(kv.m.get(PO.POINTRANK_LAST_PREFIX + jcd));
+
+await t('控え: 読めた表を場ごとに KV に書く。同じ中身・3 時間たたない変化は書かない。場ごとに 1 日 4 回まで', async () => {
+  const kv = makeKV();
+  const env = { BOATRACE_KV: kv };
+  page = pageHtml();
+  const r = await call(env, '?jcd=03&hd=' + TODAY);
+  assert.strictEqual(r.headers.get('cache-control'), 'public, max-age=600');
+  assert.strictEqual(kv.puts.length, 1);
+  assert.strictEqual(kv.puts[0].k, 'pointrank:last:03');
+  assert.strictEqual(kv.puts[0].opts.expirationTtl, 3 * 86400);
+  const d = lastOf(kv, '03');
+  assert.deepStrictEqual([d.d, d.n, d.hd, d.out.ok, d.out.rows.length], [TODAY, 1, TODAY, true, 7]);
+  // 同じ中身は書かない
+  store.clear();
+  await call(env, '?jcd=03&hd=' + TODAY);
+  assert.strictEqual(kv.puts.length, 1, '同じ中身');
+  // 変わっても 3 時間たたなければ書かない
+  page = pageHtml(RACERS.slice(0, 6));
+  store.clear();
+  await call(env, '?jcd=03&hd=' + TODAY);
+  assert.strictEqual(kv.puts.length, 1, '3 時間たたない');
+  // 3 時間たてば書く
+  const old = lastOf(kv, '03');
+  old.saved_at = new Date(Date.now() - 3.1 * 3600000).toISOString();
+  kv.m.set('pointrank:last:03', JSON.stringify(old));
+  store.clear();
+  await call(env, '?jcd=03&hd=' + TODAY);
+  assert.strictEqual(kv.puts.length, 2, '3 時間たった');
+  assert.deepStrictEqual([lastOf(kv, '03').n, lastOf(kv, '03').out.rows.length], [2, 6]);
+  // その日 4 回書いた場は書かない
+  const four = lastOf(kv, '03');
+  four.n = PO.POINTRANK_SAVE_MAX_PER_DAY;
+  four.saved_at = new Date(Date.now() - 5 * 3600000).toISOString();
+  kv.m.set('pointrank:last:03', JSON.stringify(four));
+  page = pageHtml();
+  store.clear();
+  await call(env, '?jcd=03&hd=' + TODAY);
+  assert.strictEqual(kv.puts.length, 2, '1 日 4 回まで');
+  // 前の日の回数は数えない（日付が変わった最初の表は書く）
+  four.d = YDAY;
+  kv.m.set('pointrank:last:03', JSON.stringify(four));
+  store.clear();
+  await call(env, '?jcd=03&hd=' + TODAY);
+  assert.strictEqual(kv.puts.length, 3, '日が替わった');
+  assert.strictEqual(lastOf(kv, '03').n, 1);
+});
+
+await t('控え: KV を読めない時・&src=venue・読めなかった表は書かない', async () => {
+  const bad = makeKV({ failGet: true });
+  page = pageHtml();
+  const j = await (await call({ BOATRACE_KV: bad }, '?jcd=03&hd=' + TODAY)).json();
+  assert.strictEqual(j.ok, true, '応答はそのまま');
+  assert.strictEqual(bad.puts.length, 0);
+  const kv = makeKV();
+  page = '<html>no</html>';
+  store.clear();
+  await call({ BOATRACE_KV: kv }, '?jcd=05&hd=' + TODAY);
+  assert.strictEqual(kv.puts.length, 0, '読めなかった表');
+  venue = {};
+  store.clear();
+  page = pageHtml();
+  await call({ BOATRACE_KV: kv }, '?jcd=02&hd=' + TODAY + '&src=venue');
+  assert.strictEqual(kv.puts.length, 0, '&src=venue');
+});
+
+await t('控え: 公式に断られ、場のサイトからも取れない時は、控えた表を stale を付けて返す（edge に 2 分）', async () => {
+  const kv = makeKV();
+  const env = { BOATRACE_KV: kv };
+  page = pageHtml();
+  await call(env, '?jcd=24&hd=' + TODAY);
+  const saved = lastOf(kv, '24');
+  page = { status: 403 };
+  store.clear();
+  const r = await call(env, '?jcd=24&hd=' + TODAY);
+  const j = await r.json();
+  assert.strictEqual(r.headers.get('cache-control'), 'public, max-age=120');
+  assert.deepStrictEqual([j.ok, j.rows.length, j.jcd, j.hd], [true, 7, '24', TODAY]);
+  assert.deepStrictEqual(j.stale, { hd: TODAY, saved_at: saved.saved_at, reason: 'http_403' });
+  assert.strictEqual(j.fetched_at, saved.out.fetched_at, '時刻は表を取った時のまま');
+  assert.strictEqual(kv.puts.length, 1, '控えを返した時は書かない');
+  // 休んでいる間（blocked）・つながらない（fetch_error）も同じ
+  store.clear();
+  const j2 = await (await call(env, '?jcd=24&hd=' + TODAY)).json();
+  assert.strictEqual(j2.stale.reason, 'blocked');
+  PO._resetPointRankState();
+  page = new Error('timeout');
+  store.clear();
+  const j3 = await (await call(env, '?jcd=24&hd=' + TODAY)).json();
+  assert.strictEqual(j3.stale.reason, 'fetch_error');
+});
+
+await t('控え: 前の日の表は使う・2 日前は使わない。表がまだ無い（no_table など）時は使わない', async () => {
+  const kv = makeKV();
+  const env = { BOATRACE_KV: kv };
+  page = pageHtml();
+  await call(env, '?jcd=24&hd=' + TODAY);
+  const d = lastOf(kv, '24');
+  d.hd = YDAY;
+  kv.m.set('pointrank:last:24', JSON.stringify(d));
+  page = { status: 403 };
+  store.clear();
+  const j = await (await call(env, '?jcd=24&hd=' + TODAY)).json();
+  assert.deepStrictEqual([j.ok, j.stale && j.stale.hd], [true, YDAY], '前の日');
+  d.hd = jst(Date.now() - 2 * 86400000);
+  kv.m.set('pointrank:last:24', JSON.stringify(d));
+  store.clear();
+  const j2 = await (await call(env, '?jcd=24&hd=' + TODAY)).json();
+  assert.deepStrictEqual([j2.ok, j2.reason, j2.stale], [false, 'blocked', undefined], '2 日前');
+  // 表がまだ無い（公式に表が無く、場のサイトも「データはありません」）
+  PO._resetPointRankState();
+  const k2 = makeKV();
+  page = pageHtml();
+  await call({ BOATRACE_KV: k2 }, '?jcd=07&hd=' + TODAY);
+  page = '<html>no</html>';
+  venue = new Proxy({}, { get: () => '<html><body>ただいまデータはございません</body></html>' });
+  store.clear();
+  const j3 = await (await call({ BOATRACE_KV: k2 }, '?jcd=07&hd=' + TODAY)).json();
+  assert.strictEqual(j3.reason, 'venue_no_data');
+  assert.strictEqual(j3.ok, false);
+  assert.ok(!PO.staleUsable(j3.reason), j3.reason);
+  assert.strictEqual(j3.stale, undefined);
+  // 理由の分け方
+  for (const x of ['http_403', 'http_429', 'blocked', 'fetch_error', 'venue_http_403', 'venue_http_500', 'venue_fetch_error'])
+    assert.ok(PO.staleUsable(x), x);
+  for (const x of ['no_table', 'venue_no_data', 'venue_no_page', 'venue_no_table', 'venue_same_as_official', 'busy', 'no_header'])
+    assert.ok(!PO.staleUsable(x), x);
+});
+
+await t('控え: 本体の口 (/api/pointrank) から KV に届く', async () => {
+  const kv = makeKV();
+  page = pageHtml();
+  const waits = [];
+  await worker.fetch(
+    new Request('https://w.example/api/pointrank?jcd=03&hd=' + TODAY, { headers: { origin: APP } }),
+    { BOATRACE_KV: kv },
+    { waitUntil: (p) => waits.push(p) }
+  );
+  await Promise.all(waits);
+  assert.strictEqual(kv.puts.length, 1);
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
