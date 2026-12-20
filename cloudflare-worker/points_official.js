@@ -6,7 +6,8 @@
 //
 //   - GET /api/pointrank?jcd=NN&hd=YYYYMMDD → { ok, rows: [{ no, rank, rate, pts, n }], diag, fetched_at }
 //     （ok: false の時は reason と diag。アプリは得点率を出さず、理由を出す）
-//   - KV には書かない（無料枠の書込を使わない）。edge に 10 分置き、場ごとに 10 分に 1 ページまでしか取りに行かない。
+//   - KV には書かない（無料枠の書込を使わない。2026-12-20 から、最後に取れた表だけは控える = 下の POINTRANK_LAST_PREFIX）。
+//     edge に 10 分置き、場ごとに 10 分に 1 ページまでしか取りに行かない。
 //     cron も使わない（アプリが欄を開いた時だけ）。
 //   - 作業環境から boatrace.jp に繋がらず、ページの実物を見ないで書いた読み方。表の見出しの「得点率」の列の位置で
 //     読み、見出しが見つからない・数が読めない時は ok: false と diag（表の数・見出し・読めた行の数）を返す。
@@ -25,6 +26,19 @@
 //   - 行に選手名（name。見出しに「選手名」「ボートレーサー」の列がある時）を足す。「計」の列（得点 − 減点）があれば得点にする。
 //   - 見出しが全部 rowspan=2 で 2 段目が無い表（浜名湖）で 1 位の行がずれて抜けていたので、列がそろった行はそのまま読む。
 //   - 見出しだけが表の常滑は、本文の文字から読む（得点率 = 得点 ÷ 出走回数 で確かめた並びだけ）。
+
+// 2026-12-20: 利用者の決定「3つとも」（KV の空きで足す案の 3 つ目）。最後に取れた表を KV に控え、公式サイトに断られた・
+//   つながらなかった時（レース場のサイトからも取れなかった時）は、その表を「前に取った表」（stale）として返す。
+//   大村は、その日の表を朝だけ公式に断られる（12/18・12/19）。
+//   - キーは場ごと `pointrank:last:<場>`。{ d: 書いた日 (JST), n: その日に書いた回数, hd, saved_at, out }。
+//   - 書くのは、表が読めた時（&src=venue の確かめは除く）で、日付が変わった・中身が変わって 3 時間たった時だけ。
+//     場ごとに 1 日 4 回まで（24 場でも 96 回。ふつうはアプリで見る場だけなので 1 日 10〜30 回）。3 日で消える。
+//   - 使うのは、同じ日か前の日の表だけ。応答は ok: true のまま stale: { hd, saved_at, reason } を付け、edge には 2 分だけ置く。
+//     節が替わった場で前の節の表を出さないよう、アプリが今日の番組表の選手と比べる（series_points.js）。
+export const POINTRANK_LAST_PREFIX = 'pointrank:last:';
+export const POINTRANK_SAVE_EVERY_MS = 3 * 3600000;
+export const POINTRANK_SAVE_MAX_PER_DAY = 4;
+const POINTRANK_LAST_TTL_SEC = 3 * 86400;
 
 export const POINTRANK_TTL_SEC = 600;
 export const POINTRANK_FAIL_TTL_SEC = 120;
@@ -487,7 +501,66 @@ function jstYmd(ms) {
   return d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0');
 }
 
-export async function handlePointRank(url, ctx, cors) {
+// YYYYMMDD の前の日
+function prevYmd(hd) {
+  const t = Date.UTC(+hd.slice(0, 4), +hd.slice(4, 6) - 1, +hd.slice(6, 8)) - 86400000;
+  return jstYmd(t - 9 * 3600000);
+}
+
+// 前に取った表を返してよい理由（公式に断られた・つながらなかった、レース場のサイトから読めなかった）。
+//   表がまだ無い（no_table / venue_no_data など）は、前の表を出さない（開催していない・節の初日の朝など）
+export function staleUsable(reason) {
+  return REFUSED.has(reason) || /^venue_(http_|fetch_error$)/.test(String(reason));
+}
+
+function rowsSig(rows) {
+  return JSON.stringify(rows || []);
+}
+
+// 読めた表を控える。書いたら true。KV を読めない時は書かない（その日の回数が分からない）
+export async function savePointRankLast(env, jcd, out, nowMs) {
+  if (!env || !env.BOATRACE_KV || !out || !out.ok || !Array.isArray(out.rows) || !out.rows.length) return false;
+  const key = POINTRANK_LAST_PREFIX + jcd;
+  let prev = null;
+  try {
+    const raw = await env.BOATRACE_KV.get(key);
+    prev = raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    return false;
+  }
+  const day = jstYmd(nowMs);
+  const n = prev && prev.d === day && Number.isFinite(prev.n) ? prev.n : 0;
+  if (n >= POINTRANK_SAVE_MAX_PER_DAY) return false;
+  if (prev && prev.hd === out.hd && prev.out) {
+    if (rowsSig(prev.out.rows) === rowsSig(out.rows)) return false; // 中身が同じ
+    const age = nowMs - Date.parse(prev.saved_at || '');
+    if (age >= 0 && age < POINTRANK_SAVE_EVERY_MS) return false;
+  }
+  const doc = { d: day, n: n + 1, hd: out.hd, saved_at: new Date(nowMs).toISOString(), out };
+  try {
+    await env.BOATRACE_KV.put(key, JSON.stringify(doc), { expirationTtl: POINTRANK_LAST_TTL_SEC });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+// 控えた表（同じ日か前の日の分だけ）。無い・読めない時は null
+export async function loadPointRankLast(env, jcd, hd) {
+  if (!env || !env.BOATRACE_KV) return null;
+  let doc;
+  try {
+    const raw = await env.BOATRACE_KV.get(POINTRANK_LAST_PREFIX + jcd);
+    doc = raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    return null;
+  }
+  if (!doc || !doc.out || doc.out.ok !== true || !Array.isArray(doc.out.rows) || !doc.out.rows.length) return null;
+  if (doc.hd !== hd && doc.hd !== prevYmd(hd)) return null;
+  return doc;
+}
+
+export async function handlePointRank(url, ctx, cors, env) {
   const jcd = url.searchParams.get('jcd') || '';
   const hd = url.searchParams.get('hd') || '';
   const src = url.searchParams.get('src') === 'venue' ? 'venue' : '';
@@ -572,7 +645,20 @@ export async function handlePointRank(url, ctx, cors) {
     out.jcd = jcd;
     out.hd = hd;
     out.fetched_at = new Date().toISOString();
-    const ttl = out.ok ? POINTRANK_TTL_SEC : POINTRANK_FAIL_TTL_SEC;
+    // 2026-12-20: 読めた表を控える（応答は待たせない）/ 断られた時は、控えた表を返す
+    let stale = false;
+    if (!src && out.ok && env && env.BOATRACE_KV) {
+      const save = savePointRankLast(env, jcd, out, Date.now()).catch(() => false);
+      if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(save);
+      else await save;
+    } else if (!src && staleUsable(out.reason)) {
+      const last = await loadPointRankLast(env, jcd, hd);
+      if (last) {
+        out = { ...last.out, jcd, hd, stale: { hd: last.hd, saved_at: last.saved_at, reason: out.reason } };
+        stale = true;
+      }
+    }
+    const ttl = out.ok && !stale ? POINTRANK_TTL_SEC : POINTRANK_FAIL_TTL_SEC;
     const body = JSON.stringify(out);
     const headers = {
       'content-type': 'application/json; charset=utf-8',

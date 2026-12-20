@@ -444,6 +444,74 @@ t('取得: 前に読めていて今回だけ読めない時は前の値を残し
   assert.strictEqual(ctx._loadSeriesOfficial('25', null, t0), false, '場の番号の外');
   assert.strictEqual(ctx._seriesOfficialFor('3', '19990101'), null, '別の日の値は使わない');
 });
+// ---- 2026-12-20: 公式に断られた時、Worker が返す「前に取った表」(stale) ----
+const EDO_NOS = EDO.rows.slice(0, 6).map((r) => r.no);
+const staleBody = (fetchedAt) =>
+  Object.assign(JSON.parse(JSON.stringify(EDO)), {
+    fetched_at: fetchedAt,
+    stale: { hd: '20261219', saved_at: fetchedAt, reason: 'http_403' },
+  });
+t('前に取った表 (stale): 「前に取った表です（日付 時刻 時点）」と書いて出す。1 行の時刻にも日付', async () => {
+  const boats = EDO_NOS.map((no, i) => ({ racer_boat_number: i + 1, racer_number: no, racer_name: '選手' + no }));
+  const ctx = ctxWith(['3'], { boats });
+  // 前の日の 20:40 JST
+  const today = ctx.todayStr();
+  const y = new Date(Date.UTC(+today.slice(0, 4), +today.slice(4, 6) - 1, +today.slice(6, 8)) - 86400000);
+  const md = y.getUTCMonth() + 1 + '/' + y.getUTCDate();
+  const iso = new Date(y.getTime() + 11 * 3600000 + 40 * 60000).toISOString(); // 11:40Z = 20:40 JST
+  stubFetch(ctx, () => ({ body: staleBody(iso) }));
+  await loaded(ctx);
+  const html = openHtml(ctx);
+  assert.ok(html.includes('公式サイトから今は取れないので、前に取った表です（' + md + ' 20:40 時点）。'), html);
+  assert.ok(html.includes('（' + md + ' 20:40 時点）</span>') || html.includes(md + ' 20:40 時点）'), '1 行');
+  assert.ok(!html.includes('最新の取得に失敗したので'));
+  assert.ok(rowOf(html, 4677).includes('4677'), '表を出す');
+  // 今日の分なら時刻だけ
+  const ctx2 = ctxWith(['3'], { boats });
+  const isoToday = new Date(
+    Date.UTC(+today.slice(0, 4), +today.slice(4, 6) - 1, +today.slice(6, 8)) - 9 * 3600000 + 8 * 3600000
+  ).toISOString(); // 08:00 JST
+  stubFetch(ctx2, () => ({ body: staleBody(isoToday) }));
+  await loaded(ctx2);
+  assert.ok(openHtml(ctx2).includes('前に取った表です（08:00 時点）。'));
+});
+t('前に取った表 (stale): 今日走る選手の半分も表に載っていなければ（節が替わった）出さず、断られた理由', async () => {
+  const boats = [1, 2, 3, 4, 5, 6].map((b) => ({ racer_boat_number: b, racer_number: 9000 + b, racer_name: '新' + b }));
+  const ctx = ctxWith(['3'], { boats });
+  stubFetch(ctx, () => ({ body: staleBody('2026-12-19T11:40:00Z') }));
+  await loaded(ctx);
+  const html = ctx._seriesPointsHtml('3');
+  assert.ok(html.includes('出せません（公式サイトに断られました）'), html);
+  assert.ok(!html.includes('<table'));
+});
+t('前に取った表 (stale): 1 分で取り直す。手元にもっと新しい表がある時は手元の表を残す', async () => {
+  const ctx = ctxWith(['3']);
+  let stale = false;
+  stubFetch(ctx, () => (stale ? { body: staleBody('2026-12-19T11:40:00Z') } : edo()()));
+  const t0 = 1e13;
+  ctx._loadSeriesOfficial('3', null, t0);
+  await ticks();
+  stale = true;
+  ctx._loadSeriesOfficial('3', null, t0 + 11 * 60000);
+  await ticks();
+  const off = ctx._seriesOfficialFor('3');
+  assert.strictEqual(off.stale, undefined, '手元の新しい表');
+  assert.strictEqual(off.last_fail, 'http_403');
+  // 手元に何も無ければ stale を使い、1 分で取り直す
+  const ctx2 = ctxWith(['3']);
+  stubFetch(ctx2, () => ({ body: staleBody('2026-12-19T11:40:00Z') }));
+  ctx2._loadSeriesOfficial('3', null, t0);
+  await ticks();
+  assert.ok(ctx2._seriesOfficialFor('3').stale);
+  assert.strictEqual(ctx2._loadSeriesOfficial('3', null, t0 + 50000), false);
+  assert.strictEqual(ctx2._loadSeriesOfficial('3', null, t0 + 61000), true, 'stale の後は 1 分');
+  await ticks();
+  // 取れるようになったら替える
+  stubFetch(ctx2, edo());
+  ctx2._loadSeriesOfficial('3', null, t0 + 3 * 61000);
+  await ticks();
+  assert.strictEqual(ctx2._seriesOfficialFor('3').stale, undefined);
+});
 t('取得: 通信できない環境（fetch が無い）では取りに行かず、見出しは従来どおり', () => {
   const ctx = ctxWith(['3']);
   ctx.fetch = undefined;

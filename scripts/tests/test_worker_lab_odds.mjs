@@ -261,7 +261,7 @@ await t('締切まで 1〜5 分のレースだけ、締切の近い順に 8 レ�
   assert.ok(due.every((d) => d.closeMin - tick >= 1 && d.closeMin - tick <= 5));
 });
 
-await t('取ったオッズを 1 件にまとめて書く（3 日で消える）。取れたレースが無ければ書かない', async () => {
+await t('取ったオッズを 1 件にまとめて書く（14 日で消える）。取れたレースが無ければ書かない', async () => {
   const tick = M0 + 2;
   const kv = makeKV();
   await kv.put(
@@ -275,11 +275,11 @@ await t('取ったオッズを 1 件にまとめて書く（3 日で消える）
   pages = allPages();
   const before = kv.puts.length;
   const r = await L.labOddsTick({ BOATRACE_KV: kv }, tick * 60000, P.PUSH_KEYS.index);
-  assert.deepStrictEqual(r, { races: 2, got: 2, wrote: true });
+  assert.deepStrictEqual(r, { races: 2, got: 2, early: 0, early_got: 0, wrote: true });
   assert.strictEqual(kv.puts.length - before, 1, '書込は 1 回');
   const put = kv.puts[kv.puts.length - 1];
   assert.strictEqual(put.key, `labodds:${HD}:${tick}`);
-  assert.strictEqual(put.opts && put.opts.expirationTtl, 3 * 86400);
+  assert.strictEqual(put.opts && put.opts.expirationTtl, 14 * 86400);
   const doc = JSON.parse(await kv.get(`labodds:${HD}:${tick}`));
   assert.deepStrictEqual(Object.keys(doc.r).sort(), ['12-1', '3-5']);
   const r35 = doc.r['3-5'];
@@ -301,15 +301,98 @@ await t('取ったオッズを 1 件にまとめて書く（3 日で消える）
   await kv2.put(P.PUSH_KEYS.index, indexWith([[3, 5, tick + 3]]));
   const n2 = kv2.puts.length;
   const r2 = await L.labOddsTick({ BOATRACE_KV: kv2 }, tick * 60000, P.PUSH_KEYS.index);
-  assert.deepStrictEqual(r2, { races: 1, got: 0, wrote: false });
+  assert.deepStrictEqual(r2, { races: 1, got: 0, early: 0, early_got: 0, wrote: false });
   assert.strictEqual(kv2.puts.length, n2);
   // 締切の近いレースが無い回は、ページを読まない・書かない
   calls = [];
   const kv3 = makeKV();
   await kv3.put(P.PUSH_KEYS.index, indexWith([[3, 5, tick + 30]]));
   const r3 = await L.labOddsTick({ BOATRACE_KV: kv3 }, tick * 60000, P.PUSH_KEYS.index);
-  assert.deepStrictEqual(r3, { races: 0, got: 0, wrote: false });
+  assert.deepStrictEqual(r3, { races: 0, got: 0, early: 0, early_got: 0, wrote: false });
   assert.strictEqual(calls.length, 0);
+});
+
+await t('2026-12-20: 締切まで 11〜15 分のレースの単勝も、同じ文書に入れる（e）。単勝のページだけ・8 レースまで', async () => {
+  const tick = M0 + 2;
+  const kv = makeKV();
+  const rows = [[3, 5, tick + 3]];
+  for (let lead = 9; lead <= 17; lead++) rows.push([4, lead, tick + lead]);
+  for (let s = 10; s <= 17; s++) rows.push([s, 1, tick + 13]);
+  await kv.put(P.PUSH_KEYS.index, indexWith(rows));
+  pages = allPages();
+  const before = kv.puts.length;
+  const r = await L.labOddsTick({ BOATRACE_KV: kv }, tick * 60000, P.PUSH_KEYS.index);
+  assert.deepStrictEqual(r, { races: 1, got: 1, early: 8, early_got: 8, wrote: true });
+  assert.strictEqual(kv.puts.length - before, 1, '書込は回ごとに 1 回のまま');
+  const doc = JSON.parse(await kv.get(`labodds:${HD}:${tick}`));
+  assert.deepStrictEqual(Object.keys(doc.r), ['3-5']);
+  const keys = Object.keys(doc.e);
+  assert.strictEqual(keys.length, 8);
+  for (const k of keys) {
+    const e = doc.e[k];
+    assert.deepStrictEqual(Object.keys(e).sort(), ['c', 'w']);
+    assert.ok(e.c - tick >= 11 && e.c - tick <= 15, k);
+    assert.strictEqual(Object.keys(e.w).length, 6);
+  }
+  assert.ok(!keys.includes('4-9') && !keys.includes('4-10') && !keys.includes('4-16'), '11〜15 分だけ');
+  const bj = calls.filter((u) => u.includes('boatrace.jp'));
+  assert.strictEqual(bj.length, 4 + 8, '直前 1 レース × 4 ページ + 少し前 8 レース × 単勝 1 ページ');
+  assert.strictEqual(bj.filter((u) => /\/oddstf\?/.test(u)).length, 1 + 8);
+});
+
+await t('2026-12-20: 1 回に読むページは 32 枚まで（直前のレースが多い回は、少し前の分を減らす）', async () => {
+  const tick = M0 + 2;
+  for (const [nDue, nEarly] of [
+    [0, 8],
+    [6, 8],
+    [7, 4],
+    [8, 0],
+  ]) {
+    const kv = makeKV();
+    const rows = [];
+    for (let i = 0; i < nDue; i++) rows.push([1 + i, 1, tick + 1 + (i % 5)]);
+    for (let i = 0; i < 10; i++) rows.push([1 + i, 2, tick + 11 + (i % 5)]);
+    await kv.put(P.PUSH_KEYS.index, indexWith(rows));
+    pages = allPages();
+    calls = [];
+    const r = await L.labOddsTick({ BOATRACE_KV: kv }, tick * 60000, P.PUSH_KEYS.index);
+    assert.deepStrictEqual([r.races, r.early], [nDue, nEarly], '直前 ' + nDue);
+    const n = calls.filter((u) => u.includes('boatrace.jp')).length;
+    assert.ok(n <= L.LAB_ODDS_MAX_PAGES, n + ' 枚');
+    // subrequest: 32 件 + 毎分の通知 6 件で 50 件の内
+    assert.ok(n + 6 <= 50);
+  }
+});
+
+await t('2026-12-20: 少し前のレースだけの回も書く。どれも取れなければ書かない', async () => {
+  const tick = M0 + 2;
+  const kv = makeKV();
+  await kv.put(P.PUSH_KEYS.index, indexWith([[6, 2, tick + 12]]));
+  pages = allPages();
+  const before = kv.puts.length;
+  const r = await L.labOddsTick({ BOATRACE_KV: kv }, tick * 60000, P.PUSH_KEYS.index);
+  assert.deepStrictEqual(r, { races: 0, got: 0, early: 1, early_got: 1, wrote: true });
+  assert.strictEqual(kv.puts.length - before, 1);
+  const doc = JSON.parse(await kv.get(`labodds:${HD}:${tick}`));
+  assert.deepStrictEqual([Object.keys(doc.r).length, Object.keys(doc.e)], [0, ['6-2']]);
+  pages = {};
+  const kv2 = makeKV();
+  await kv2.put(P.PUSH_KEYS.index, indexWith([[6, 2, tick + 12]]));
+  const n2 = kv2.puts.length;
+  const r2 = await L.labOddsTick({ BOATRACE_KV: kv2 }, tick * 60000, P.PUSH_KEYS.index);
+  assert.deepStrictEqual(r2, { races: 0, got: 0, early: 1, early_got: 0, wrote: false });
+  assert.strictEqual(kv2.puts.length, n2);
+});
+
+await t('2026-12-20: 少し前の単勝は、レースごとに 1 回だけ当たる（5 分ごとの回で、締切まで 11〜15 分）', async () => {
+  for (let cm = M0 + 20; cm < M0 + 30; cm++) {
+    let hit = 0;
+    for (let w = M0; w < M0 + 30; w++) {
+      if ((((w % 5) + 5) % 5) !== L.LAB_ODDS_PHASE) continue;
+      if (L.labOddsEarlyDue({ r: [[1, 1, cm]] }, w).length) hit++;
+    }
+    assert.strictEqual(hit, 1, '締切 ' + cm);
+  }
 });
 
 await t('一部のページだけ取れたレースは、取れた券種だけ入れる', async () => {
@@ -334,7 +417,8 @@ await t('書込は 5 分に 1 回まで。レースのある時間（8:30〜21:0
   const n0 = kv.puts.length;
   for (let m = 0; m < 1440; m++) await L.labOddsTick({ BOATRACE_KV: kv }, (m0 + m) * 60000, P.PUSH_KEYS.index);
   const n = kv.puts.length - n0;
-  assert.ok(n >= 140 && n <= 152, '書込 ' + n + ' 回');
+  // 2026-12-20: 少し前（11〜15 分）の単勝だけがある回（朝の最初のレースの前）の分、数回増える
+  assert.ok(n >= 140 && n <= 155, '書込 ' + n + ' 回');
   const perTick = {};
   kv.puts.slice(n0).forEach((p) => (perTick[p.key] = (perTick[p.key] || 0) + 1));
   assert.ok(

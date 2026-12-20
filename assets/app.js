@@ -17661,7 +17661,7 @@ async function _loadNextOpen(){
     if (!base) return false;
     var key = String(n);
     var e = _spOff[key];
-    var ttl = e && e.data && e.data.ok ? SPO_TTL_MS : SPO_RETRY_MS;
+    var ttl = e && e.data && e.data.ok && !e.data.stale ? SPO_TTL_MS : SPO_RETRY_MS;
     if (e && e.hd === hd && (e.loading || t - e.at < ttl)) return false;
     var keep = e && e.hd === hd ? e.data : null;
     e = _spOff[key] = { at: t, hd, loading: true, data: keep };
@@ -17678,7 +17678,10 @@ async function _loadNextOpen(){
       if (cur !== e) return;
       e.loading = false;
       if (j && typeof j === "object" && typeof j.ok === "boolean") {
-        if (j.ok || !(e.data && e.data.ok)) e.data = j;
+        var fresh = e.data && e.data.ok && !e.data.stale;
+        var staleJ = j.ok && j.stale && typeof j.stale === "object";
+        if (staleJ && fresh) e.data.last_fail = typeof j.stale.reason === "string" ? j.stale.reason : "error";
+        else if (j.ok || !(e.data && e.data.ok)) e.data = j;
         else e.data.last_fail = typeof j.reason === "string" ? j.reason : "error";
       } else if (!(e.data && e.data.ok)) {
         e.data = { ok: false, reason: "network" };
@@ -17769,6 +17772,27 @@ async function _loadNextOpen(){
     };
     return p(d.getUTCHours()) + ":" + p(d.getUTCMinutes());
   }
+  function _spWhen(iso) {
+    var t = Date.parse(iso);
+    if (!isFinite(t)) return "";
+    var d = new Date(t + 9 * 3600 * 1e3);
+    var ymd = d.getUTCFullYear() * 1e4 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
+    var today = typeof todayStr === "function" ? todayStr() : "";
+    var hm = _spHm(iso);
+    return String(ymd) === today ? hm : d.getUTCMonth() + 1 + "/" + d.getUTCDate() + " " + hm;
+  }
+  function _spStaleFits(rows, names) {
+    var known = Object.keys(names || {});
+    if (!known.length || !rows.length) return true;
+    var inTable = {};
+    rows.forEach(function(r) {
+      inTable[r.no] = true;
+    });
+    var hit = known.filter(function(no) {
+      return inTable[no] === true;
+    }).length;
+    return hit * 2 >= known.length;
+  }
   function _spGroups(rows) {
     var multi = rows.some(function(r) {
       return _spInt(r.g) !== null;
@@ -17849,7 +17873,7 @@ async function _loadNextOpen(){
     if (off && off.loading) return "\u53D6\u308A\u306B\u884C\u3063\u3066\u3044\u307E\u3059";
     var rows = _spRowsOf(off);
     if (!rows.length) return "\u51FA\u305B\u307E\u305B\u3093\uFF08" + _spWhy(off && off.reason) + "\uFF09";
-    var hm = _spHm(off.fetched_at);
+    var hm = off.stale ? _spWhen(off.fetched_at) : _spHm(off.fetched_at);
     var groups = _spGroups(rows);
     var s = groups.length === 1 ? _spTop(rows, names) : groups.map(function(g, i) {
       return _spGroupLabel(sid, groups, i) + " " + _spTop(g, names);
@@ -17894,7 +17918,10 @@ async function _loadNextOpen(){
       });
       if (both) s += "\u540C\u3058\u9078\u624B\u304C\u4E21\u65B9\u306E\u8868\u306B\u8F09\u3063\u3066\u3044\u308B\u3053\u3068\u304C\u3042\u308A\u307E\u3059\uFF08\u516C\u5F0F\u306E\u8868\u306E\u3068\u304A\u308A\uFF09\u3002";
     }
-    if (typeof off.last_fail === "string") s += "\u6700\u65B0\u306E\u53D6\u5F97\u306B\u5931\u6557\u3057\u305F\u306E\u3067\u3001\u524D\u306B\u53D6\u3063\u305F\u5024\u3067\u3059\u3002";
+    if (off.stale && typeof off.stale === "object") {
+      var when = _spWhen(off.fetched_at);
+      s += "\u516C\u5F0F\u30B5\u30A4\u30C8\u304B\u3089\u4ECA\u306F\u53D6\u308C\u306A\u3044\u306E\u3067\u3001\u524D\u306B\u53D6\u3063\u305F\u8868\u3067\u3059" + (when ? "\uFF08" + when + " \u6642\u70B9\uFF09" : "") + "\u3002";
+    } else if (typeof off.last_fail === "string") s += "\u6700\u65B0\u306E\u53D6\u5F97\u306B\u5931\u6557\u3057\u305F\u306E\u3067\u3001\u524D\u306B\u53D6\u3063\u305F\u5024\u3067\u3059\u3002";
     return '<div class="vt-note">' + s + "</div>";
   }
   function _seriesPointsHtml(sid) {
@@ -17903,6 +17930,9 @@ async function _loadNextOpen(){
     var off = typeof of === "function" ? of(sid) : null;
     if (!off) return "";
     var names = _spProgramNames(sid);
+    if (off.stale && typeof off.stale === "object" && !_spStaleFits(_spRowsOf(off), names)) {
+      off = { ok: false, reason: typeof off.stale.reason === "string" ? off.stale.reason : "fetch_error" };
+    }
     var rows = _spRowsOf(off);
     var lead = '<span class="vt-lead"><span class="vt-tag">\u5F97\u70B9\u7387</span>' + _spLead(off, names, sid) + "</span>";
     if (!rows.length) return '<div class="vt"><div class="vt-head">' + lead + "</div></div>";
@@ -19636,7 +19666,7 @@ async function _loadNextOpen(){
   }
   var _labArchiveBusy = false;
   var _labArchiveAt = 0;
-  var LAB_ARCHIVE_DAYS = 3;
+  var LAB_ARCHIVE_DAYS = 14;
   async function _labArchivePass(opt) {
     opt = opt || {};
     var now = opt.now || Date.now();

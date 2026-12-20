@@ -2472,7 +2472,7 @@ export default {
       //   5 分に 1 回だけ働き、KV の書込はその回に 1 件まで。通知とは別の try で、失敗しても通知に響かない。
       try {
         const lr = await labOddsTick(env, event.scheduledTime, PUSH_KEYS.index);
-        if (lr && lr.races) console.log('lab odds:', JSON.stringify(lr));
+        if (lr && (lr.races || lr.early)) console.log('lab odds:', JSON.stringify(lr));
       } catch (e) {
         console.error('lab odds tick failed:', String(e && e.message ? e.message : e).slice(0, 200));
       }
@@ -2600,7 +2600,7 @@ export default {
     // 2026-12-15: 裏ページの比べ用に控えた、締切直前のオッズ（lab_odds.js）
     if (url.pathname === '/api/lab-odds') return handleLabOdds(env, url, CORS);
     // 2026-12-16: 公式の得点率（points_official.js）。アプリが得点率の欄を開いた時だけ。edge に 10 分
-    if (url.pathname === '/api/pointrank') return handlePointRank(url, ctx, CORS);
+    if (url.pathname === '/api/pointrank') return handlePointRank(url, ctx, CORS, env);
     if (url.pathname === '/api/previews') return serveFromKV(env, 'previews', ctx);
     if (url.pathname === '/api/programs') return serveFromKV(env, 'programs', ctx);
     if (url.pathname === '/api/results')  return serveFromKV(env, 'results', ctx);

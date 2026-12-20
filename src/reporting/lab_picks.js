@@ -636,7 +636,7 @@ function _labFairBets(lm, r) {
 
 var _labArchiveBusy = false,
   _labArchiveAt = 0;
-var LAB_ARCHIVE_DAYS = 3; // サーバーの控えが残る日数（lab_odds.js の LAB_ODDS_TTL_SEC）
+var LAB_ARCHIVE_DAYS = 14; // サーバーの控えが残る日数（lab_odds.js の LAB_ODDS_TTL_SEC。2026-12-20 に 3 → 14 日）
 
 /**
  * 締切を過ぎて lab_m が残っているレースを、サーバーの控えのオッズで組にする（lab_bets2）。

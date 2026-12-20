@@ -7,18 +7,32 @@
 //   _labArchivePass）は、締切の時点で作った予想と、このオッズで、選んだ買い方を全部同じレースで判定する。
 //
 //   - KV の書込は 5 分に 1 回まで（締切の近いレースがある回だけ。レースは朝 8 時半〜夜 9 時なので 1 日 150 回ほど）。本体と共用の
-//     無料枠 1,000 回/日を使いすぎないよう、レースごとではなく回ごとにまとめる。3 日で消える。
+//     無料枠 1,000 回/日を使いすぎないよう、レースごとではなく回ごとにまとめる。14 日で消える（2026-12-20 まで 3 日）。
 //   - 1 回に取るのは 8 レースまで（ページは 4 枚ずつ = 32 件。無料プランの subrequest 50 件の内）。締切の近い順。
 //   - 表の読み方は、アプリの assets/app.js（_parseWinHtml / _parseExactaHtml / _parseTrifectaHtml /
 //     _oddsQuinellaFromRows / _oddsTrioFromRows）と同じ。DOM が無いので、表の td を正規表現で拾う。
 //     キーはアプリの oddsData と同じ形: 単勝 '1'、2連単 '1-2'、2連複 '1-2'（小さい順）、3連単 '1-2-3'、3連複 '1-2-3'（小さい順）。
 //   - 配る: GET /api/lab-odds?hd=YYYYMMDD&t=<分>,<分>,…（40 個まで）→ { docs: { <分>: 文書 } }。
+//
+// 2026-12-20: 利用者の決定「3つとも」（KV の空きで足す案）。
+//   - 控えを残す日数を 3 日 → 14 日にする（LAB_ODDS_TTL_SEC。アプリの LAB_ARCHIVE_DAYS も同じ）。
+//     裏ページを 3 日開かないと、そのあいだのレースが比べられなかった。KV の書込は増えない（期限が延びるだけ）。
+//   - 同じ回の文書に、締切まで 11〜15 分のレースの単勝オッズも入れる（e。オッズの動き = 直前に売れた艇を調べる材料）。
+//     取るのは単勝のページだけで 8 レースまで。ただし 1 回に読むページは、直前の分と合わせて 32 枚まで（今までの
+//     いちばん多い回と同じ。直前のレースが 7 レース以上ある回は、少し前の分を減らす）。無料プランの CPU 時間（10ms）に
+//     いちばん重い回が今より重くならないようにするため（ページを読む時間は、単勝 1 枚が 4 券種の 1 レース分の約 1 割）。
+//     subrequest も 32 件 + 毎分の通知 6 件で、50 件の内。書込は回ごとに 1 件のまま。直前のレースが無く、少し前のレース
+//     だけがある回（朝の最初のレースの前など、1 日に数回）だけ、書込が増える。
 
 export const LAB_ODDS_EVERY_MIN = 5;
 export const LAB_ODDS_PHASE = 2; // 分 % 5 がこの値の回に取る（データ更新の cron = 5 分の区切りとずらす）
 export const LAB_ODDS_LEAD_MAX = 5; // 締切まで 1〜5 分のレース
 export const LAB_ODDS_MAX_RACES = 8;
-export const LAB_ODDS_TTL_SEC = 3 * 86400;
+export const LAB_ODDS_EARLY_LEAD_MIN = 11; // 少し前の単勝: 締切まで 11〜15 分のレース（5 分ごとの回で 1 回ずつ当たる）
+export const LAB_ODDS_EARLY_LEAD_MAX = 15;
+export const LAB_ODDS_EARLY_MAX_RACES = 8;
+export const LAB_ODDS_MAX_PAGES = 32; // 1 回に読むページの数（直前 4 枚 × レース + 少し前 1 枚 × レース）
+export const LAB_ODDS_TTL_SEC = 14 * 86400;
 export const LAB_ODDS_MAX_KEYS = 40;
 const PAGES = { win: 'oddstf', exacta: 'odds2tf', trifecta: 'odds3t', trio: 'odds3f' };
 const FETCH_TIMEOUT_MS = 15000;
@@ -266,22 +280,37 @@ export async function captureRace(sid, rno, hd, closeMin) {
   return Object.keys(o).length > 1 ? o : null;
 }
 
+// 少し前の単勝だけ。{c: 締切の分, w}。取れなければ null
+export async function captureEarlyWin(sid, rno, hd, closeMin) {
+  const html = await fetchPage('win', sid, rno, hd);
+  const w = html ? parseWin(html) : null;
+  return w ? { c: closeMin, w } : null;
+}
+
 // この回に取るレース。index = 通知の索引 {r: [[場, R, 締切の分, …]]}（push.js の buildPushIndex）
-export function labOddsDue(index, tickMin) {
+//   lo〜hi = 締切までの分（既定は直前の 1〜5 分）、max = 取るレースの数
+export function labOddsDue(index, tickMin, lo, hi, max) {
+  const from = lo == null ? 1 : lo;
+  const to = hi == null ? LAB_ODDS_LEAD_MAX : hi;
   const rows = index && Array.isArray(index.r) ? index.r : [];
   const out = [];
   for (const row of rows) {
     if (!Array.isArray(row)) continue;
     const lead = row[2] - tickMin;
-    if (lead >= 1 && lead <= LAB_ODDS_LEAD_MAX) out.push({ sid: row[0], rno: row[1], closeMin: row[2] });
+    if (lead >= from && lead <= to) out.push({ sid: row[0], rno: row[1], closeMin: row[2] });
   }
   out.sort((a, b) => a.closeMin - b.closeMin || a.sid - b.sid || a.rno - b.rno);
-  return out.slice(0, LAB_ODDS_MAX_RACES);
+  return out.slice(0, max == null ? LAB_ODDS_MAX_RACES : max);
 }
 
-// 毎分の cron から呼ぶ。5 分に 1 回だけ働く。返り値は記録用 { races, got, wrote }
+// 締切まで 11〜15 分のレース（少し前の単勝を取る分）
+export function labOddsEarlyDue(index, tickMin) {
+  return labOddsDue(index, tickMin, LAB_ODDS_EARLY_LEAD_MIN, LAB_ODDS_EARLY_LEAD_MAX, LAB_ODDS_EARLY_MAX_RACES);
+}
+
+// 毎分の cron から呼ぶ。5 分に 1 回だけ働く。返り値は記録用 { races, got, early, early_got, wrote }
 export async function labOddsTick(env, scheduledTime, indexKey) {
-  const out = { races: 0, got: 0, wrote: false };
+  const out = { races: 0, got: 0, early: 0, early_got: 0, wrote: false };
   const nowMs = typeof scheduledTime === 'number' && scheduledTime > 0 ? scheduledTime : Date.now();
   const tickMin = Math.floor(nowMs / 60000);
   if (((tickMin % LAB_ODDS_EVERY_MIN) + LAB_ODDS_EVERY_MIN) % LAB_ODDS_EVERY_MIN !== LAB_ODDS_PHASE) return null;
@@ -294,16 +323,28 @@ export async function labOddsTick(env, scheduledTime, indexKey) {
     return out;
   }
   const due = labOddsDue(index, tickMin);
+  // 少し前の分は、直前の分を読んだ残りのページ数まで
+  const early = labOddsEarlyDue(index, tickMin).slice(0, Math.max(0, LAB_ODDS_MAX_PAGES - 4 * due.length));
   out.races = due.length;
-  if (!due.length) return out;
+  out.early = early.length;
+  if (!due.length && !early.length) return out;
   const hd = jstYmd(nowMs);
-  const got = await Promise.all(due.map((d) => captureRace(d.sid, d.rno, hd, d.closeMin).catch(() => null)));
+  const [got, gotE] = await Promise.all([
+    Promise.all(due.map((d) => captureRace(d.sid, d.rno, hd, d.closeMin).catch(() => null))),
+    Promise.all(early.map((d) => captureEarlyWin(d.sid, d.rno, hd, d.closeMin).catch(() => null))),
+  ]);
   const doc = { v: 1, at: Date.now(), r: {} };
   due.forEach((d, i) => {
     if (got[i]) doc.r[d.sid + '-' + d.rno] = got[i];
   });
+  const e = {};
+  early.forEach((d, i) => {
+    if (gotE[i]) e[d.sid + '-' + d.rno] = gotE[i];
+  });
   out.got = Object.keys(doc.r).length;
-  if (!out.got) return out;
+  out.early_got = Object.keys(e).length;
+  if (out.early_got) doc.e = e;
+  if (!out.got && !out.early_got) return out;
   await env.BOATRACE_KV.put(labOddsKey(hd, tickMin), JSON.stringify(doc), { expirationTtl: LAB_ODDS_TTL_SEC });
   out.wrote = true;
   return out;
