@@ -519,6 +519,40 @@ class TestDayChange(unittest.TestCase):
             self.assertEqual(s2["missing"], 0)
             self.assertIs(_out(d)["partial"], False)
 
+    def test_after_midnight_venues_still_pending_in_the_listing_are_fetched(self):
+        # 2026-12-22: 前の晩の一覧は、夜の開催の場の出走表がまだ出ていない時に作られ（pending）、その後の run が
+        #   届かなかった。0 時以降の run は、一覧に載った場だけを見て「取り切った」と判断し、pending の 4 場の番組が
+        #   朝まで出なかった。今日の分の時は pending の場も取りに行く（一覧の場の後ろ）。
+        with tempfile.TemporaryDirectory() as d:
+            _setup(d, {8: "10:27"})
+            path = os.path.join(d, "schedule", "tomorrow.json")
+            with open(path, encoding="utf-8") as f:
+                listing = json.load(f)
+            listing["pending"] = [20, 7]
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(listing, f)
+            self.assertEqual(_run(d, _Site())["missing"], 0, "夕方: 一覧の 8 場は取り切った")
+            site = _Site()
+            s = _run(d, site, now=NIGHT, target="today")
+            self.assertEqual(site.keys, [(7, r) for r in range(1, 13)] + [(20, r) for r in range(1, 13)])
+            self.assertEqual((s["source"], s["expected"], s["missing"]), ("listing+pending", 36, 0))
+            out = _out(d)
+            self.assertEqual({p["race_stadium_number"] for p in out["programs"]}, {7, 8, 20})
+            self.assertIs(out["partial"], False)
+            # 翌日分（夕方の run）では pending を取りに行かない（まだ出ていない。次の run の一覧を待つ）
+            self.assertEqual(_run(d, _Site(), target="tomorrow")["expected"], 12)
+
+    def test_after_midnight_a_venue_held_today_but_missing_from_the_listing_is_fetched(self):
+        # 一覧に無いが、月間日程では今日開催の場も取りに行く。開催の無い場は 1 ページで切り上げる
+        with tempfile.TemporaryDirectory() as d:
+            _setup(d, {8: "10:27"}, schedule=[8, 19, 14])
+            _run(d, _Site())
+            site = _Site(pages={14: (200, NODATA)})
+            s = _run(d, site, now=NIGHT, target="today")
+            self.assertEqual(site.keys, [(14, 1)] + [(19, r) for r in range(1, 13)])
+            self.assertEqual((s["updated"], s["no_data"], s["missing"]), (12, 1, 12))
+            self.assertEqual({p["race_stadium_number"] for p in _out(d)["programs"]}, {8, 19})
+
     def test_stale_listing_after_midnight_falls_back_to_the_schedule(self):
         with tempfile.TemporaryDirectory() as d:
             _setup(d, {3: "10:00"}, hd="20261128", schedule=[8])  # 一覧は前の日のまま

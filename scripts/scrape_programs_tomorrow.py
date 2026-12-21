@@ -26,6 +26,7 @@
   python3 scripts/scrape_programs_tomorrow.py                  翌日分を取る（夕方〜夜の run）
   python3 scripts/scrape_programs_tomorrow.py --target today   今日の分の続きを取る（0 時〜朝の run）。
       出走の一覧が無ければ（前の晩の run が 1 回も届かなかった時）、月間日程の開催場 × 12R を対象にする。
+      一覧があっても、pending の場と、月間日程で今日開催なのに一覧に無い場は足す（2026-12-22）。
 """
 from __future__ import annotations
 
@@ -116,8 +117,24 @@ def run(data_dir: str = "data", now: datetime.datetime | None = None, budget_sec
     day = (now + datetime.timedelta(days=1 if target == "tomorrow" else 0)).date()
     hd, iso = day.strftime("%Y%m%d"), day.isoformat()
     out_path = os.path.join(data_dir, OUT_REL)
-    want = expected_races(_load(os.path.join(data_dir, LIST_REL)), hd)
+    listing = _load(os.path.join(data_dir, LIST_REL))
+    want = expected_races(listing, hd)
     source = "listing"
+    if want and target == "today":
+        # 2026-12-22: 一覧を最後に作った run の時点で、出走表がまだ出ていなかった場（pending。夜の開催の場が多い）。
+        #   一覧 (tomorrow.json) は 15〜23 時の run でしか作り直さないので、その後の run が届かないと、0 時以降も
+        #   一覧に載らないままになる。12/22 は 21 時台の run が届かず、桐生・蒲郡・下関・若松の 4 場（48 レース）が
+        #   一覧から漏れ、この取得は「96/96 取り切った」と判断して何もしなかった（朝、4 場は番組が出なかった）。
+        #   今日の分の時は、pending の場と、月間日程で今日開催なのに一覧に無い場も × 12R で対象にする
+        #   （一覧の場の後ろ。開催が無ければ最初の 1 ページで切り上げる）。
+        listed = {sid for sid, _ in want}
+        extra = set(listing.get("pending") or []) if isinstance(listing, dict) else set()
+        extra |= set(stadiums_on(_load(os.path.join(data_dir, SCHEDULE_REL)), day))
+        extra = sorted(s for s in extra if isinstance(s, int) and not isinstance(s, bool)
+                       and 1 <= s <= 24 and s not in listed)
+        if extra:
+            want = want + [(sid, rno) for sid in extra for rno in range(1, RACES_PER_DAY + 1)]
+            source = "listing+pending"
     if not want and target == "today":
         # 前の晩の run が届かず、出走の一覧も無い。今日の出走表は公開済みなので、月間日程の開催場を対象にする
         #   （翌日分でこれをすると、公開前のページを 1 場 12 枚ずつ取りに行くことになるので、今日の分だけ）。
