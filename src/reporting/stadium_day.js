@@ -122,6 +122,7 @@ function _stadiumWaitingCard(sid, name) {
     '<span class="stadium-next-date">' +
     (off ? '&nbsp;' : '番組表待ち') +
     '</span>' +
+    (typeof globalThis._venueSiteCardHtml === 'function' ? globalThis._venueSiteCardHtml(sid) : '') +
     '</div>'
   );
 }

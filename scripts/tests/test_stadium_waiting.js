@@ -39,7 +39,8 @@ function render(ctx) {
   cards.forEach((c, i) => { by[i + 1] = c; });
   return by;
 }
-const text = (card) => card.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+// 2026-12-24: カードの中の「サイト ↗」（test_venue_site.mjs で見る）は除いて比べる
+const text = (card) => card.replace(/<a [^>]*>[^<]*<\/a>/g, '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
 const isWaiting = (card) => /data-waiting="1"/.test(card);
 
 function ctxWith({ labels, nextOpen, programs } = {}) {

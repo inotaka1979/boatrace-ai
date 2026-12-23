@@ -57,8 +57,8 @@
 <!-- PI-fix: critical + rest の両方を preload して起動を確実にする
      （rest 内に renderStats / predictRace / openRace / calcTodayStats 等
       ユーザ操作で即必要な関数があり、lazy load では race condition の温床） -->
-<link rel="preload" href="assets/app-critical.min.js?v=c91f47ca" as="script">
-<link rel="preload" href="assets/app-rest.min.js?v=c91f47ca" as="script">
+<link rel="preload" href="assets/app-critical.min.js?v=fb51a7fa" as="script">
+<link rel="preload" href="assets/app-rest.min.js?v=fb51a7fa" as="script">
 <!-- PG-8: critical data fetch を preload で先行（HTML parse と並列化） -->
 <link rel="preload" href="https://boatraceopenapi.github.io/programs/v2/today.json" as="fetch" crossorigin>
 <link rel="preload" href="https://boatraceopenapi.github.io/previews/v2/today.json" as="fetch" crossorigin>
@@ -135,6 +135,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku
 .stadium-card.inactive-stadium .stadium-name{color:#595959}
 .stadium-card.inactive-stadium .stadium-status{color:#595959}
 .stadium-card.inactive-stadium .stadium-next-date{font-size:11px;color:#1565C0;font-weight:600;margin-top:2px;display:block}
+/* 2026-12-24: 今日レースの無い場のカードは、押すとその場のサイトが開く（venue_site.js。::after でカード全体に広げる） */
+/* 後から「サイト ↗」の行が足されても高さが変わらないように、先に場所を取っておく（prerender のカードと同じ高さ） */
+.stadium-card.inactive-stadium{min-height:100px}
+.stadium-site{font-size:11px;line-height:14px;color:#1565C0;text-decoration:none}
+.stadium-site::after{content:"";position:absolute;inset:0}
 .stadium-name{font-weight:700;font-size:13px;display:block}
 .stadium-grade{font-size:12px;padding:1px 4px;border-radius:4px;display:inline-block;font-weight:700;position:absolute;top:3px;right:3px}
 .grade-sg{background:#FF2244;color:#fff}
@@ -281,6 +286,8 @@ table.lg td{white-space:nowrap}table.lg .lg-v{text-align:left}table.lg .pl{margi
 .rh-day{display:inline-block;font-size:12px;line-height:18px;font-weight:700;color:var(--text-sub);margin-left:6px;vertical-align:middle}
 .rh-day.day-final{background:#FFD54F;color:#3E2723;border-radius:4px;padding:0 6px}
 .rh-day.day-cancel{background:#C62828;color:#fff;border-radius:4px;padding:0 6px}
+.rh-site{float:right;position:relative;margin-left:8px;font-size:12px;line-height:22px;padding:0 10px;font-weight:400;color:var(--accent);border:1px solid var(--accent);border-radius:12px;text-decoration:none;white-space:nowrap}
+.rh-site::after{content:"";position:absolute;inset:-12px 0 -8px}
 .rh-title{font-size:12px;line-height:18px;font-weight:400;color:var(--text-sub);margin-top:2px}
 /* 2026-11-29: 場の特徴（レース一覧の見出しの下。venue_traits.js）。見出し (#racesTitle) の太字・16px は引き継がない */
 .vt{font-weight:400;font-size:12px;line-height:18px;color:var(--text);margin-top:6px;background:var(--card-bg);border:1px solid var(--border);border-radius:8px}
@@ -987,9 +994,9 @@ button.action-btn:active{background:#F0F0F0}
      旧 lazy 方式は code split 境界で race condition を起こし、ユーザ操作で
      ReferenceError が頻発するため撤廃。?v=N は HTTP cache bypass の
      cache-bust（SW は normalizeRequest で query を剥がす）。 -->
-<script src="assets/app-critical.min.js?v=c91f47ca" defer></script>
-<script src="assets/app-rest.min.js?v=c91f47ca" defer></script>
+<script src="assets/app-critical.min.js?v=fb51a7fa" defer></script>
+<script src="assets/app-rest.min.js?v=fb51a7fa" defer></script>
 <!-- 2026-12-08: 新しい版を公開した後、前の版の JS が動いていたら 1 回だけ読み直す見張り役（assets/app-guard.min.js） -->
-<script src="assets/app-guard.min.js?v=c91f47ca" defer></script>
+<script src="assets/app-guard.min.js?v=fb51a7fa" defer></script>
 </body>
 </html>

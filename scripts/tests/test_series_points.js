@@ -28,6 +28,8 @@ const INDEX_HTML = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 const EDO = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'pointrank_edogawa_20261216.json'), 'utf8'));
 const W = 'https://boatrace-scrape-trigger.inotaka1979.workers.dev'; // 本番の WORKER_BASE（openapi_client.js の定数）
 
+// 2026-12-24: 見出しの右の「場のサイト ↗」（中身は test_venue_site.mjs で見る）を除いた見出し
+const noSite = (h) => h.replace(/<a class="rh-site"[^>]*>[^<]*<\/a>/, '');
 let pass = 0,
   fail = 0;
 const queue = [];
@@ -517,7 +519,7 @@ t('取得: 通信できない環境（fetch が無い）では取りに行かず
   ctx.fetch = undefined;
   ctx.openStadium('3');
   assert.strictEqual(offFetches(ctx).length, 0);
-  assert.strictEqual(ctx._els.racesTitle.innerHTML, '江戸川 <span class="rh-grade grade-general">一般</span>');
+  assert.strictEqual(noSite(ctx._els.racesTitle.innerHTML), '江戸川 <span class="rh-grade grade-general">一般</span>');
 });
 
 // ---- 見出し・開閉 ----
@@ -541,7 +543,8 @@ t('見出し: 場を開くと取りに行き、取得中はそう書く。届い
   ctx._release();
   await ticks();
   const h = ctx._els.racesTitle.innerHTML;
-  assert.ok(h.startsWith('江戸川 <span class="rh-grade grade-general">一般</span><div class="vt">'), h.slice(0, 120));
+  // 2026-12-24: 場名の行には「場のサイト ↗」も入る（test_venue_site.mjs）
+  assert.ok(/^江戸川 <span class="rh-grade grade-general">一般<\/span>(<a class="rh-site"[^>]*>[^<]*<\/a>)?<div class="vt">/.test(h), h.slice(0, 300));
   assert.ok(h.includes('1位 4677 9.00'), h.slice(0, 300));
 });
 t('見出し: 届いた時に別の画面にいたら書き直さない', async () => {

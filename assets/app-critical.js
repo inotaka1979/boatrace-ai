@@ -3686,7 +3686,8 @@ var _backfillTimer = null;
         var iso = typeof _nextOpenMap === "object" && _nextOpenMap ? _nextOpenMap[sid] || "" : "";
         var dateLabel = _formatNextOpen(iso);
         var dateHtml = dateLabel ? '<span class="stadium-next-date">' + dateLabel + "</span>" : "";
-        html += '<div class="stadium-card inactive-stadium"' + (iso ? ' data-next-open="' + iso + '"' : "") + '><span class="stadium-name">' + name + '</span><span class="stadium-status">\u6B21\u7BC0</span>' + dateHtml + "</div>";
+        html += '<div class="stadium-card inactive-stadium"' + (iso ? ' data-next-open="' + iso + '"' : "") + '><span class="stadium-name">' + name + '</span><span class="stadium-status">\u6B21\u7BC0</span>' + dateHtml + // 2026-12-24: その場のサイトへのリンク（rest: venue_site.js）
+        (typeof _venueSiteCardHtml === "function" ? _venueSiteCardHtml(sid) : "") + "</div>";
       }
     }
     list.innerHTML = html;

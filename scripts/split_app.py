@@ -271,6 +271,8 @@ REST_ONLY_BUILD_MARKERS = {
     'REPORTING_STADIUM_RESULTS',
     # 2026-11-20: TOP まもなく締切帯 — predictRace を使うので rest
     'REPORTING_SOON_STRIP',
+    # 2026-12-24: 各場のサイトへのリンク。stadium_day.js（読み込みの最後に場カードを描き直す）より前に並ぶ名前にしてある
+    'REPORTING_SITE_LINKS',
     'REPORTING_STADIUM_DAY',
     # 2026-11-29: レース名（予選 / 準優勝戦 / 優勝戦 …）の表示。critical（openStadium）からは typeof guard で呼ぶ。
     'REPORTING_RACE_NAME',

@@ -186,6 +186,7 @@ export default [
       'src/reporting/race_detail_reason.js', // 2026-12-17: 予想の根拠（重み l2weights・FEATURE_PIPELINE を app.js から借りる）
       'src/reporting/stadium_results.js',
       'src/reporting/stadium_day.js',
+      'src/reporting/venue_site.js',
       'src/reporting/race_name.js',
       'src/discovery/origin_health.js',
       'src/discovery/venue_traits_loader.js',

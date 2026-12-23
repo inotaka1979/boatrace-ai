@@ -37,6 +37,8 @@ const l1 = () => JSON.parse(L1_TEXT);
 // 「1 コースが負けた時」の欄の艇番の印の数（勝つコースの表 5 + 勝ち方の行ごとに、勝ったコース 1 + 2 着 1〜2）
 const loseBadges = (v) => (v.lose1 ? 5 + v.lose1.pat.reduce((a, p) => a + 1 + p.s.length, 0) : 0);
 
+// 2026-12-24: 見出しの右の「場のサイト ↗」（中身は test_venue_site.mjs で見る）を除いた見出し
+const noSite = (h) => h.replace(/<a class="rh-site"[^>]*>[^<]*<\/a>/, '');
 let pass = 0,
   fail = 0;
 const queue = [];
@@ -737,7 +739,7 @@ t('データがまだ無い時: 見出しはそのまま出て 1 回だけ取り
     });
   };
   ctx.openStadium('1');
-  assert.strictEqual(ctx._els.racesTitle.innerHTML, '桐生 <span class="rh-grade grade-general">一般</span>');
+  assert.strictEqual(noSite(ctx._els.racesTitle.innerHTML), '桐生 <span class="rh-grade grade-general">一般</span>');
   ctx.openStadium('1'); // 定期更新での書き直し
   ctx.openStadium('1');
   const mine = () => ctx._fetches.filter((f) => f.url === 'data/db/venue_traits.json').length;
@@ -798,12 +800,12 @@ t('取れなかった時・データに無い場は、見出しだけ（従来�
   ctx.openStadium('1');
   await tick();
   await tick();
-  assert.strictEqual(ctx._els.racesTitle.innerHTML, '桐生 <span class="rh-grade grade-general">一般</span>');
+  assert.strictEqual(noSite(ctx._els.racesTitle.innerHTML), '桐生 <span class="rh-grade grade-general">一般</span>');
   const d = real();
   delete d.venues['1'];
   const ctx2 = ctxWith(['1'], d);
   ctx2.openStadium('1');
-  assert.strictEqual(ctx2._els.racesTitle.innerHTML, '桐生 <span class="rh-grade grade-general">一般</span>');
+  assert.strictEqual(noSite(ctx2._els.racesTitle.innerHTML), '桐生 <span class="rh-grade grade-general">一般</span>');
 });
 t('表示の部品がまだ読み込まれていない時: 1 回だけ読み込みを頼み、届いたら書き直す', async () => {
   const ctx = ctxWith(['1'], real());
@@ -820,7 +822,7 @@ t('表示の部品がまだ読み込まれていない時: 1 回だけ読み込�
   ctx._racesHead('1');
   ctx.document.getElementById('pageRaces').classList.add('active');
   ctx.currentStadium = '1';
-  assert.strictEqual(ctx._els.racesTitle.innerHTML, '桐生 <span class="rh-grade grade-general">一般</span>');
+  assert.strictEqual(noSite(ctx._els.racesTitle.innerHTML), '桐生 <span class="rh-grade grade-general">一般</span>');
   ctx._racesHead('1');
   ctx._racesHead('1');
   assert.strictEqual(asked, 1, '待っている間は重ねて頼まない');
@@ -844,7 +846,7 @@ t('部品の読み込みに失敗したら、次に見出しを書く時にも�
   assert.strictEqual(asked, 1);
   await tick();
   await tick();
-  assert.strictEqual(ctx._els.racesTitle.innerHTML, '桐生 <span class="rh-grade grade-general">一般</span>');
+  assert.strictEqual(noSite(ctx._els.racesTitle.innerHTML), '桐生 <span class="rh-grade grade-general">一般</span>');
   ctx._racesHead('1');
   assert.strictEqual(asked, 2);
   await tick();
