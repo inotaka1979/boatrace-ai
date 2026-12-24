@@ -14657,7 +14657,8 @@ function racerBadges(boat,form,divergence){
         var iso = typeof _nextOpenMap === "object" && _nextOpenMap ? _nextOpenMap[sid] || "" : "";
         var dateLabel = _formatNextOpen(iso);
         var dateHtml = dateLabel ? '<span class="stadium-next-date">' + dateLabel + "</span>" : "";
-        html += '<div class="stadium-card inactive-stadium"' + (iso ? ' data-next-open="' + iso + '"' : "") + '><span class="stadium-name">' + name + '</span><span class="stadium-status">\u6B21\u7BC0</span>' + dateHtml + "</div>";
+        html += '<div class="stadium-card inactive-stadium"' + (iso ? ' data-next-open="' + iso + '"' : "") + '><span class="stadium-name">' + name + '</span><span class="stadium-status">\u6B21\u7BC0</span>' + dateHtml + // 2026-12-24: その場のサイトへのリンク（rest: venue_site.js）
+        (typeof _venueSiteCardHtml === "function" ? _venueSiteCardHtml(sid) : "") + "</div>";
       }
     }
     list.innerHTML = html;
@@ -14951,6 +14952,63 @@ function racerBadges(boat,form,divergence){
 })();
 
 /* BUILD:REPORTING_SOON_STRIP:END */
+/* BUILD:REPORTING_SITE_LINKS:START */
+"use strict";
+(() => {
+  // ../src/reporting/venue_site.js
+  var VENUE_SITES = [
+    "https://www.kiryu-kyotei.com/",
+    // 1 桐生
+    "https://www.boatrace-toda.jp/",
+    "https://www.boatrace-edogawa.com/",
+    "https://www.heiwajima.gr.jp/",
+    "https://www.boatrace-tamagawa.com/",
+    // 5 多摩川
+    "https://www.boatrace-hamanako.jp/",
+    "https://www.gamagori-kyotei.com/",
+    "https://www.boatrace-tokoname.jp/",
+    "https://www.boatrace-tsu.com/",
+    "https://www.boatrace-mikuni.jp/",
+    // 10 三国
+    "https://www.boatrace-biwako.jp/",
+    "https://www.boatrace-suminoe.jp/",
+    "https://www.boatrace-amagasaki.jp/",
+    "https://www.n14.jp/",
+    // 14 鳴門
+    "https://www.marugameboat.jp/",
+    // 15 丸亀
+    "https://www.kojimaboat.jp/",
+    "https://www.boatrace-miyajima.com/",
+    "https://www.boatrace-tokuyama.jp/",
+    "https://www.boatrace-shimonoseki.jp/",
+    "https://www.wmb.jp/",
+    // 20 若松
+    "https://www.boatrace-ashiya.com/",
+    "https://www.boatrace-fukuoka.com/",
+    "https://www.boatrace-karatsu.jp/",
+    "https://omurakyotei.jp/"
+    // 24 大村
+  ];
+  function _venueSiteUrl(sid) {
+    return VENUE_SITES[Number(sid) - 1] || "";
+  }
+  function _venueSiteLink(sid, cls, label) {
+    var url = _venueSiteUrl(sid);
+    if (!url) return "";
+    return '<a class="' + cls + '" href="' + url + '" target="_blank" rel="noopener noreferrer" aria-label="' + STADIUMS[Number(sid)] + '\u306E\u30B5\u30A4\u30C8\u3092\u958B\u304F">' + label + " \u2197</a>";
+  }
+  function _venueSiteHeadHtml(sid) {
+    return _venueSiteLink(sid, "rh-site", "\u5834\u306E\u30B5\u30A4\u30C8");
+  }
+  function _venueSiteCardHtml(sid) {
+    return _venueSiteLink(sid, "stadium-site", "\u30B5\u30A4\u30C8");
+  }
+  globalThis._venueSiteUrl = _venueSiteUrl;
+  globalThis._venueSiteHeadHtml = _venueSiteHeadHtml;
+  globalThis._venueSiteCardHtml = _venueSiteCardHtml;
+})();
+
+/* BUILD:REPORTING_SITE_LINKS:END */
 /* BUILD:REPORTING_STADIUM_DAY:START */
 "use strict";
 (() => {
@@ -15030,7 +15088,7 @@ function racerBadges(boat,form,divergence){
     if (!known) return "";
     label = String(label);
     var off = /中止|順延/.test(label);
-    return '<div class="stadium-card inactive-stadium" data-waiting="1"><span class="stadium-name">' + name + '</span><span class="stadium-status">' + (off ? "\u672C\u65E5 " + escText(label) : "\u672C\u65E5\u958B\u50AC") + '</span><span class="stadium-next-date">' + (off ? "&nbsp;" : "\u756A\u7D44\u8868\u5F85\u3061") + "</span></div>";
+    return '<div class="stadium-card inactive-stadium" data-waiting="1"><span class="stadium-name">' + name + '</span><span class="stadium-status">' + (off ? "\u672C\u65E5 " + escText(label) : "\u672C\u65E5\u958B\u50AC") + '</span><span class="stadium-next-date">' + (off ? "&nbsp;" : "\u756A\u7D44\u8868\u5F85\u3061") + "</span>" + (typeof globalThis._venueSiteCardHtml === "function" ? globalThis._venueSiteCardHtml(sid) : "") + "</div>";
   }
   globalThis._stadiumDayInfo = _stadiumDayInfo;
   globalThis._raceCancelled = _raceCancelled;
@@ -15146,7 +15204,7 @@ function racerBadges(boat,form,divergence){
     if (!first) return;
     var name = typeof STADIUMS !== "undefined" && STADIUMS[parseInt(sid, 10)] || "\u5834" + sid;
     var title = _raceTitleOf(first);
-    el.innerHTML = escText(name) + " " + _raceGradeHtml(first) + _raceDayHtml(sid) + (title ? '<div class="rh-title">' + escText(title) + "</div>" : "") + _racesHeadTraits(sid) + _racesHeadPoints(sid);
+    el.innerHTML = escText(name) + " " + _raceGradeHtml(first) + _raceDayHtml(sid) + (typeof globalThis._venueSiteHeadHtml === "function" ? globalThis._venueSiteHeadHtml(sid) : "") + (title ? '<div class="rh-title">' + escText(title) + "</div>" : "") + _racesHeadTraits(sid) + _racesHeadPoints(sid);
   }
   function _raceInfoLineHtml(sid, rn) {
     var race = _raceOf(sid, rn);

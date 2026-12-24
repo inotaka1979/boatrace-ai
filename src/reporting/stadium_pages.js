@@ -199,6 +199,8 @@ function renderStadiums() {
         '</span>' +
         '<span class="stadium-status">次節</span>' +
         dateHtml +
+        // 2026-12-24: その場のサイトへのリンク（rest: venue_site.js）
+        (typeof _venueSiteCardHtml === 'function' ? _venueSiteCardHtml(sid) : '') +
         '</div>';
     }
   }

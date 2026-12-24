@@ -59,6 +59,9 @@ async function runAll() {
   process.exit(fail ? 1 : 0);
 }
 
+// 2026-12-24: 見出しの右の「場のサイト ↗」（中身は test_venue_site.mjs で見る）を除いた見出し
+const noSite = (h) => h.replace(/<a class="rh-site"[^>]*>[^<]*<\/a>/, '');
+
 function fakeEl(id) {
   return {
     id,
@@ -282,7 +285,7 @@ t('場名・グレード・何日目・開催名', () => {
   setDayLabel(ctx, 8, '5日目');
   ctx.openStadium('8');
   assert.strictEqual(
-    ctx._els.racesTitle.innerHTML,
+    noSite(ctx._els.racesTitle.innerHTML),
     '常滑 <span class="rh-grade grade-sg">SG</span><span class="rh-day">5日目</span>' +
       '<div class="rh-title">第29回チャレンジカップ/G2レディースCC</div>',
   );
@@ -317,7 +320,7 @@ t('最終日・中止は場カードと同じ class', () => {
 t('何日目・開催名が分からなければ出さない / 開催名は escape する', () => {
   const a = ctxWith({ 8: { 1: {} } });
   a.openStadium('8');
-  assert.strictEqual(a._els.racesTitle.innerHTML, '常滑 <span class="rh-grade grade-general">一般</span>');
+  assert.strictEqual(noSite(a._els.racesTitle.innerHTML), '常滑 <span class="rh-grade grade-general">一般</span>');
   const b = ctxWith({ 8: { 1: { race_title: '<b>杯</b>' } } });
   b.openStadium('8');
   assert.ok(b._els.racesTitle.innerHTML.includes('<div class="rh-title">&lt;b&gt;杯&lt;/b&gt;</div>'), b._els.racesTitle.innerHTML);

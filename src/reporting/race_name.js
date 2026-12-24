@@ -8,6 +8,7 @@
 // 出す場所:
 //   - レース一覧（AI 予想・結果一覧）の各行: レース名。優勝戦・準優勝戦は色付き
 //   - レース一覧の見出し: 場名・グレード・何日目・開催名
+//     （2026-12-24: 場名の行の右に、その場のサイトへのリンク。venue_site.js）
 //     （2026-11-29: その下に「場の特徴」。中身は venue_traits.js = 必要な時だけ読む分。_racesHeadTraits）
 //   - レース詳細の見出しの下: レース名・距離（1800m 以外の時）・グレード・何日目・開催名
 //   - TOP「まもなく締切」: 優勝戦・準優勝戦の時だけ印
@@ -153,6 +154,7 @@ function _racesHead(sid) {
     ' ' +
     _raceGradeHtml(first) +
     _raceDayHtml(sid) +
+    (typeof globalThis._venueSiteHeadHtml === 'function' ? globalThis._venueSiteHeadHtml(sid) : '') +
     (title ? '<div class="rh-title">' + escText(title) + '</div>' : '') +
     _racesHeadTraits(sid) +
     _racesHeadPoints(sid);

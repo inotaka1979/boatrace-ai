@@ -142,6 +142,7 @@ async function main() {
     { marker: 'REPORTING_PAGE_ROUTER', src: 'reporting/page_router.js' },     // Phase 2 完遂続編 (showPage)
     { marker: 'REPORTING_STADIUM_PAGES', src: 'reporting/stadium_pages.js' }, // Phase 2 完遂続編 (renderStadiums + openStadium)
     { marker: 'REPORTING_SOON_STRIP', src: 'reporting/soon_strip.js' }, // 2026-11-20: TOP まもなく締切 (rest bundle)
+    { marker: 'REPORTING_SITE_LINKS', src: 'reporting/venue_site.js' }, // 2026-12-24: 各場のサイトへのリンク (rest bundle)
     { marker: 'REPORTING_STADIUM_DAY', src: 'reporting/stadium_day.js' }, // 2026-11-20: TOP 何日目/最終日/中止 (rest bundle)
     { marker: 'REPORTING_RACE_NAME', src: 'reporting/race_name.js' }, // 2026-11-29: レース名（予選 / 準優勝戦 / 優勝戦 …）の表示 (rest bundle)
     { marker: 'REPORTING_STADIUM_RESULTS', src: 'reporting/stadium_results.js' }, // マクール風 結果一覧ビュー (rest bundle)
