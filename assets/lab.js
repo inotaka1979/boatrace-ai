@@ -2,6 +2,10 @@
  *
  * データは data/lab/bet_compare.json（scripts/bet_compare.py が作る）。マス（買い方 × 場 × 月 × レースの判定）ごとの
  * 合計を、画面で選んだ条件の分だけ足して出す。アプリの本体とは別のページ（ナビからは辿れない）。
+ * 2026-12-24: 「最近」の表を足した。データは data/lab/recent.json（scripts/lab_recent.mjs が毎日 1 日分ずつ足す）。
+ *   見るデータは 3 つで、混ぜない: 最近（オッズを使わない買い方・全レース）/ 最近・締切前オッズ（全部の買い方・締切直前の
+ *   オッズが残っているレースだけ）/ 過去（bet_compare.json。確定オッズ・2026-10-18 まで）。レースの少ない「最近」は、
+ *   過去の回収率の順に並べ、過去との差が偶然のぶれを超えた時だけ、そう書く（labVerdict）。
  * 集計の関数（labAggregate・labRoiCI）は node からも読める（scripts/tests/test_lab_page.js）。
  */
 (function (root) {
@@ -129,8 +133,97 @@
     return { ids: ok, budget: Math.min(Math.max(b, 0), 1000000), ts: Date.now() };
   }
 
+  /**
+   * 最近の回収率を、過去の回収率と比べて言えること。
+   *   few  = 当たりが 30 レースに満たない（幅の目安も当てにならない）
+   *   same = 差が標準誤差の 3 倍以内 / high・low = それを超えた（買い方が 40 通りほど並ぶので、2 倍では偶然が毎回混ざる）
+   *   none = 比べる過去が無い（オッズを使う買い方。過去の表は確定オッズなので並べない）
+   */
+  function labVerdict(t, ci, past) {
+    if (!ci || t.hits < 30) return 'few';
+    if (past == null) return 'none';
+    var se = (ci.hi - ci.roi) / 1.96;
+    return Math.abs(ci.roi - past) <= 3 * se ? 'same' : ci.roi > past ? 'high' : 'low';
+  }
+
+  function labYmdJst(ms) {
+    return new Date(ms + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '');
+  }
+  function labDayDiff(a, b) {
+    var t = function (s) {
+      return Date.UTC(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8));
+    };
+    return Math.round((t(b) - t(a)) / 86400000);
+  }
+  function md(ymd) {
+    return +ymd.slice(4, 6) + '/' + +ymd.slice(6, 8);
+  }
+
+  /** recent.json → 表 1 つぶんのデータ（bet_compare.json と同じ形）。which = 'all' | 'pre'。数えた日が無ければ from・to は null */
+  function labRecentView(rec, which) {
+    var t = rec[which];
+    var days = rec.days.filter(function (d) {
+      return !d.skip && (which === 'all' ? d.n : d.o) > 0;
+    });
+    return {
+      strategies: t.strategies,
+      types: rec.types,
+      stadiums: rec.stadiums,
+      stake: rec.stake,
+      months: t.months,
+      rows: t.rows,
+      races: t.races,
+      from: days.length ? days[0].d : null,
+      to: days.length ? days[days.length - 1].d : null,
+    };
+  }
+
+  var WAIT_TEXT = {
+    results: '結果か展示がまだそろっていない',
+    programs: '出走表がまだ取れない',
+    form: '予想に使う集計がまだ無い',
+  };
+  var SKIP_TEXT = {
+    fit: '予想を作るのに使った日なので数えない',
+    nodata: '結果が取れなかったので数えない',
+    form: '予想に使う集計が無かったので数えない',
+  };
+  var ODDS_TEXT = { none: '控えが無い', error: '読めなかった（やり直す）', old: '控えが残っていない' };
+
+  /**
+   * 足した日の一覧（新しい順に n 日）。{d, races, odds}。足せなかった日・待っている日は、理由を文で。
+   * 控えは 14 日で消えるので、それより前の error は「読めなかった」（もうやり直せない）。
+   */
+  function labDayRows(rec, n, today) {
+    var out = rec.days.map(function (x) {
+      if (x.skip) return { d: x.d, races: SKIP_TEXT[x.skip] || '数えない', odds: '—' };
+      var odds = x.os === 'ok' ? x.o + ' レース' : ODDS_TEXT[x.os] || '—';
+      if (x.os === 'error' && labDayDiff(x.d, today) >= 14) odds = '読めなかった';
+      return { d: x.d, races: x.n + ' / ' + x.np + ' レース', odds: odds };
+    });
+    (rec.pending || []).forEach(function (x) {
+      out.push({ d: x.d, races: 'まだ足せない（' + (WAIT_TEXT[x.why] || x.why) + '）', odds: '—' });
+    });
+    out.sort(function (a, b) {
+      return a.d < b.d ? 1 : -1;
+    });
+    return out.slice(0, n);
+  }
+
+  /** 更新が止まっていそうなら、その文。1 日 1 回・前の日までなので、最後の日が 3 日以上前なら止まっている */
+  function labStaleText(rec, today) {
+    var last = rec.days.length ? rec.days[rec.days.length - 1].d : null;
+    if (!last) return 'まだ 1 日も足せていません。';
+    return labDayDiff(last, today) >= 3 ? md(last) + ' の後の分を足せていません（自動の更新が止まっているかもしれません）。' : '';
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
+      labVerdict: labVerdict,
+      labYmdJst: labYmdJst,
+      labRecentView: labRecentView,
+      labDayRows: labDayRows,
+      labStaleText: labStaleText,
       labAggregate: labAggregate,
       labRoiCI: labRoiCI,
       labMonthly: labMonthly,
@@ -141,7 +234,8 @@
   if (typeof document === 'undefined') return;
 
   // ───────── 画面 ─────────
-  var state = { data: null, pre: null, open: null, sel: [] };
+  // base = 過去の表（買い方の名前の一覧にも使う）。view = 見ているデータ、data = その表
+  var state = { data: null, base: null, rec: null, views: {}, view: null, open: null, sel: [] };
 
   function loadSaved() {
     try {
@@ -151,8 +245,12 @@
       return null;
     }
   }
+  // 選べる買い方の全部（「最近」の表はオッズを使う買い方を持たないので、見ている表からは作らない）
+  function allStrategies() {
+    return (state.base || state.views.pre).strategies;
+  }
   function labelOf(id) {
-    var d = state.data;
+    var d = { strategies: allStrategies() };
     for (var i = 0; i < d.strategies.length; i++) if (d.strategies[i].id === id) return d.strategies[i].label;
     return id;
   }
@@ -184,7 +282,7 @@
     var v = labPicksValue(
       state.sel,
       $('pkBudget').value,
-      state.data.strategies.map(function (s) {
+      allStrategies().map(function (s) {
         return s.id;
       })
     );
@@ -253,6 +351,8 @@
   function fillSelects(d) {
     var from = $('fFrom'),
       to = $('fTo');
+    from.textContent = '';
+    to.textContent = '';
     d.months.forEach(function (m, i) {
       var a = el('option', null, fmtMonth(m));
       a.value = m;
@@ -262,13 +362,25 @@
       to.appendChild(b);
       if (i === d.months.length - 1) b.selected = true;
     });
-    var st = $('fStadium');
+    // 場・券種の選びは、データを切り替えても残す
+    var st = $('fStadium'),
+      stSel = st.value;
+    st.textContent = '';
+    var allSt = el('option', null, '全場');
+    allSt.value = '0';
+    st.appendChild(allSt);
     d.stadiums.forEach(function (s) {
       var o = el('option', null, STADIUMS[s] || '場' + s);
       o.value = s;
       st.appendChild(o);
     });
-    var g = $('fGroup');
+    st.value = stSel || '0';
+    var g = $('fGroup'),
+      gSel = g.value;
+    g.textContent = '';
+    var allG = el('option', null, '全部');
+    allG.value = '';
+    g.appendChild(allG);
     var seen = {};
     d.strategies.forEach(function (s) {
       if (seen[s.group]) return;
@@ -277,10 +389,45 @@
       o.value = s.group;
       g.appendChild(o);
     });
+    g.value = gSel || '';
+    // 並び。「過去の回収率」は最近の表だけ
+    var so = $('fSort');
+    so.textContent = '';
+    [
+      ['past', '過去の回収率の高い順'],
+      ['roi', '回収率の高い順'],
+      ['hit', '的中率の高い順'],
+      ['order', '券種の順'],
+    ].forEach(function (x) {
+      if (x[0] === 'past' && (state.view === 'past' || !state.base)) return;
+      var o = el('option', null, x[1]);
+      o.value = x[0];
+      so.appendChild(o);
+    });
+    so.value = state.view === 'past' ? 'roi' : state.view === 'recent' && state.base ? 'past' : 'order';
+  }
+
+  // 過去の表の回収率（同じ場・同じ判定・全期間）。オッズを使う買い方は確定オッズなので入れない
+  function pastRoi(f) {
+    var out = {};
+    if (state.view === 'past' || !state.base) return out;
+    labAggregate(state.base, { stadium: f.stadium, types: f.types }).forEach(function (t, j) {
+      var s = state.base.strategies[j];
+      if (!s.odds && t.pts > 0) out[s.id] = t.pay / (t.pts * state.base.stake);
+    });
+    return out;
   }
 
   function render() {
     var d = state.data;
+    if (!d.months.length) {
+      // まだ 1 レースも無い表
+      $('summary').textContent = '';
+      renderTable([]);
+      renderChart([]);
+      renderViewNote([], 0);
+      return;
+    }
     var f = currentFilter();
     if (f.from > f.to) {
       var t = f.from;
@@ -288,17 +435,23 @@
       f.to = t;
     }
     var tot = labAggregate(d, f);
+    var past = pastRoi(f);
     var list = [];
     tot.forEach(function (t, j) {
       var s = d.strategies[j];
       if (f.group && s.group !== f.group) return;
       if (!(t.races > 0)) return;
       var ci = labRoiCI(t, d.stake);
-      list.push({ j: j, s: s, t: t, ci: ci, hit: t.hits / t.races });
+      var p = past[s.id] == null ? null : past[s.id];
+      list.push({ j: j, s: s, t: t, ci: ci, hit: t.hits / t.races, past: p });
     });
     if (f.sort === 'roi')
       list.sort(function (a, b) {
         return b.ci.roi - a.ci.roi;
+      });
+    else if (f.sort === 'past')
+      list.sort(function (a, b) {
+        return (b.past == null ? -1 : b.past) - (a.past == null ? -1 : a.past) || a.j - b.j;
       });
     else if (f.sort === 'hit')
       list.sort(function (a, b) {
@@ -330,9 +483,44 @@
       '・' +
       races.toLocaleString('ja-JP') +
       ' レース';
+    renderViewNote(tot, races);
     renderTable(list);
     renderChart(list);
     if (state.open != null) renderDetail(state.open);
+  }
+
+  // 「最近」の表の読み方。いちばん当たりやすい単勝◎でも、どのくらいぶれるかを数字で書く
+  function renderViewNote(tot, races) {
+    var text = '';
+    if (state.view !== 'past' && races > 0) {
+      var ci = labRoiCI(tot[0], state.data.stake);
+      if (ci)
+        text =
+          'まだ ' +
+          races.toLocaleString('ja-JP') +
+          ' レースなので、' +
+          state.data.strategies[0].label +
+          'でも回収率は ±' +
+          (ci.hi - ci.roi).toFixed(2) +
+          ' ほどぶれます。配当の大きい買い方はもっとぶれます。' +
+          (state.view === 'recent' && state.base ? '買い方の良し悪しは「過去」の表で決めてください。' : '');
+    } else if (state.view === 'pre' && !state.data.races) {
+      text = '締切前のオッズを残せたレースが、まだありません。下の「足した日」に理由が出ます。';
+    }
+    $('viewNote').textContent = text;
+  }
+
+  // 回収率の色。最近の表では、幅の下が 1 以上の時だけ緑（1 を超えただけでは偶然かもしれない）
+  function roiClass(x) {
+    if (state.view === 'past') return x.ci.roi >= 1 ? 'plus' : x.ci.roi >= 0.85 ? 'mid' : 'minus';
+    if (x.t.hits < 30) return 'few';
+    return x.ci.lo >= 1 ? 'plus' : x.ci.roi >= 0.85 ? 'mid' : 'minus';
+  }
+  function verdictText(x) {
+    var v = labVerdict(x.t, x.ci, x.past);
+    if (v === 'few') return '当たり ' + x.t.hits + ' 回。まだ比べられない';
+    if (v === 'none') return '';
+    return '過去 ' + x.past.toFixed(3) + { same: '・差は偶然の範囲', high: '・過去より高い', low: '・過去より低い' }[v];
   }
 
   function renderTable(list) {
@@ -352,11 +540,22 @@
       lab.appendChild(cb);
       lab.appendChild(el('span', null, x.s.label));
       name.appendChild(lab);
-      if (x.s.odds) name.appendChild(el('div', 'tag', '締切後の確定オッズで選択（実際より良く出る）'));
+      if (x.s.odds)
+        name.appendChild(
+          el(
+            'div',
+            'tag',
+            state.view === 'past' ? '締切後の確定オッズで選択（実際より良く出る）' : '締切 1〜5 分前のオッズで選択'
+          )
+        );
+      if (state.view !== 'past') {
+        var vt = verdictText(x);
+        if (vt) name.appendChild(el('div', 'ci', vt));
+      }
       tr.appendChild(name);
       tr.appendChild(el('td', 'num', pct(x.hit)));
       var r = el('td', 'num roi');
-      var big = el('div', x.ci.roi >= 1 ? 'plus' : x.ci.roi >= 0.85 ? 'mid' : 'minus', x.ci.roi.toFixed(3));
+      var big = el('div', roiClass(x), x.ci.roi.toFixed(3));
       r.appendChild(big);
       r.appendChild(el('div', 'ci', x.ci.lo.toFixed(2) + '〜' + x.ci.hi.toFixed(2)));
       tr.appendChild(r);
@@ -395,7 +594,7 @@
     });
     list.forEach(function (x, i) {
       var y = 6 + i * rowH;
-      var cls = x.ci.roi >= 1 ? 'bar plus' : 'bar';
+      var cls = roiClass(x) === 'plus' ? 'bar plus' : 'bar';
       if (state.open === x.j) cls += ' sel';
       var b = svg('rect', {
         x: left,
@@ -546,37 +745,108 @@
     if (state.open != null) $('detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
+  function renderDays() {
+    var box = $('days');
+    box.hidden = state.view === 'past' || !state.rec;
+    if (box.hidden) return;
+    var tb = $('daysBody');
+    tb.textContent = '';
+    labDayRows(state.rec, 14, labYmdJst(Date.now())).forEach(function (x) {
+      var tr = el('tr');
+      tr.appendChild(el('td', 'name', md(x.d)));
+      tr.appendChild(el('td', 'num', x.races));
+      tr.appendChild(el('td', 'num', x.odds));
+      tb.appendChild(tr);
+    });
+  }
+
+  function ymdSlash(s) {
+    return s.slice(0, 4) + '/' + s.slice(4, 6) + '/' + s.slice(6);
+  }
+
+  /** 見るデータを切り替える。v = 'recent' | 'pre' | 'past' */
+  function setView(v) {
+    var d = state.views[v];
+    if (!d) return;
+    state.view = v;
+    state.data = d;
+    state.open = null;
+    $('detail').hidden = true;
+    ['recent', 'pre', 'past'].forEach(function (k) {
+      var b = $('views').querySelector('[data-view="' + k + '"]');
+      b.setAttribute('aria-pressed', k === v ? 'true' : 'false');
+      b.disabled = !state.views[k];
+    });
+    $('meta').textContent = d.from
+      ? '期間 ' +
+        ymdSlash(d.from) +
+        '〜' +
+        ymdSlash(d.to) +
+        '・' +
+        d.races.toLocaleString('ja-JP') +
+        ' レース' +
+        (v === 'past' ? '・作成 ' + d.generated : '')
+      : '数えたレースはまだありません';
+    var warn = v !== 'past' && state.rec ? labStaleText(state.rec, labYmdJst(Date.now())) : '';
+    if (state.loadErr) warn = state.loadErr + warn;
+    $('viewWarn').textContent = warn;
+    $('viewWarn').hidden = !warn;
+    $('note').textContent = v === 'past' ? d.note || '' : '';
+    fillSelects(d);
+    render();
+    renderDays();
+    $('preclose').hidden = v !== 'past' || !(d.preclose && d.preclose.rows && d.preclose.rows.length);
+  }
+
+  function getJson(url) {
+    return fetch(url, { cache: 'no-cache' }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    });
+  }
+  // 片方が読めなくても、もう片方は出す
+  function settle(p) {
+    return p.then(
+      function (v) {
+        return { v: v };
+      },
+      function (e) {
+        return { e: (e && e.message) || String(e) };
+      }
+    );
+  }
+
   function start() {
     $('status').textContent = '読み込み中…';
-    fetch('data/lab/bet_compare.json', { cache: 'no-cache' })
-      .then(function (r) {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.json();
-      })
-      .then(function (d) {
-        state.data = d;
+    Promise.all([settle(getJson('data/lab/bet_compare.json')), settle(getJson('data/lab/recent.json'))])
+      .then(function (got) {
+        var base = got[0].v,
+          rec = got[1].v;
+        if (!base && !rec) throw new Error(got[0].e);
+        state.base = base || null;
+        state.rec = rec || null;
+        state.loadErr = !rec
+          ? '最近の表のデータを読めませんでした（' + got[1].e + '）。'
+          : !base
+            ? '過去の表のデータを読めませんでした（' + got[0].e + '）。'
+            : '';
+        if (base) state.views.past = base;
+        if (rec) {
+          state.views.recent = labRecentView(rec, 'all');
+          state.views.pre = labRecentView(rec, 'pre');
+        }
+        ['recent', 'pre', 'past'].forEach(function (k) {
+          var d = state.views[k];
+          $('vSub_' + k).textContent = !d ? '読めません' : d.to ? '〜' + md(d.to) + '・' + d.races.toLocaleString('ja-JP') + 'R' : 'まだ 0R';
+        });
         $('status').textContent = '';
-        $('meta').textContent =
-          '期間 ' +
-          d.from.slice(0, 4) +
-          '/' +
-          d.from.slice(4, 6) +
-          '/' +
-          d.from.slice(6) +
-          '〜' +
-          d.to.slice(0, 4) +
-          '/' +
-          d.to.slice(4, 6) +
-          '/' +
-          d.to.slice(6) +
-          '・' +
-          d.races.toLocaleString('ja-JP') +
-          ' レース・作成 ' +
-          d.generated;
-        $('note').textContent = d.note || '';
-        fillSelects(d);
         ['fFrom', 'fTo', 'fStadium', 'fGroup', 'fSort', 'ty_honmei', 'ty_middle', 'ty_ana'].forEach(function (id) {
           $(id).addEventListener('change', render);
+        });
+        $('views').addEventListener('click', function (e) {
+          var t = e.target;
+          while (t && t !== e.currentTarget && !(t.getAttribute && t.getAttribute('data-view'))) t = t.parentNode;
+          if (t && t !== e.currentTarget) setView(t.getAttribute('data-view'));
         });
         $('tbody').addEventListener('click', onClick);
         $('tbody').addEventListener('change', onPickChange);
@@ -585,7 +855,7 @@
           state.sel = labPicksValue(
             saved.ids,
             String(saved.budget || ''),
-            d.strategies.map(function (s) {
+            allStrategies().map(function (s) {
               return s.id;
             })
           ).ids;
@@ -595,8 +865,8 @@
         $('pkClear').addEventListener('click', clearPicks);
         renderPicks();
         $('chart').addEventListener('click', onClick);
-        render();
-        renderPreclose(d.preclose);
+        if (base) renderPreclose(base.preclose);
+        setView(rec && rec.all.races > 0 ? 'recent' : base ? 'past' : 'recent');
       })
       .catch(function (err) {
         $('status').textContent = 'データを読めませんでした（' + (err && err.message ? err.message : err) + '）';

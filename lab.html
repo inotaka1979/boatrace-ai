@@ -92,6 +92,46 @@
         line-height: 18px;
         color: var(--sub);
       }
+      .views {
+        display: flex;
+        gap: 6px;
+        margin-bottom: 8px;
+      }
+      .views button {
+        flex: 1;
+        min-height: 44px;
+        padding: 4px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--card);
+        color: var(--text);
+        font: inherit;
+        font-size: 12px;
+        line-height: 16px;
+      }
+      .views button[aria-pressed='true'] {
+        background: var(--head);
+        color: #fff;
+        font-weight: 700;
+      }
+      .views span {
+        display: block;
+        font-size: 10px;
+        line-height: 14px;
+        font-weight: 400;
+      }
+      .warn {
+        margin: 6px 0;
+        padding: 6px 8px;
+        border: 1px solid var(--mid);
+        border-radius: 6px;
+        color: var(--mid);
+        font-size: 12px;
+        line-height: 18px;
+      }
+      .few {
+        color: var(--sub);
+      }
       .filters {
         display: grid;
         grid-template-columns: 1fr 1fr;
@@ -316,7 +356,14 @@
     </header>
     <main>
       <div class="card">
+        <div class="views" id="views" role="group" aria-label="見るデータ">
+          <button type="button" data-view="recent" aria-pressed="false">最近<span id="vSub_recent"></span></button>
+          <button type="button" data-view="pre" aria-pressed="false">最近・締切前オッズ<span id="vSub_pre"></span></button>
+          <button type="button" data-view="past" aria-pressed="false">過去<span id="vSub_past"></span></button>
+        </div>
         <div class="meta" id="meta"></div>
+        <div class="warn" id="viewWarn" role="status" hidden></div>
+        <div class="sub" id="viewNote"></div>
         <div id="status"></div>
         <div class="filters">
           <div>
@@ -398,6 +445,23 @@
         <div id="chart"></div>
       </div>
 
+      <div class="card" id="days" hidden>
+        <h2>足した日（新しい 14 日）</h2>
+        <div class="sub">
+          毎日 1 回、前の日までの分を自動で足します。足した日は後から計算し直しません。
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>日</th>
+              <th>数えたレース</th>
+              <th>締切前オッズあり</th>
+            </tr>
+          </thead>
+          <tbody id="daysBody"></tbody>
+        </table>
+      </div>
+
       <div class="card" id="preclose" hidden>
         <h2>締切前のオッズで確かめた分</h2>
         <div class="sub" id="preNote"></div>
@@ -417,6 +481,18 @@
       <div class="card notes">
         <h2>見方と注意</h2>
         <ul>
+          <li>
+            「最近」は 2026 年 12 月 1 日からのレースです（その前の 10/19〜11/30
+            は、アプリの予想を作るのに使った期間とほぼ重なるので数えていません）。オッズを使わない買い方だけを、結果のそろったレース全部で数えます。
+          </li>
+          <li>
+            「最近・締切前オッズ」は、締切の 1〜5
+            分前のオッズを残せたレースだけです。期待値と人気順の買い方は、このオッズで選んでいます。レースが違うので、「最近」の表と並べて比べないでください。
+          </li>
+          <li>
+            「最近」の 2 つの表の「過去」は、同じ買い方の過去の表の回収率です。差が偶然のぶれ（標準誤差の 3
+            倍）を超えた時だけ「過去より高い・低い」と出します。
+          </li>
           <li>1 点 100 円で、表のどの買い方も同じレースを買ったとして数えています。返還（欠場）は数えていません。</li>
           <li>
             「1000円を確率に比例」は、元の買い方の組に 1 レース 1000 円を割り振った場合です（1 組に最低 100

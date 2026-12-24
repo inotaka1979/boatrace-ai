@@ -337,6 +337,13 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
+  // 2026-12-24: 裏ページ（lab.html・lab.js）もネットワーク優先。版 (VERSION) はアプリ本体のファイルから決まるので、
+  //   裏ページだけを直した時は版が変わらず、控えにある前のページを使い続けていた。圏外の時は控えで開く。
+  if (isOwnOrigin && (path.endsWith('/lab.html') || path.endsWith('/assets/lab.js'))) {
+    e.respondWith(netFirst(e.request));
+    return;
+  }
+
   // data/ 配下（自前スクレイピング JSON、自オリジンのみ）はネットワーク優先
   if (isOwnOrigin && path.includes('/data/')) {
     e.respondWith(netFirst(e.request));
