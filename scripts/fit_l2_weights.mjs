@@ -507,6 +507,8 @@ function readJson(p) {
  * a = { up, handbooks: [[使い始める日, racers]], from, to, out, weights?, order?, noPreviews? }。返り値: { days, races, rows, features }
  *   order = アプリの ORDER_MODEL と差し替える表（fit-order --save の order）。noOrder = ORDER_MODEL を外す（Plackett–Luce）。
  *   noPreviews = 展示・気象を渡さない（朝の予想）。betMethod = 設定の「買い目方式」（既定は 'prob'）。
+ *   warm = from より前の日の結果（[[結果の行…], …] 古い日から）。直近の着順と場のコース別 1 着率だけを温める（集計は a.form）。
+ *     1 日ずつ流す scripts/lab_recent.mjs が使う（2026-12-24）。
  * makeCtx は scripts/tests/_vm_harness.js（assets/app.js を読み込む）。
  */
 function runFeatures(a) {
@@ -546,6 +548,11 @@ function runFeatures(a) {
   const handbooks = a.handbooks.slice().sort((x, y) => (x[0] < y[0] ? -1 : 1));
   const RealDate = Date;
   const window = [];
+  for (const results of a.warm || []) {
+    pushRecentResults(ctx.racerDB, results);
+    window.push(stadiumCountsOfDay(results));
+    while (window.length > STADIUM_WINDOW_DAYS) window.shift();
+  }
   const out = a.out ? fs.openSync(a.out, 'w') : null;
   const bin = a.bin ? fs.openSync(a.bin, 'w') : null;
   // --dist: 3 連単の確率の全体（アプリの buildTrifectaProbDist。120 組 = TRIFECTA_ORDER の順）。買い方の比べ (scripts/bet_compare.py) が使う

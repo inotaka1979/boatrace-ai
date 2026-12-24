@@ -1247,3 +1247,18 @@ node scripts/build_form.mjs --update
   `test_hit_consistency.js`・`test_deadline_lock.js`。実ブラウザでは、Pages と同じ `Cache-Control: max-age=600` を付ける
   手元のサーバで、前の版 → 新しい版の順に配る（道具はリポジトリに入れていない）。
 - 限界: iPhone (WebKit) では確かめていない。
+
+## 23. 裏ページの「最近」の表が進まない / 作り直す（2026-12-24）
+
+`data/lab/recent.json` は `update-lab-recent.yml`（1 日 2 回届く見込み。`scripts/lab_recent.mjs`）が、前の日までの分を足す。
+
+- 画面: 裏ページの「足した日」に、日ごとの数と、足せなかった理由が出る。最後の日が 3 日以上前なら、上に知らせが出る。
+- ファイル: `days` の `os` = 締切前オッズの控え（`ok` / `none` 控えが無い / `error` 読めなかった / `old` 14 日を過ぎていた）、
+  `skip` = 数えない日（`fit` 重みの当てはめに使った日 / `nodata` / `form`）、`pending` = 待っている日。
+- `none` と `error` は、控えが残っている 14 日の間、毎回やり直す。毎日 `none` なら、Worker が控えを書けていない
+  （`cloudflare-worker/lab_odds.js`。Cloudflare の KV で `labodds:` のキーを見る）。
+- 何日か止まっていても、動けばまとめて追いつく（1 回 40 日まで。集計は git の履歴の `data/db/form.json` から探す）。
+  オッズの分だけは、14 日を過ぎると戻せない。
+- 作り直しはふだんしない（オッズの分が戻らない。重みを当てはめ直した後は、その期間の日が数えられなくなる）。
+  買い方の一覧（`lab_picks.js` の `LAB_STRATEGIES`）を変えると、道具は混ぜずに止まる。
+  その時は、前のファイルを別の名前で残してから消して流す。

@@ -1,0 +1,71 @@
+name: Update lab recent table (daily)
+
+# 裏ページ（lab.html）の「最近」の表 data/lab/recent.json に、前の日までの分を足す（2026-12-24）。
+#   scripts/lab_recent.mjs。1 日分は、上流の日別ファイル 3 件 + Worker の締切前オッズの控え（最大 5 回）を読んで数秒。
+#   何日か動かなかった時は、次の回がまとめて足す（1 回 40 日まで。控えのオッズは 14 日で消えるので、その前に動くこと）。
+#   取得や集計の workflow とは別にして、失敗してもアプリのデータの更新を止めない。
+on:
+  schedule:
+    # 1 日 1 回の行を 2 つ（schedule は 5〜12 時間遅れて届き、届かないこともある）。先に着いた回が足し、後の回は
+    #   足りない分（結果の遅れ・読めなかったオッズ）だけを見る。変わらなければ commit しない。
+    - cron: '10 17 * * *' # JST 2:10（遅れて朝〜昼に着く見込み）
+    - cron: '50 23 * * *' # JST 8:50（遅れて昼すぎ〜夜に着く見込み）
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      # 作り方を変えた時は、マージの直後に動かす
+      - 'scripts/lab_recent.mjs'
+      - '.github/workflows/update-lab-recent.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-lab-recent
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # 前の回を待って始まる時も、ブランチの今の先頭から（前の回が足した日を、もう一度足さない）
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+      - name: Add finished days
+        run: node scripts/lab_recent.mjs
+      - name: Commit & Push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "Automated"
+          git config user.email "actions@users.noreply.github.com"
+          git config rebase.autoStash true
+          git add data/lab/recent.json
+          if git diff --staged --quiet; then
+            echo "::notice::no new day"
+            exit 0
+          fi
+          git commit -m "lab-recent: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          REMOTE="https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git"
+          # 先に commit → rebase → やり直し（衝突しても、作ったデータを捨てない）
+          for i in 1 2 3 4 5; do
+            git fetch "$REMOTE" main
+            if git rebase FETCH_HEAD; then
+              if git push "$REMOTE" HEAD:main; then echo "push ok ($i)"; exit 0; fi
+            else
+              git rebase --abort || true
+            fi
+            sleep $((RANDOM % 5 + i))
+          done
+          echo "::error::push failed after 5 attempts"
+          exit 1

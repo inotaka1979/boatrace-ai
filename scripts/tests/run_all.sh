@@ -415,6 +415,9 @@ step "Weight fitting tool (features / fit-model / emit / eval)" \
 #   裏ページ（lab.html）: 買い方の比べの集計（条件で絞る・回収率の幅・月ごと）
 step "Bet comparison lab page (assets/lab.js)" \
      "node scripts/tests/test_lab_page.js"
+#   2026-12-24: 裏ページの「最近」の表を 1 日ずつ足す（scripts/lab_recent.mjs・update-lab-recent.yml）
+step "Lab recent table: add finished days (scripts/lab_recent.mjs)" \
+     "node scripts/tests/test_lab_recent.mjs"
 #   買い方の比べの買い目・払戻の読み方（scripts/bet_compare.py。numpy が無ければ飛ばす）
 step "Bet comparison picks / payouts (scripts/bet_compare.py)" \
      "python3 -m unittest scripts.tests.test_bet_compare -v"
