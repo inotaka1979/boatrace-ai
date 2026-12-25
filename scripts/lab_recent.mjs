@@ -21,6 +21,7 @@
  *   - 予想は fit_l2_weights.mjs の runFeatures（アプリの実物）、組は src/reporting/lab_picks.js の labPicks（アプリと同じ）。
  *   - 結果がそろわない日は待つ（pending に理由を書く。画面に出る）。オッズの控えが読めなかった日は、控えが残っている間
  *     （14 日）やり直す。読めないまま過ぎたら、その日は pre に入らない（days の os に残る）。
+ *   - オッズを数えられなかったレースは、理由ごとの数を days の mi に残す（2026-12-25。missReason）。
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -120,6 +121,37 @@ export function racesOfDocs(docs) {
   return out;
 }
 
+/** 締切の分 → そのレースを取った回の分（lab_odds.js の labTickFor と同じ） */
+export const tickFor = (closeMin) => closeMin - 1 - ((((closeMin - 3) % 5) + 5) % 5);
+
+/**
+ * 締切前オッズを数えられなかったレースの理由（2026-12-25。控えの文書の m = lab_odds.js が残す）。k = '場-R'、closeMin = 締切の分
+ *   to / late / h403 / net / stop / none … = その理由で取れなかった券種がある（2 つ以上なら + でつなぐ）
+ *   nodoc = その回の文書が無い（途中で止まったか、書けなかった）/ norow = 文書はあるが、そのレースが無い
+ *   after = 取り終えたのが締切の後 / few = 取れたが、オッズの数が足りない（欠場の艇がある時など）/ old = 理由を残す前の文書
+ */
+export function missReason(docs, k, closeMin) {
+  const all = docs || {};
+  const ticks = Object.keys(all).sort((a, b) => a - b);
+  const has = (part) => ticks.filter((t) => all[t] && all[t][part] && all[t][part][k]);
+  const doc = all[has('m').pop()];
+  if (doc) return [...new Set(Object.values(doc.m[k]).map(String))].sort().join('+');
+  const got = has('r').pop();
+  if (got) {
+    if (!racesOfDocs(all)[k]) return 'after';
+    return all[got].s ? 'few' : 'old';
+  }
+  const own = Number.isFinite(closeMin) ? all[tickFor(closeMin)] : null;
+  if (!own) return 'nodoc';
+  return own.s ? 'norow' : 'old';
+}
+
+/** 番組表の締切（JST の 'YYYY-MM-DD HH:MM:SS'）→ epoch 分。読めなければ NaN */
+export function closeMinOf(p) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)/.exec(String((p && p.race_closed_at) || ''));
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) / 60000 - 540 : NaN;
+}
+
 /** その日の控えの回（JST 8:00〜22:00 の、分 % 5 = 2）。lab_odds.js の LAB_ODDS_EVERY_MIN / LAB_ODDS_PHASE */
 export function ticksOfDay(ymd) {
   const base = Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8)) / 60000 - 540;
@@ -146,7 +178,7 @@ export async function fetchOdds(ymd, fetchFn = fetch) {
     Object.assign(docs, j.docs);
   }
   const races = racesOfDocs(docs);
-  return { os: Object.keys(races).length ? 'ok' : 'none', races };
+  return { os: Object.keys(races).length ? 'ok' : 'none', races, docs };
 }
 
 // ---------- 表に足す ----------
@@ -311,16 +343,25 @@ export async function update(state, deps) {
   const done = { added: [], odds: [] };
   const pending = [];
   const byDay = new Map(state.days.map((x) => [x.d, x]));
-  const addPre = (rec, races, got) => {
+  const addPre = (rec, races, got, day) => {
     rec.os = got.os;
     rec.o = 0;
+    const close = new Map(day.programs.map((p) => [p.race_stadium_number + '-' + p.race_number, closeMinOf(p)]));
+    const why = {};
     for (const r of races) {
-      const od = oddsOf(got.races[r.s + '-' + r.r]);
-      if (!od) continue;
+      const k = r.s + '-' + r.r;
+      const od = oddsOf(got.races[k]);
+      if (!od) {
+        const w = got.docs ? missReason(got.docs, k, close.get(k)) : '';
+        if (w) why[w] = (why[w] || 0) + 1;
+        continue;
+      }
       addRace(state.pre, r, betsOf(ctx, state.pre.strategies, r.dist, od), r.win);
       rec.o++;
     }
     if (rec.os === 'ok' && !rec.o) rec.os = 'none';
+    delete rec.mi;
+    if (rec.os === 'ok' && Object.keys(why).length) rec.mi = why;
   };
   const oddsLeft = (ymd) => daysBetween(ymd, today) < ODDS_KEEP_DAYS;
   let used = 0;
@@ -375,7 +416,7 @@ export async function update(state, deps) {
     }
     const races = predict({ ymd, day, form, warm: warmOf(ymd) });
     if (old) {
-      addPre(old, races, got);
+      addPre(old, races, got, day);
       done.odds.push(ymd);
       log('  ' + ymd + ': 締切前オッズの分を足した ' + old.o + ' レース');
       continue;
@@ -389,11 +430,12 @@ export async function update(state, deps) {
       addRace(state.all, r, betsOf(ctx, state.all.strategies, r.dist, null), r.win);
       rec.n++;
     }
-    if (oddsLeft(ymd)) addPre(rec, races, await getOdds(ymd));
+    if (oddsLeft(ymd)) addPre(rec, races, await getOdds(ymd), day);
     state.days.push(rec);
     byDay.set(ymd, rec);
     done.added.push(ymd);
-    log('  ' + ymd + ': ' + rec.n + ' / ' + rec.np + ' レース・締切前オッズ ' + rec.o + '（' + rec.os + '）');
+    log('  ' + ymd + ': ' + rec.n + ' / ' + rec.np + ' レース・締切前オッズ ' + rec.o + '（' + rec.os + '）'
+      + (rec.mi ? '・取れなかった理由 ' + JSON.stringify(rec.mi) : ''));
   }
   state.days.sort((a, b) => (a.d < b.d ? -1 : 1));
   state.pending = pending;

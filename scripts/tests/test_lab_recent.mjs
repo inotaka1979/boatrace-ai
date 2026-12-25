@@ -105,6 +105,7 @@ await t('ticksOfDay: Worker が控えを取る回と同じ分で、朝 8 時台�
   for (let h = 8 * 60 + 10; h <= 21 * 60 + 30; h++) {
     const close = Date.UTC(2026, 11, 23) / 60000 - 540 + h;
     assert.ok(ticks.has(worker.labTickFor(close)), h);
+    assert.strictEqual(L.tickFor(close), worker.labTickFor(close));
   }
   assert.strictEqual(L.ODDS_KEEP_DAYS, worker.LAB_ODDS_TTL_SEC / 86400);
 });
@@ -121,6 +122,29 @@ await t('控え: 締切の後に取り終えた分は使わない。5 券種そ�
   delete five.w[6]; // 単勝が 1 艇でも無ければ使わない
   assert.strictEqual(L.oddsOf(five), null);
   assert.strictEqual(L.oddsOf(undefined), null);
+});
+await t('missReason: 数えられなかったレースの理由（Worker が残した理由 / 文書が無い / 行が無い / 締切の後 / 数が足りない / 前の形）', () => {
+  const s = [4, 0];
+  const few = { ...kvRace(105), t: { '1-2-3': 5 } };
+  const docs = {
+    102: {
+      at: 104 * 60000, s,
+      r: { '1-1': few, '1-3': kvRace(103), '1-5': { c: 105, w: {} } },
+      m: { '1-2': { w: 'to', x: 'to', q: 'to', t: 'h403', r: 'to' }, '1-5': { t: 'none' } },
+    },
+    112: { at: 113 * 60000, r: { '2-1': { ...few, c: 115 } } }, // 理由を残す前の文書
+  };
+  assert.strictEqual(L.missReason(docs, '1-2', 105), 'h403+to');
+  assert.strictEqual(L.missReason(docs, '1-5', 105), 'none');
+  assert.strictEqual(L.missReason(docs, '1-1', 105), 'few');
+  assert.strictEqual(L.missReason(docs, '1-3', 103), 'after');
+  assert.strictEqual(L.missReason(docs, '1-9', 105), 'norow');
+  assert.strictEqual(L.missReason(docs, '1-9', 110), 'nodoc');
+  assert.strictEqual(L.missReason(docs, '1-9', NaN), 'nodoc');
+  assert.strictEqual(L.missReason(docs, '2-1', 115), 'old');
+  assert.strictEqual(L.missReason(docs, '2-2', 115), 'old');
+  assert.strictEqual(L.closeMinOf({ race_closed_at: '2026-12-24 15:21:00' }), Date.UTC(2026, 11, 24, 6, 21) / 60000);
+  assert.ok(Number.isNaN(L.closeMinOf({})));
 });
 await t('fetchOdds: 1 回でも読めなければ error（一部だけで数えない）。空なら none', async () => {
   let n = 0;
@@ -188,6 +212,24 @@ await t('締切前オッズ: 控えのあるレースだけ、全部の買い方
   assert.strictEqual(st.pre.races, 9);
   assert.strictEqual(st.all.races, 18);
   assert.deepStrictEqual([st.days[8].os, st.days[8].o], ['ok', 1]);
+});
+await t('締切前オッズを数えられなかったレースの、理由ごとの数を残す（全部数えられた日・読めない日には無い）', async () => {
+  const st = L.newState(S);
+  const day = fullDay();
+  day.programs.forEach((p) => (p.race_closed_at = '2026-12-09 12:05:00'));
+  const c = L.closeMinOf(day.programs[0]);
+  const doc = { at: 1, s: [8, 0], r: { '1-1': kvRace(c) }, m: { '1-2': { t: 'to' } } };
+  const odds = {
+    20261207: { os: 'ok', races: { '1-1': kvRace(1), '1-2': kvRace(1) }, docs: {} },
+    20261208: { os: 'ok', races: { '1-1': kvRace(1) }, docs: {} },
+    20261209: { os: 'ok', races: { '1-1': kvRace(1) }, docs: { [L.tickFor(c)]: doc } },
+  };
+  await L.update(st, deps({ getDay: () => day, getOdds: (d) => odds[d] || { os: 'error', races: {} } }));
+  const mi = Object.fromEntries(st.days.map((x) => [x.d, x.mi]));
+  assert.strictEqual(mi['20261206'], undefined);
+  assert.strictEqual(mi['20261207'], undefined);
+  assert.deepStrictEqual(mi['20261208'], { nodoc: 1 });
+  assert.deepStrictEqual(mi['20261209'], { to: 1 });
 });
 await t('控えの消えた日は取りに行かない（old）', async () => {
   const st = L.newState(S);

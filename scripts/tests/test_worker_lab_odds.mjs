@@ -6,7 +6,9 @@
  *   - 表の読み方はアプリ（assets/app.js）と同じ。2連複・3連複は、アプリの _oddsQuinellaFromRows / _oddsTrioFromRows と
  *     同じ表から同じ答えを出す（両方に同じ HTML を読ませて突き合わせる）
  *   - 取るのは 5 分に 1 回（分 % 5 = 2 の回）、締切まで 1〜5 分のレースだけ、1 回 8 レースまで
- *   - KV の書込はその回に 1 件まで（取れたレースが無ければ書かない）。3 日で消える
+ *   - KV の書込はその回に 1 件まで。14 日で消える
+ *   - 2026-12-25: 時間切れは送った時から 25 秒、取れなかったページだけ 1 回取り直す、締切より前に終える、
+ *     取れなかった理由を同じ文書に残す（直前のレースが全部取れなかった回も、理由だけ書く）
  *   - アプリの _labTickFor と、Worker の labTickFor が同じ回を指す
  *   - /api/lab-odds で配る（日付と回の分を 40 個まで）
  *
@@ -41,11 +43,13 @@ globalThis.caches = {
 };
 let pages = {}; // 'oddstf' などのページ名 → HTML（無ければ 404）
 let calls = [];
-globalThis.fetch = async (input) => {
+let netFn = null; // 時間の動きを確かめる時の代役（async (url, init, 種類) => Response）
+globalThis.fetch = async (input, init) => {
   const u = String(input && input.url ? input.url : input);
   calls.push(u);
   const m = /\/owpc\/pc\/race\/([a-z0-9]+)\?/.exec(u);
   if (m) {
+    if (netFn) return netFn(u, init || {}, m[1]);
     const h = typeof pages[m[1]] === 'function' ? pages[m[1]](u) : pages[m[1]];
     return h == null ? new Response('no', { status: 404 }) : new Response(h, { status: 200 });
   }
@@ -58,9 +62,50 @@ const P = await import(pathToFileURL(path.join(ROOT, 'cloudflare-worker', 'push.
 
 let pass = 0,
   fail = 0;
+// 時計。at(ms) で止め、virtual(ms) で setTimeout ごと早送りする
+const real = { now: Date.now, set: globalThis.setTimeout, clear: globalThis.clearTimeout };
+const at = (ms) => {
+  Date.now = () => ms;
+};
+function clockBack() {
+  Date.now = real.now;
+  globalThis.setTimeout = real.set;
+  globalThis.clearTimeout = real.clear;
+}
+// fn が終わるまで、待ち時間を早送りする
+async function virtual(ms, fn) {
+  let now = ms,
+    seq = 0;
+  const timers = new Map();
+  Date.now = () => now;
+  globalThis.setTimeout = (cb, d) => (timers.set(++seq, { cb, due: now + Math.max(0, d || 0), id: seq }), seq);
+  globalThis.clearTimeout = (id) => timers.delete(id);
+  let over = false,
+    err = null,
+    val;
+  fn().then(
+    (v) => ((over = true), (val = v)),
+    (e) => ((over = true), (err = e))
+  );
+  for (let i = 0; i < 5000 && !over; i++) {
+    await new Promise((r) => setImmediate(r));
+    if (over) break;
+    const next = [...timers.values()].sort((a, b) => a.due - b.due || a.id - b.id)[0];
+    if (!next) continue;
+    timers.delete(next.id);
+    now = Math.max(now, next.due);
+    next.cb();
+  }
+  assert.ok(over, '終わらない');
+  assert.strictEqual(timers.size, 0, 'タイマーが残っている');
+  if (err) throw err;
+  return { val, ms: now - ms };
+}
 async function t(name, fn) {
   pages = {};
   calls = [];
+  netFn = null;
+  clockBack();
   try {
     await fn();
     console.log('  PASS:', name);
@@ -249,6 +294,7 @@ await t('取る回: 分 % 5 = 2 の回だけ。ほかの回は何も読まない
 
 await t('締切まで 1〜5 分のレースだけ、締切の近い順に 8 レースまで', async () => {
   const tick = M0 + 2;
+  at(tick * 60000 + 500);
   const rows = [];
   for (let lead = -1; lead <= 7; lead++) rows.push([1, 10 + lead, tick + lead]);
   for (let s = 2; s <= 9; s++) rows.push([s, 1, tick + 5]);
@@ -263,6 +309,7 @@ await t('締切まで 1〜5 分のレースだけ、締切の近い順に 8 レ�
 
 await t('取ったオッズを 1 件にまとめて書く（14 日で消える）。取れたレースが無ければ書かない', async () => {
   const tick = M0 + 2;
+  at(tick * 60000 + 500);
   const kv = makeKV();
   await kv.put(
     P.PUSH_KEYS.index,
@@ -282,6 +329,8 @@ await t('取ったオッズを 1 件にまとめて書く（14 日で消える�
   assert.strictEqual(put.opts && put.opts.expirationTtl, 14 * 86400);
   const doc = JSON.parse(await kv.get(`labodds:${HD}:${tick}`));
   assert.deepStrictEqual(Object.keys(doc.r).sort(), ['12-1', '3-5']);
+  assert.ok(!('m' in doc), '全部取れた回に理由は無い');
+  assert.deepStrictEqual(doc.s, [8, 0]);
   const r35 = doc.r['3-5'];
   assert.strictEqual(r35.c, tick + 3);
   assert.strictEqual(Object.keys(r35.w).length, 6);
@@ -295,14 +344,18 @@ await t('取ったオッズを 1 件にまとめて書く（14 日で消える�
     calls.join('\n')
   );
   assert.strictEqual(calls.filter((u) => u.includes('boatrace.jp')).length, 8, '2 レース × 4 ページ');
-  // ページが取れない回は書かない
+  // どのページも取れない回は、理由だけを 1 件書く
   pages = {};
   const kv2 = makeKV();
   await kv2.put(P.PUSH_KEYS.index, indexWith([[3, 5, tick + 3]]));
   const n2 = kv2.puts.length;
   const r2 = await L.labOddsTick({ BOATRACE_KV: kv2 }, tick * 60000, P.PUSH_KEYS.index);
-  assert.deepStrictEqual(r2, { races: 1, got: 0, early: 0, early_got: 0, wrote: false });
-  assert.strictEqual(kv2.puts.length, n2);
+  assert.deepStrictEqual(r2, { races: 1, got: 0, early: 0, early_got: 0, wrote: true });
+  assert.strictEqual(kv2.puts.length - n2, 1);
+  const doc2 = JSON.parse(await kv2.get(`labodds:${HD}:${tick}`));
+  assert.deepStrictEqual(doc2.r, {});
+  assert.deepStrictEqual(doc2.m, { '3-5': { w: 'h404', x: 'h404', q: 'h404', t: 'h404', r: 'h404' } });
+  assert.deepStrictEqual(doc2.s, [4, 0], '404 は取り直さない');
   // 締切の近いレースが無い回は、ページを読まない・書かない
   calls = [];
   const kv3 = makeKV();
@@ -312,36 +365,41 @@ await t('取ったオッズを 1 件にまとめて書く（14 日で消える�
   assert.strictEqual(calls.length, 0);
 });
 
-await t('2026-12-20: 締切まで 11〜15 分のレースの単勝も、同じ文書に入れる（e）。単勝のページだけ・8 レースまで', async () => {
-  const tick = M0 + 2;
-  const kv = makeKV();
-  const rows = [[3, 5, tick + 3]];
-  for (let lead = 9; lead <= 17; lead++) rows.push([4, lead, tick + lead]);
-  for (let s = 10; s <= 17; s++) rows.push([s, 1, tick + 13]);
-  await kv.put(P.PUSH_KEYS.index, indexWith(rows));
-  pages = allPages();
-  const before = kv.puts.length;
-  const r = await L.labOddsTick({ BOATRACE_KV: kv }, tick * 60000, P.PUSH_KEYS.index);
-  assert.deepStrictEqual(r, { races: 1, got: 1, early: 8, early_got: 8, wrote: true });
-  assert.strictEqual(kv.puts.length - before, 1, '書込は回ごとに 1 回のまま');
-  const doc = JSON.parse(await kv.get(`labodds:${HD}:${tick}`));
-  assert.deepStrictEqual(Object.keys(doc.r), ['3-5']);
-  const keys = Object.keys(doc.e);
-  assert.strictEqual(keys.length, 8);
-  for (const k of keys) {
-    const e = doc.e[k];
-    assert.deepStrictEqual(Object.keys(e).sort(), ['c', 'w']);
-    assert.ok(e.c - tick >= 11 && e.c - tick <= 15, k);
-    assert.strictEqual(Object.keys(e.w).length, 6);
+await t(
+  '2026-12-20: 締切まで 11〜15 分のレースの単勝も、同じ文書に入れる（e）。単勝のページだけ・8 レースまで',
+  async () => {
+    const tick = M0 + 2;
+    at(tick * 60000 + 500);
+    const kv = makeKV();
+    const rows = [[3, 5, tick + 3]];
+    for (let lead = 9; lead <= 17; lead++) rows.push([4, lead, tick + lead]);
+    for (let s = 10; s <= 17; s++) rows.push([s, 1, tick + 13]);
+    await kv.put(P.PUSH_KEYS.index, indexWith(rows));
+    pages = allPages();
+    const before = kv.puts.length;
+    const r = await L.labOddsTick({ BOATRACE_KV: kv }, tick * 60000, P.PUSH_KEYS.index);
+    assert.deepStrictEqual(r, { races: 1, got: 1, early: 8, early_got: 8, wrote: true });
+    assert.strictEqual(kv.puts.length - before, 1, '書込は回ごとに 1 回のまま');
+    const doc = JSON.parse(await kv.get(`labodds:${HD}:${tick}`));
+    assert.deepStrictEqual(Object.keys(doc.r), ['3-5']);
+    const keys = Object.keys(doc.e);
+    assert.strictEqual(keys.length, 8);
+    for (const k of keys) {
+      const e = doc.e[k];
+      assert.deepStrictEqual(Object.keys(e).sort(), ['c', 'w']);
+      assert.ok(e.c - tick >= 11 && e.c - tick <= 15, k);
+      assert.strictEqual(Object.keys(e.w).length, 6);
+    }
+    assert.ok(!keys.includes('4-9') && !keys.includes('4-10') && !keys.includes('4-16'), '11〜15 分だけ');
+    const bj = calls.filter((u) => u.includes('boatrace.jp'));
+    assert.strictEqual(bj.length, 4 + 8, '直前 1 レース × 4 ページ + 少し前 8 レース × 単勝 1 ページ');
+    assert.strictEqual(bj.filter((u) => /\/oddstf\?/.test(u)).length, 1 + 8);
   }
-  assert.ok(!keys.includes('4-9') && !keys.includes('4-10') && !keys.includes('4-16'), '11〜15 分だけ');
-  const bj = calls.filter((u) => u.includes('boatrace.jp'));
-  assert.strictEqual(bj.length, 4 + 8, '直前 1 レース × 4 ページ + 少し前 8 レース × 単勝 1 ページ');
-  assert.strictEqual(bj.filter((u) => /\/oddstf\?/.test(u)).length, 1 + 8);
-});
+);
 
 await t('2026-12-20: 1 回に読むページは 32 枚まで（直前のレースが多い回は、少し前の分を減らす）', async () => {
   const tick = M0 + 2;
+  at(tick * 60000 + 500);
   for (const [nDue, nEarly] of [
     [0, 8],
     [6, 8],
@@ -366,6 +424,7 @@ await t('2026-12-20: 1 回に読むページは 32 枚まで（直前のレー�
 
 await t('2026-12-20: 少し前のレースだけの回も書く。どれも取れなければ書かない', async () => {
   const tick = M0 + 2;
+  at(tick * 60000 + 500);
   const kv = makeKV();
   await kv.put(P.PUSH_KEYS.index, indexWith([[6, 2, tick + 12]]));
   pages = allPages();
@@ -388,7 +447,7 @@ await t('2026-12-20: 少し前の単勝は、レースごとに 1 回だけ当�
   for (let cm = M0 + 20; cm < M0 + 30; cm++) {
     let hit = 0;
     for (let w = M0; w < M0 + 30; w++) {
-      if ((((w % 5) + 5) % 5) !== L.LAB_ODDS_PHASE) continue;
+      if (((w % 5) + 5) % 5 !== L.LAB_ODDS_PHASE) continue;
       if (L.labOddsEarlyDue({ r: [[1, 1, cm]] }, w).length) hit++;
     }
     assert.strictEqual(hit, 1, '締切 ' + cm);
@@ -397,12 +456,14 @@ await t('2026-12-20: 少し前の単勝は、レースごとに 1 回だけ当�
 
 await t('一部のページだけ取れたレースは、取れた券種だけ入れる', async () => {
   const tick = M0 + 2;
+  at(tick * 60000 + 500);
   const kv = makeKV();
   await kv.put(P.PUSH_KEYS.index, indexWith([[3, 5, tick + 3]]));
   pages = { oddstf: winPage(), odds3t: triPage() };
   await L.labOddsTick({ BOATRACE_KV: kv }, tick * 60000, P.PUSH_KEYS.index);
   const doc = JSON.parse(await kv.get(`labodds:${HD}:${tick}`));
   assert.deepStrictEqual(Object.keys(doc.r['3-5']).sort(), ['c', 't', 'w']);
+  assert.deepStrictEqual(doc.m, { '3-5': { x: 'h404', q: 'h404', r: 'h404' } });
 });
 
 await t('書込は 5 分に 1 回まで。レースのある時間（8:30〜21:00）だけなら 1 日 150 回ほど', async () => {
@@ -415,7 +476,10 @@ await t('書込は 5 分に 1 回まで。レースのある時間（8:30〜21:0
   await kv.put(P.PUSH_KEYS.index, indexWith(rows));
   pages = allPages();
   const n0 = kv.puts.length;
-  for (let m = 0; m < 1440; m++) await L.labOddsTick({ BOATRACE_KV: kv }, (m0 + m) * 60000, P.PUSH_KEYS.index);
+  for (let m = 0; m < 1440; m++) {
+    at((m0 + m) * 60000);
+    await L.labOddsTick({ BOATRACE_KV: kv }, (m0 + m) * 60000, P.PUSH_KEYS.index);
+  }
   const n = kv.puts.length - n0;
   // 2026-12-20: 少し前（11〜15 分）の単勝だけがある回（朝の最初のレースの前）の分、数回増える
   assert.ok(n >= 140 && n <= 155, '書込 ' + n + ' 回');
@@ -437,6 +501,229 @@ await t('アプリの _labTickFor と同じ回を指す（締切まで 1〜5 分
     // その回に、そのレースを取る
     assert.ok(L.labOddsDue({ r: [[1, 1, cm]] }, w).length === 1);
   }
+});
+
+console.log('[2026-12-25: 時間切れ・取り直し・理由]');
+
+const HTML = { oddstf: winPage(), odds2tf: ex2Page(), odds3t: triPage(), odds3f: trioPage() };
+// 応答に sec(url, 何回目) 秒かかる公式サイト。同時に待っている数と、送った時刻を記録する
+function slowSite(sec, status) {
+  const seen = new Map();
+  const log = { max: 0, sent: [] };
+  let open = 0;
+  netFn = (u, init, kind) => {
+    const n = (seen.get(u) || 0) + 1;
+    seen.set(u, n);
+    log.sent.push({ u, n, at: Date.now(), kind });
+    open++;
+    log.max = Math.max(log.max, open);
+    return new Promise((resolve, reject) => {
+      const s = sec(u, n, kind);
+      const tm = setTimeout(() => {
+        open--;
+        const st = status ? status(u, n, kind) : 200;
+        resolve(new Response(st === 200 ? HTML[kind] : 'x', { status: st }));
+      }, s * 1000);
+      init.signal.addEventListener('abort', () => {
+        clearTimeout(tm);
+        open--;
+        reject(new Error('aborted'));
+      });
+    });
+  };
+  return log;
+}
+async function slowTick(rows, sec, status, delay) {
+  const tick = M0 + 2;
+  const kv = makeKV();
+  await kv.put(P.PUSH_KEYS.index, indexWith(rows.map(([s, r, lead]) => [s, r, tick + lead])));
+  const n0 = kv.puts.length;
+  const log = slowSite(sec, status);
+  const start = tick * 60000 + (delay == null ? 1000 : delay);
+  const v = await virtual(start, () => L.labOddsTick({ BOATRACE_KV: kv }, tick * 60000, P.PUSH_KEYS.index));
+  const raw = await kv.get(`labodds:${HD}:${tick}`);
+  return { ...v, log, doc: raw && JSON.parse(raw), puts: kv.puts.length - n0, start, tick };
+}
+const FULL = ['c', 'q', 'r', 't', 'w', 'x'];
+
+await t(
+  '公式が 1 枚 10 秒かかっても、同じ回の 3 レースが全部そろう（同時に待つのは 6 枚まで。少し前の単勝は後）',
+  async () => {
+    const r = await slowTick(
+      [
+        [1, 1, 2],
+        [2, 1, 3],
+        [3, 1, 5],
+        [4, 1, 12],
+        [5, 1, 14],
+      ],
+      () => 10
+    );
+    for (const k of ['1-1', '2-1', '3-1']) assert.deepStrictEqual(Object.keys(r.doc.r[k]).sort(), FULL, k);
+    assert.ok(!r.doc.m);
+    assert.deepStrictEqual(r.doc.s, [14, 0]);
+    assert.strictEqual(r.log.max, 6);
+    assert.deepStrictEqual(
+      r.log.sent.slice(0, 12).map((x) => +/jcd=(\d+)/.exec(x.u)[1]),
+      [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3],
+      '締切の近いレースから、レースごとに'
+    );
+    assert.strictEqual(r.ms, 30000);
+    assert.strictEqual(r.puts, 1);
+  }
+);
+
+await t('時間切れ・5xx のページだけ、1 回だけ取り直す。取れれば理由は残らない', async () => {
+  const r = await slowTick(
+    [[1, 1, 3]],
+    (u, n, k) => (k === 'odds3t' && n === 1 ? 99 : 9),
+    (u, n, k) => (k === 'odds3f' && n === 1 ? 503 : 200)
+  );
+  assert.deepStrictEqual(Object.keys(r.doc.r['1-1']).sort(), FULL);
+  assert.ok(!r.doc.m);
+  assert.deepStrictEqual(r.doc.s, [6, 2]);
+  const tri = r.log.sent.filter((x) => x.kind === 'odds3t');
+  assert.deepStrictEqual(
+    tri.map((x) => x.at - r.start),
+    [0, L.LAB_ODDS_FETCH_TIMEOUT_MS],
+    '時間切れは 25 秒'
+  );
+  assert.strictEqual(L.LAB_ODDS_FETCH_TIMEOUT_MS, 25000, '公式の 8〜10 秒より十分長い');
+  assert.ok(L.LAB_ODDS_BUDGET_MS < 60000, '次の分の cron までに終える');
+  // つながらない時も取り直す
+  let n = 0;
+  pages = allPages();
+  const kv = makeKV();
+  await kv.put(P.PUSH_KEYS.index, indexWith([[1, 1, M0 + 5]]));
+  at((M0 + 2) * 60000);
+  netFn = async (u, init, kind) => {
+    if (n++ === 0) throw new Error('reset');
+    return new Response(HTML[kind]);
+  };
+  await L.labOddsTick({ BOATRACE_KV: kv }, (M0 + 2) * 60000, P.PUSH_KEYS.index);
+  const d0 = JSON.parse(await kv.get(`labodds:${HD}:${M0 + 2}`));
+  assert.deepStrictEqual([d0.s, d0.m], [[5, 1], undefined]);
+  // 取り直しを送る時間が無いまま終わったページには、1 回目の理由を残す
+  const slow = await slowTick(
+    [
+      [1, 1, 3],
+      [2, 1, 3],
+    ],
+    () => 99
+  );
+  assert.deepStrictEqual(new Set(Object.values(slow.doc.m).flatMap((x) => Object.values(x))), new Set(['to']));
+  assert.ok(slow.doc.s[0] < 16, '最後の分は送っていない');
+  // 2 回とも取れなければ、そこで止める
+  const r2 = await slowTick(
+    [[1, 1, 3]],
+    () => 9,
+    (u, n, k) => (k === 'odds3t' ? 500 : 200)
+  );
+  assert.deepStrictEqual(r2.doc.m, { '1-1': { t: 'h500' } });
+  assert.deepStrictEqual(r2.doc.s, [5, 1]);
+});
+
+await t('断られたページ（403 / 429）は取り直さない。2 枚断られたら、その回の残りは送らない', async () => {
+  const one = await slowTick(
+    [[1, 1, 3]],
+    () => 9,
+    (u, n, k) => (k === 'odds3t' ? 403 : 200)
+  );
+  assert.deepStrictEqual(one.doc.m, { '1-1': { t: 'h403' } });
+  assert.deepStrictEqual(one.doc.s, [4, 0]);
+  const all = await slowTick(
+    [
+      [1, 1, 3],
+      [2, 1, 4],
+      [3, 1, 5],
+      [4, 1, 12],
+    ],
+    () => 9,
+    () => 429
+  );
+  assert.ok(all.doc.s[0] <= 7, '送ったのは ' + all.doc.s[0]);
+  assert.strictEqual(all.doc.m['3-1'].t, 'stop');
+  assert.strictEqual(all.doc.m['1-1'].t, 'h429');
+  assert.strictEqual(all.puts, 1);
+});
+
+await t('いちばん早い締切より前に、全部終える。締切の後まで取り直さない', async () => {
+  for (const lead of [1, 2, 3, 5]) {
+    for (const s of [8, 10, 14, 24, 99]) {
+      for (const delay of [0, 3000, 20000]) {
+        const rows = [
+          [1, 1, lead],
+          [2, 1, 5],
+          [3, 1, 5],
+          [4, 1, 12],
+        ];
+        const r = await slowTick(rows, () => s, null, delay);
+        const name = `締切まで ${lead} 分・応答 ${s} 秒・遅れ ${delay}`;
+        const close = (r.tick + lead) * 60000;
+        assert.ok(r.doc.at < close, name);
+        assert.ok(r.ms <= L.LAB_ODDS_BUDGET_MS, name + ' ' + r.ms);
+        assert.ok(
+          r.log.sent.every((x) => x.at + L.LAB_ODDS_MIN_SEND_MS < close),
+          name
+        );
+        assert.ok(r.log.sent.length <= L.LAB_ODDS_MAX_PAGES && r.puts === 1, name);
+        // 取れたか、理由があるか
+        for (const [st, rn] of rows.slice(0, 3)) {
+          const k = st + '-' + rn;
+          const have = Object.keys(r.doc.r[k] || {}).filter((x) => x !== 'c');
+          const miss = Object.keys((r.doc.m || {})[k] || {});
+          assert.deepStrictEqual([...have, ...miss].sort(), ['q', 'r', 't', 'w', 'x'], name + ' ' + k);
+        }
+      }
+    }
+  }
+});
+
+await t('cron が遅れて間に合わないレースは外し、ほかのレースは取る', async () => {
+  const r = await slowTick(
+    [
+      [1, 1, 1],
+      [2, 1, 4],
+    ],
+    () => 9,
+    null,
+    50000
+  );
+  assert.deepStrictEqual(Object.keys(r.doc.r), ['2-1']);
+  assert.deepStrictEqual(Object.keys(r.doc.r['2-1']).sort(), FULL);
+  assert.deepStrictEqual(r.doc.m, { '1-1': { w: 'late', x: 'late', q: 'late', t: 'late', r: 'late' } });
+  assert.strictEqual(r.log.sent.length, 4);
+});
+
+await t('いちばん重い回でも、取り直しを入れて 32 枚まで', async () => {
+  const rows = [];
+  for (let i = 0; i < 7; i++) rows.push([1 + i, 1, 5]);
+  for (let i = 0; i < 4; i++) rows.push([10 + i, 1, 12]);
+  const r = await slowTick(
+    rows,
+    () => 1,
+    () => 500
+  );
+  assert.strictEqual(r.log.sent.length, L.LAB_ODDS_MAX_PAGES);
+  assert.deepStrictEqual(r.doc.s, [32, 0]);
+  const r2 = await slowTick(
+    rows.slice(0, 6),
+    () => 1,
+    () => 500
+  );
+  assert.deepStrictEqual(r2.doc.s, [32, 8]);
+});
+
+await t('ページは届いたがオッズが無い時は none（取り直さない）', async () => {
+  const tick = M0 + 2;
+  at(tick * 60000);
+  const kv = makeKV();
+  await kv.put(P.PUSH_KEYS.index, indexWith([[3, 5, tick + 3]]));
+  pages = { ...allPages(), odds3t: '<html>お待ちください</html>', odds2tf: page(table(exactaRows())) };
+  await L.labOddsTick({ BOATRACE_KV: kv }, tick * 60000, P.PUSH_KEYS.index);
+  const doc = JSON.parse(await kv.get(`labodds:${HD}:${tick}`));
+  assert.deepStrictEqual(doc.m, { '3-5': { q: 'none', t: 'none' } });
+  assert.deepStrictEqual(doc.s, [4, 0]);
 });
 
 console.log('[配る・cron]');
@@ -464,6 +751,7 @@ await t('/api/lab-odds: 日付と回の分で読む。40 個まで。日付の�
 
 await t('毎分の cron から呼ばれる（分 % 5 = 2 の回に控えを書く）。データ更新の cron では動かない', async () => {
   const tick = M0 + 2;
+  at(tick * 60000 + 500);
   const kv = makeKV();
   await kv.put(P.PUSH_KEYS.index, indexWith([[3, 5, tick + 3]]));
   pages = allPages();
@@ -481,5 +769,6 @@ await t('毎分の cron から呼ばれる（分 % 5 = 2 の回に控えを書�
   assert.ok(!calls.some((u) => /odds3t|odds3f|oddstf|odds2tf/.test(u)), 'データ更新の cron はオッズのページを読まない');
 });
 
+clockBack();
 console.log(`\n合計: ${pass} PASS / ${fail} FAIL`);
 process.exit(fail ? 1 : 0);
