@@ -852,12 +852,14 @@ await t('KV に書くのは送った回だけ（毎分は書かない）。書�
   const { env, kv } = await setup({ favs: [[4320, '峰 竜太'], [3941, '池田 浩二']] });
   const id = kv.json('push:subs').subs[0].id;
   const before = kv._puts.length;
+  // 同じ cron の締切前オッズの控え (labodds:) は 5 分に 1 件まで書く。数は test_worker_lab_odds.mjs で見る
+  const puts = () => kv._puts.slice(before).filter((k) => !k.startsWith('labodds:'));
   for (const hm of ['12:30', '12:31', '12:32', '12:39']) await tick(env, hm);
-  assert.deepStrictEqual(kv._puts.slice(before), ['push:tick'], '生存記録の 1 回だけ');
+  assert.deepStrictEqual(puts(), ['push:tick'], '生存記録の 1 回だけ');
   await tick(env, '12:40');
-  assert.deepStrictEqual(kv._puts.slice(before), ['push:tick', 'push:sent:0']);
+  assert.deepStrictEqual(puts(), ['push:tick', 'push:sent:0']);
   for (const hm of ['12:41', '12:42', '12:43', '12:44', '12:50']) await tick(env, hm);
-  assert.deepStrictEqual(kv._puts.slice(before), ['push:tick', 'push:sent:0', 'push:sent:1'], '桐生 3R (12:43 = 奇数分) はもう一方の文書に');
+  assert.deepStrictEqual(puts(), ['push:tick', 'push:sent:0', 'push:sent:1'], '桐生 3R (12:43 = 奇数分) はもう一方の文書に');
   assert.deepStrictEqual(kv.json('push:sent:0'), { d: '20261127', k: [id + ':8_6'], n: 1 }, '12:43 の回は偶数分の文書に触らない');
   assert.deepStrictEqual([kv.json('push:sent:1').d, kv.json('push:sent:1').n], ['20261127', 1]);
   assert.ok(kv.json('push:sent:1').k.includes(id + ':1_3'));

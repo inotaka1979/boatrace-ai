@@ -23,6 +23,18 @@
 //     いちばん重い回が今より重くならないようにするため（ページを読む時間は、単勝 1 枚が 4 券種の 1 レース分の約 1 割）。
 //     subrequest も 32 件 + 毎分の通知 6 件で、50 件の内。書込は回ごとに 1 件のまま。直前のレースが無く、少し前のレース
 //     だけがある回（朝の最初のレースの前など、1 日に数回）だけ、書込が増える。
+//
+// 2026-12-25: 控えが 1 日の 6 割ほどしか残らない（12/21〜24 は 624 レース中 361）。利用者の決定「オッズの直しを進める」。
+//   - Cloudflare は 1 回の実行で応答を待てる接続が 6 本までで、7 枚目からは順番待ちになる。公式サイトの応答は 1 枚 8〜10 秒
+//     なのに、時間切れ（15 秒）は待ち始めた時から数えていたので、同じ回の 2 レース目からのページが時間切れになりやすかった。
+//     → 順番は自分で持ち（同時に 6 枚まで = 今までと同じ数）、時間切れは送った時から 25 秒。直前のレースを先に、少し前の単勝は後。
+//   - 取れなかったページ（時間切れ・つながらない・5xx）だけ、1 回だけ取り直す。断られたページ（403 / 429）は取り直さず、
+//     2 枚断られたら、その回の残りは送らない。取り直しも 1 回 32 枚の内に数える（subrequest のいちばん多い回は変わらない）。
+//   - 全部、始めてから 55 秒と、その回でいちばん早い締切の 3 秒前の、早い方までに終える（締切の後のオッズを混ぜない・
+//     次の分の cron と重ねない）。残りが 10 秒より短ければ送らない（公式の応答に間に合わない）。
+//   - 取れなかった理由を同じ文書に残す（m: {"場-R": {<券種>: 理由}}、s: [送った枚数, そのうち取り直し]）。これで説明できない
+//     欠け（263 件のうち少なくとも 117 件）を調べるため。書込は回ごとに 1 件のまま。直前のレースが全部取れなかった回も、
+//     理由だけの文書を書く（文書が無い回 = 途中で止まった・書けなかった、と見分ける）。
 
 export const LAB_ODDS_EVERY_MIN = 5;
 export const LAB_ODDS_PHASE = 2; // 分 % 5 がこの値の回に取る（データ更新の cron = 5 分の区切りとずらす）
@@ -35,7 +47,12 @@ export const LAB_ODDS_MAX_PAGES = 32; // 1 回に読むページの数（直前 
 export const LAB_ODDS_TTL_SEC = 14 * 86400;
 export const LAB_ODDS_MAX_KEYS = 40;
 const PAGES = { win: 'oddstf', exacta: 'odds2tf', trifecta: 'odds3t', trio: 'odds3f' };
-const FETCH_TIMEOUT_MS = 15000;
+export const LAB_ODDS_FETCH_TIMEOUT_MS = 25000; // 1 枚の時間切れ（送った時から）
+export const LAB_ODDS_BUDGET_MS = 55000; // 1 回の全部の時間
+export const LAB_ODDS_CLOSE_MARGIN_MS = 3000; // いちばん早い締切の、この時間前までに終える
+export const LAB_ODDS_MIN_SEND_MS = 10000; // 残りがこれより短ければ送らない
+export const LAB_ODDS_CONCURRENCY = 6; // 同時に待つ枚数（Cloudflare の上限と同じ）
+export const LAB_ODDS_MAX_REFUSED = 2; // この枚数断られたら、その回の残りは送らない
 
 export function labOddsKey(hd, tickMin) {
   return 'labodds:' + hd + ':' + tickMin;
@@ -239,52 +256,102 @@ export function parseTrio(html) {
 }
 
 // ─── 取る ──────────────────────────────────────────────────
-async function fetchPage(type, sid, rno, hd) {
+// 1 枚。{ html, why }。why = 取れなかった理由:
+//   to 時間切れ（25 秒）/ late その回の終わりの時刻が来た / h403 などの HTTP 状態 / net つながらない
+async function fetchPage(type, sid, rno, hd, end) {
   const jcd = String(sid).padStart(2, '0');
   const url = `https://www.boatrace.jp/owpc/pc/race/${PAGES[type]}?rno=${rno}&jcd=${jcd}&hd=${hd}`;
-  const ac = typeof AbortController === 'function' ? new AbortController() : null;
-  const timer = ac ? setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS) : null;
+  const left = end - Date.now();
+  const ac = new AbortController();
+  let cut = false;
+  const timer = setTimeout(
+    () => {
+      cut = true;
+      ac.abort();
+    },
+    Math.min(LAB_ODDS_FETCH_TIMEOUT_MS, left)
+  );
   try {
     const res = await fetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0 boatrace-scrape-trigger' },
-      signal: ac ? ac.signal : undefined,
+      signal: ac.signal,
     });
-    if (!res.ok) return null;
-    return await res.text();
+    if (!res.ok) return { html: null, why: 'h' + res.status };
+    return { html: await res.text(), why: null };
   } catch (_) {
-    return null;
+    return { html: null, why: !cut ? 'net' : left < LAB_ODDS_FETCH_TIMEOUT_MS ? 'late' : 'to' };
   } finally {
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
   }
 }
 
-// 1 レース分。{c: 締切の分, w, x, q, t, r}（取れなかった券種は入れない）。1 つも取れなければ null
-export async function captureRace(sid, rno, hd, closeMin) {
-  const [win, ex, tri, trio] = await Promise.all([
-    fetchPage('win', sid, rno, hd),
-    fetchPage('exacta', sid, rno, hd),
-    fetchPage('trifecta', sid, rno, hd),
-    fetchPage('trio', sid, rno, hd),
-  ]);
-  const o = { c: closeMin };
-  const put = (k, v) => {
-    if (v) o[k] = v;
+const retryable = (why) => why === 'to' || why === 'net' || /^h5/.test(why || '');
+
+// ページを順に取る。first = 直前のレース（取れなければ 1 回だけ取り直す）、after = 少し前の単勝（first の後・取り直さない）。
+//   job = { type, sid, rno, done(html, why) }。done は 1 枚に 1 回。返り値 [送った枚数, そのうち取り直し]
+export async function fetchPages(first, after, hd, end) {
+  const q1 = first.slice();
+  const q2 = after.slice();
+  let sent = 0,
+    again = 0,
+    refused = 0;
+  const lane = async () => {
+    for (;;) {
+      const job = q1.shift() || q2.shift();
+      if (!job) return;
+      if (refused >= LAB_ODDS_MAX_REFUSED) {
+        job.done(null, job.why || 'stop');
+        continue;
+      }
+      if (end - Date.now() < LAB_ODDS_MIN_SEND_MS) {
+        job.done(null, job.why || 'late');
+        continue;
+      }
+      sent++;
+      if (job.why) again++;
+      const r = await fetchPage(job.type, job.sid, job.rno, hd, end);
+      if (r.why === 'h403' || r.why === 'h429') refused++;
+      // 取り直しは、まだ送っていない分も数えて 32 枚の内
+      const room = sent + q1.length + q2.length < LAB_ODDS_MAX_PAGES;
+      // 取り直しを送れないまま終わった時は、1 回目の理由 (why) が残る
+      if (job.retry && !job.why && retryable(r.why) && room) q1.push({ ...job, why: r.why });
+      else job.done(r.html, r.why);
+    }
   };
-  if (win) put('w', parseWin(win));
-  if (ex) {
-    put('x', parseExacta(ex));
-    put('q', parseQuinella(ex));
-  }
-  if (tri) put('t', parseTrifecta(tri));
-  if (trio) put('r', parseTrio(trio));
-  return Object.keys(o).length > 1 ? o : null;
+  await Promise.all(Array.from({ length: LAB_ODDS_CONCURRENCY }, lane));
+  return [sent, again];
 }
 
-// 少し前の単勝だけ。{c: 締切の分, w}。取れなければ null
-export async function captureEarlyWin(sid, rno, hd, closeMin) {
-  const html = await fetchPage('win', sid, rno, hd);
-  const w = html ? parseWin(html) : null;
-  return w ? { c: closeMin, w } : null;
+// 1 レース分の 4 枚。row = {c: 締切の分, w, x, q, t, r}（取れなかった券種は入れない）、miss = {<券種>: 理由}
+//   none = ページは届いたが、オッズを読めなかった
+function raceJobs(d, row, miss) {
+  const read = {
+    win: [['w', parseWin]],
+    exacta: [
+      ['x', parseExacta],
+      ['q', parseQuinella],
+    ],
+    trifecta: [['t', parseTrifecta]],
+    trio: [['r', parseTrio]],
+  };
+  return Object.keys(read).map((type) => ({
+    type,
+    sid: d.sid,
+    rno: d.rno,
+    retry: true,
+    done(html, why) {
+      for (const [k, parse] of read[type]) {
+        let v = null;
+        try {
+          v = html ? parse(html) : null;
+        } catch (_) {
+          v = null; // 1 枚が読めなくても、ほかのページは残す
+        }
+        if (v) row[k] = v;
+        else miss[k] = why || 'none';
+      }
+    },
+  }));
 }
 
 // この回に取るレース。index = 通知の索引 {r: [[場, R, 締切の分, …]]}（push.js の buildPushIndex）
@@ -308,7 +375,7 @@ export function labOddsEarlyDue(index, tickMin) {
   return labOddsDue(index, tickMin, LAB_ODDS_EARLY_LEAD_MIN, LAB_ODDS_EARLY_LEAD_MAX, LAB_ODDS_EARLY_MAX_RACES);
 }
 
-// 毎分の cron から呼ぶ。5 分に 1 回だけ働く。返り値は記録用 { races, got, early, early_got, wrote }
+// 毎分の cron から呼ぶ。5 分に 1 回だけ働く。返り値は記録用 { races, got, early, early_got, wrote }（送った枚数は文書の s）
 export async function labOddsTick(env, scheduledTime, indexKey) {
   const out = { races: 0, got: 0, early: 0, early_got: 0, wrote: false };
   const nowMs = typeof scheduledTime === 'number' && scheduledTime > 0 ? scheduledTime : Date.now();
@@ -329,22 +396,43 @@ export async function labOddsTick(env, scheduledTime, indexKey) {
   out.early = early.length;
   if (!due.length && !early.length) return out;
   const hd = jstYmd(nowMs);
-  const [got, gotE] = await Promise.all([
-    Promise.all(due.map((d) => captureRace(d.sid, d.rno, hd, d.closeMin).catch(() => null))),
-    Promise.all(early.map((d) => captureEarlyWin(d.sid, d.rno, hd, d.closeMin).catch(() => null))),
-  ]);
-  const doc = { v: 1, at: Date.now(), r: {} };
-  due.forEach((d, i) => {
-    if (got[i]) doc.r[d.sid + '-' + d.rno] = got[i];
-  });
+  const start = Date.now();
+  const miss = {};
+  const live = [];
+  for (const d of due) {
+    const left = d.closeMin * 60000 - LAB_ODDS_CLOSE_MARGIN_MS - start;
+    // cron が遅れて、もう間に合わないレース（ほかのレースの時間を縮めないように外す）
+    if (left < LAB_ODDS_MIN_SEND_MS) miss[d.sid + '-' + d.rno] = { w: 'late', x: 'late', q: 'late', t: 'late', r: 'late' };
+    else live.push({ d, row: { c: d.closeMin }, miss: {} });
+  }
+  const end = live.reduce(
+    (a, x) => Math.min(a, x.d.closeMin * 60000 - LAB_ODDS_CLOSE_MARGIN_MS),
+    start + LAB_ODDS_BUDGET_MS
+  );
   const e = {};
-  early.forEach((d, i) => {
-    if (gotE[i]) e[d.sid + '-' + d.rno] = gotE[i];
-  });
+  // 1 レース目の 4 枚から順に送る（1 レース分がそろわないと使えないので、レースごとにまとめる）
+  const first = live.flatMap((x) => raceJobs(x.d, x.row, x.miss));
+  const after = early.map((d) => ({
+    type: 'win',
+    sid: d.sid,
+    rno: d.rno,
+    done(html) {
+      const w = html ? parseWin(html) : null;
+      if (w) e[d.sid + '-' + d.rno] = { c: d.closeMin, w };
+    },
+  }));
+  const pages = await fetchPages(first, after, hd, end);
+  const doc = { v: 1, at: Date.now(), r: {}, s: pages };
+  for (const x of live) {
+    const k = x.d.sid + '-' + x.d.rno;
+    if (Object.keys(x.row).length > 1) doc.r[k] = x.row;
+    if (Object.keys(x.miss).length) miss[k] = x.miss;
+  }
   out.got = Object.keys(doc.r).length;
   out.early_got = Object.keys(e).length;
   if (out.early_got) doc.e = e;
-  if (!out.got && !out.early_got) return out;
+  if (Object.keys(miss).length) doc.m = miss;
+  if (!due.length && !out.early_got) return out;
   await env.BOATRACE_KV.put(labOddsKey(hd, tickMin), JSON.stringify(doc), { expirationTtl: LAB_ODDS_TTL_SEC });
   out.wrote = true;
   return out;
