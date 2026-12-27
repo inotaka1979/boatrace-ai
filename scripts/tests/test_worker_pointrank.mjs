@@ -395,10 +395,13 @@ await t('口: 403 の後は 10 分、公式に行かない（blocked）。場の
   const j3 = await (await get('?jcd=24&hd=' + TODAY)).json();
   assert.deepStrictEqual(
     [j3.reason, j3.diag.venue_reason],
-    ['blocked', 'venue_same_as_official'],
-    '大村は場のサイトも無い'
+    ['blocked', 'venue_http_404'],
+    '大村も場のサイトを読みに行く（この試験では 404）'
   );
-  assert.strictEqual(calls.length, 0);
+  assert.deepStrictEqual(
+    calls.map((c) => c.url),
+    ['https://omurakyotei.jp/yosou/point.php?day=' + TODAY]
+  );
 });
 await t('口: 1 分に 20 回まで（21 回目は 429 busy で公式に行かない）', async () => {
   page = pageHtml();
@@ -491,21 +494,59 @@ await t(
     );
   }
 );
+// 大村のサイトの「得点率ランキング」の形（2026-12-28 に cloud browser で見た 4 日目の表を、行を減らして手で組んだもの）:
+//   見出し 2 段。1 段目 順位 / 登録番号 / 選手 / 得点率 / 出走回数 / 得減点(3) / 日別成績(5) / 備考、
+//   2 段目 得点 / 減点 / 得点計 / 1日目〜5日目。賞典除外・途中帰郷の人は得点率の欄が「賞除」「帰郷」。
+function omuraHtml() {
+  let h =
+    '<html><head><title>ボートレース大村> 得点率ランキング</title></head><body><h3>4日目11レースまで</h3><table>' +
+    '<tr><th rowspan="2">順位</th><th rowspan="2">登録<br>番号</th><th rowspan="2">選手</th><th rowspan="2">得点率</th>' +
+    '<th rowspan="2">出走<br>回数</th><th colspan="3">得減点</th><th colspan="5">日別成績</th><th rowspan="2">備考</th></tr>' +
+    '<tr><th>得点</th><th>減点</th><th>得点<br>計</th><th>1日目</th><th>2日目</th><th>3日目</th><th>4日目</th><th>5日目</th></tr>';
+  const rows = [
+    [1, 5216, '長谷川晴哉', '8.83', 6, 53, 0, 53, '3 1', '2', '1 1', '3', '', '無事故完走'],
+    [2, 3557, '太田和美', '8.83', 6, 53, 0, 53, '2 2', '-', '2 2', '2 1', '', '無事故完走'],
+    [3, 3621, '天野晶夫', '8.60', 5, 43, 0, 43, '1', '2 -', '3 2', '1', '', '無事故完走'],
+    [4, 4305, '金子拓矢', '8.00', 6, 48, 0, 48, '2 1', '1 -', '1 5', '3', '', '無事故完走'],
+    [37, 5384, '八戸琉楓', '1.80', 5, 14, 5, 9, '6', '6 -', '1', '5 失', '', '圏外'],
+    [43, 5496, '山口橙真', '-0.20', 5, 9, 10, -1, '6 6', '-', '6 5', '4', '', '圏外'],
+    ['--', 3257, '田頭実', '賞除', 6, 31, 99, -68, '4 5', '4 -', '5 4', '2', '', '賞典除外'],
+    ['--', 4669, '井上茂', '帰郷', 2, 4, 0, 4, '4', '(失) -', '', '', '', '途中帰郷'],
+  ];
+  for (const r of rows) h += '<tr>' + r.map((c) => `<td>${c}</td>`).join('') + '</tr>';
+  return h + '</table><div>※得点率は予選最終日までの更新となります。</div></body></html>';
+}
 await t(
-  '場のサイト: 場所が見つからない場（戸田）は venue_no_page、大村は公式と同じページなので venue_same_as_official。どちらも場のサイトに行かない。場のサイトの 403 では boatrace.jp を休まない',
+  '場のサイト: 大村は一般戦の時、場のサイトの /yosou/point.php?day=日付 を読む（得点は「得点計」、賞除・帰郷は読まない）',
+  async () => {
+    page = '<html><title>得点率一覧|BOAT RACE オフィシャルウェブサイト</title><body>※ データはありません。</body></html>';
+    const url = 'https://omurakyotei.jp/yosou/point.php?day=' + TODAY;
+    venue[url] = omuraHtml();
+    calls = [];
+    const j = await (await get('?jcd=24&hd=' + TODAY)).json();
+    assert.strictEqual(j.ok, true, JSON.stringify(j));
+    assert.deepStrictEqual([j.source, j.diag.venue.url], ['venue', url]);
+    assert.strictEqual(j.rows.length, 6, '賞除・帰郷の 2 人は数に入れない');
+    assert.deepStrictEqual(j.rows[0], { no: 5216, name: '長谷川晴哉', rank: 1, rate: 8.83, pts: 53, n: 6 });
+    assert.deepStrictEqual(j.rows[4], { no: 5384, name: '八戸琉楓', rank: 37, rate: 1.8, pts: 9, n: 5 }, '減点を引いた得点');
+    assert.deepStrictEqual(j.rows[5], { no: 5496, name: '山口橙真', rank: 43, rate: -0.2, pts: -1, n: 5 });
+    assert.deepStrictEqual(
+      calls.map((c) => c.url),
+      [`https://www.boatrace.jp/owpc/pc/race/pointrank?jcd=24&hd=${TODAY}`, url]
+    );
+  }
+);
+await t(
+  '場のサイト: 場所が見つからない場（戸田）は venue_no_page で場のサイトに行かない。場のサイトの 403 では boatrace.jp を休まない',
   async () => {
     page = '<html>表なし</html>';
-    for (const [jcd, reason] of [
-      ['02', 'venue_no_page'],
-      ['24', 'venue_same_as_official'],
-    ]) {
-      calls = [];
-      const j = await (await get(`?jcd=${jcd}&hd=` + TODAY)).json();
-      assert.deepStrictEqual([j.ok, j.reason], [false, reason], jcd);
-      assert.strictEqual(calls.length, 1, jcd + ' は boatrace.jp だけ');
-    }
-    assert.strictEqual(PO.VENUE_PATH['24'], undefined);
-    assert.strictEqual(Object.keys(PO.VENUE_PATH).length, 22);
+    calls = [];
+    const j = await (await get('?jcd=02&hd=' + TODAY)).json();
+    assert.deepStrictEqual([j.ok, j.reason], [false, 'venue_no_page']);
+    assert.strictEqual(calls.length, 1, '戸田は boatrace.jp だけ');
+    assert.strictEqual(PO.VENUE_PATH['02'], undefined);
+    assert.strictEqual(Object.keys(PO.VENUE_PATH).length, 23);
+    assert.strictEqual(PO.VENUE_PATH['24'](TODAY), '/yosou/point.php?day=' + TODAY);
     for (const k of Object.keys(PO.VENUE_PATH)) {
       const p = PO.VENUE_PATH[k];
       assert.ok(PO.VENUE_BASE[k] && (typeof p === 'function' ? p(TODAY) : p).startsWith('/'), k);
