@@ -174,8 +174,8 @@ function headerIndex(texts) {
     else if (/^(得点|総得点|合計得点)$/.test(t) && idx.pts === undefined) idx.pts = pos;
     else if (/^(出走回数|出走数|出走)$/.test(t) && idx.n === undefined) idx.n = pos;
     else if (/^着順$/.test(t) && idx.order === undefined) idx.order = pos;
-    else if (/^(選手名|氏名|ボートレーサー)$/.test(t) && idx.name === undefined) idx.name = pos;
-    else if (t === '計' && idx.net === undefined) idx.net = pos;
+    else if (/^(選手名|氏名|ボートレーサー|選手)$/.test(t) && idx.name === undefined) idx.name = pos;
+    else if (/^(計|得点計)$/.test(t) && idx.net === undefined) idx.net = pos;
   });
   return idx;
 }
@@ -399,8 +399,9 @@ export const VENUE_BASE = {
 };
 // 得点率のページの場所（2026-12-16、各場のサイトのメニューのリンクと、ページの中身で確かめた。※ は同じ作りの
 // サイトからの見込みで、ページはまだ見ていない）。戸田はトップにもメニューにも「得点」のリンクが無い
-// （venue_no_page。12/16 は開催なし）。蒲郡は情報サイトの横のメニューにある（12/17、利用者が教えてくれた）。大村はメニュー→レース情報→得点率ランキングが boatrace.jp の得点率一覧への
-// リンク（venue_same_as_official）。
+// （venue_no_page。12/16 は開催なし）。蒲郡は情報サイトの横のメニューにある（12/17、利用者が教えてくれた）。
+// 大村: グランプリの時（12/16）はメニュー→レース情報→得点率ランキングが boatrace.jp の得点率一覧へのリンクだったが、
+//   一般戦（12/28 に見た）では場のサイトの /yosou/point.php?day=YYYYMMDD を開く（利用者が教えてくれた）。
 // 最初の版はトップページのリンクを辿ったが、本番でそれらの場が全部エラーになった（トップは 100KB を超える）ので、
 // 場所を決め打ちにした。
 const RANK_A = '/modules/raceinfo/?page=index_tokutenrank';
@@ -429,10 +430,10 @@ export const VENUE_PATH = {
   21: RANK_A, // 芦屋
   22: '/modules/raceinfo/?page=index_tokuten', // 福岡「得点率ランキング」
   23: RANK_A, // 唐津「得点率ランキング」
+  // 大村「得点率ランキング」。日付を day に入れる（2026-12-28 に見た: 見出し 2 段、得減点の下に 得点・減点・得点計。
+  //   賞典除外・途中帰郷の人は得点率の欄が「賞除」「帰郷」なので読まない）
+  24: (hd) => '/yosou/point.php?day=' + hd,
 };
-
-// 場のサイトの得点率ランキングが boatrace.jp の得点率一覧そのもの（2026-12-16、大村のメニュー→レース情報→得点率ランキング）
-export const VENUE_SAME_AS_OFFICIAL = { 24: true };
 
 // 文字コード: content-type か meta の charset。読めない名前は utf-8 にする。
 function decodeBody(buf, contentType) {
@@ -472,8 +473,6 @@ export async function readVenue(jcd, opt, hd) {
   const p0 = VENUE_PATH[jcd];
   const path = typeof p0 === 'function' ? (/^\d{8}$/.test(String(hd)) ? p0(hd) : null) : p0;
   const venue = { url: base && path ? base + path : null, status: null, charset: null };
-  // 大村はサイトのメニューの「得点率ランキング」が boatrace.jp の得点率一覧（先に読んだもの）を開く
-  if (VENUE_SAME_AS_OFFICIAL[jcd]) return { ok: false, reason: 'venue_same_as_official', rows: [], diag: { venue } };
   if (!venue.url) return { ok: false, reason: 'venue_no_page', rows: [], diag: { venue } };
   try {
     const pg = await getPage(venue.url, opt);
