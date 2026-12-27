@@ -190,6 +190,34 @@ await t('結果がそろわない日は待って理由を残し、そろった�
   assert.deepStrictEqual(st.pending, []);
   assert.deepStrictEqual(st.days.map((x) => x.d), [...st.days.map((x) => x.d)].sort());
 });
+await t('中止のレースは、そろったかの判定から外す。印の無い、着順の無いレースは「まだ」と見て待つ', async () => {
+  const next = (o) => deps({ now: Date.parse('2026-12-02T03:00:00Z'), ...o }); // 12/1 の翌日
+  const cancel = (day, from) => {
+    day.results = day.results.slice(0, from);
+    for (let r = from + 1; r <= day.programs.length; r++) day.results.push({ race_stadium_number: 1, race_number: r, boats: [], race_cancelled: true });
+    day.previews = day.previews.slice(0, from);
+    return day;
+  };
+  const run = async (day) => {
+    const st = L.newState(S);
+    await L.update(st, next({ getDay: () => day }));
+    return st;
+  };
+  let st = await run(cancel(fullDay(12), 4)); // 5R から打ち切り
+  assert.deepStrictEqual([st.days[0].np, st.days[0].nc, st.pending], [4, 8, []]);
+  st = await run(cancel(fullDay(12), 11)); // 1 レースだけ
+  assert.deepStrictEqual([st.days[0].np, st.days[0].nc], [11, 1]);
+  st = await run(cancel(fullDay(12), 0)); // 全部中止: 待たずに「数えない」
+  assert.deepStrictEqual([st.days[0].skip, st.pending], ['nodata', []]);
+  st = await run(fullDay(12, 4)); // 結果の行が無いだけ
+  assert.deepStrictEqual([st.days, st.pending], [[], [{ d: '20261201', why: 'results' }]]);
+  const half = cancel(fullDay(12), 8); // 中止 4・まだ 4
+  half.results = half.results.filter((r) => r.race_number <= 4 || r.race_cancelled);
+  st = await run(half);
+  assert.deepStrictEqual(st.pending, [{ d: '20261201', why: 'results' }]);
+  st = await run(fullDay(12));
+  assert.ok(!('nc' in st.days[0]), '中止の無い日には付けない');
+});
 await t('出走表・集計が無い日: 待って、過ぎたら「数えない」と残す（落ちない）', async () => {
   const st = L.newState(S);
   await L.update(st, deps({ getDay: (d) => (d === '20261202' ? null : fullDay()), getForm: (d) => (d === '20261203' || d === '20261209' ? null : {}) }));

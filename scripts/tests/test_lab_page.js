@@ -272,6 +272,9 @@ t('labDayRows: 新しい順。足せなかった理由・待っている理由�
   assert.ok(/まだ足せない/.test(r[0].races));
   assert.deepStrictEqual([r[1].races, r[1].odds], ['143 / 144 レース', '120 レース']);
   assert.strictEqual(r[2].odds, '控えが無い');
+  const rec = recSample();
+  rec.days[3].nc = 12;
+  assert.strictEqual(lab.labDayRows(rec, 14, '20261224')[1].races, '143 / 144 レース（中止 12）');
   assert.ok(/数えない/.test(r[3].races));
   assert.strictEqual(r[4].odds, '読めなかった', '控えの消えた日は、やり直すと書かない');
   assert.strictEqual(lab.labDayRows(recSample(), 14, '20261222')[4].odds, '読めなかった（やり直す）');
