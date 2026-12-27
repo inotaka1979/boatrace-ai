@@ -1272,3 +1272,16 @@ node scripts/build_form.mjs --update
 - 作り直しはふだんしない（オッズの分が戻らない。重みを当てはめ直した後は、その期間の日が数えられなくなる）。
   買い方の一覧（`lab_picks.js` の `LAB_STRATEGIES`）を変えると、道具は混ぜずに止まる。
   その時は、前のファイルを別の名前で残してから消して流す。
+
+## 24. iPhone の夜の確認が失敗する（2026-12-28）
+
+`ios-smoke-nightly.yml`（Linux。`scripts/ios_smoke_nightly.sh`）が 1 日 1 回 `ios-simulator-smoke.yml`（Mac）を始める。
+
+- まず「iOS Smoke Nightly (start + retry)」の run の注記（annotation）を見る。
+  - 「Mac を … 借りられなかった」: GitHub 側の Mac の不足。アプリの不具合ではない。45 分おきに 4 回まで試し、全部だめな夜だけ失敗で終わる。
+    Mac の側の run は、runner が付かず、step が 1 つも無いまま 15 分で打ち切られる（`timeout-minutes` とは無関係なので、延ばしても直らない）。
+  - 「始まってから失敗した」: やり直していない。リンク先のログを見る。`simctl openurl` の "Operation timed out" が 3 回なら、
+    Simulator の起動の遅れ（11/11 に再試行を入れた後は 11/25 と 12/17 の 2 回）。
+- 続けて何日も 4 回とも借りられない時: GitHub の状況を見る。時刻（cron）を変えるか、間隔（`GAP_SEC`）を広げる（全体で 6 時間まで）。
+- 何を確かめているか: Safari でアプリを開けることと、画面の写真を 2 枚残すことだけ（14 日で消える）。写真の中身は判定していない。
+  タップの step は働いていない（`simctl io` に `touch` という操作は無く、`|| true` で先へ進む）。成功は「画面が正しい」ではない。

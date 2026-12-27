@@ -1,0 +1,30 @@
+name: iOS Smoke Nightly (start + retry)
+
+# iPhone の夜の確認（ios-simulator-smoke.yml）を 1 日 1 回始める。GitHub の Mac を借りられなかった時だけ、
+#   時間をおいて 4 回まで試す（2026-12-28。理由と決まりは scripts/ios_smoke_nightly.sh、見方は docs/RUNBOOK.md §24）。
+#   この job は Linux で動く（待つだけ。public repo なので無料）。
+#
+# 時刻: UTC 22:00 = JST 7:00 の予定。schedule は 3〜6 時間遅れて届くので、実際は JST 10〜13 時ごろ。
+#   以前の UTC 18:00 の行は、UTC 21〜24 時に届き、12/22 から Mac を借りられない回が続いた。
+
+on:
+  schedule:
+    - cron: '0 22 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write   # ios-simulator-smoke.yml を始める
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Start the iPhone check, retry only when no Mac was assigned
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/ios_smoke_nightly.sh
