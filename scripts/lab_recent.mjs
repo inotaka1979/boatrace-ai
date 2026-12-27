@@ -10,11 +10,12 @@
  *
  * 表は 2 つ。どちらも混ぜない:
  *   all = オッズを使わない買い方だけ。結果のそろった 6 艇のレース全部
- *   pre = 全部の買い方。Worker が締切 1〜5 分前に控えたオッズ（cloudflare-worker/lab_odds.js）が、5 券種そろったレースだけ
+ *   pre = 全部の買い方。Worker が締切 2〜6 分前（2026-12-27 まで 1〜5 分前）に控えたオッズ（cloudflare-worker/lab_odds.js）を、
+ *         5 券種とも読めたレースだけ。票がまだ無くてオッズの付かない艇・組は「買わない」として、そのレースも数える（oddsOf）
  *   （確定オッズで期待値の買い方を選ぶと、実際より良く出る。過去の表と同じ表に混ぜない）
  *
  * 決まり:
- *   - 足した日は計算し直さない。予想は、足した時のアプリの重み（src/analysis/l2_weights.js）で作る。その重みの当てはめに
+ *   - 足した日は計算し直さない（pre の数え方を変えた時だけ、控えの残っている日を 1 回数え直す。recountPre）。予想は、足した時のアプリの重み（src/analysis/l2_weights.js）で作る。その重みの当てはめに
  *     使った期間（ファイルの先頭の「当てはめ: 開始〜終わり」）に入る日は数えない（答えを見た後の成績になる）。
  *   - 集計 (form) は、その日の前の日までのもの。data/db/form.json が 1 日先まで進んでいれば、足す前に戻す（formRevertDay）。
  *     合う日付が無ければ git の履歴から探す（何日か動かなくても、あとから追いつける）。
@@ -102,11 +103,26 @@ export function winnersOf(res) {
 }
 const hasAllPayouts = (w) => Object.values(w).every((x) => Object.keys(x).length > 0);
 
-/** 控えの 1 レース分 → labPicks のオッズ。5 券種がほぼそろっていなければ null（線は bet_compare.py の odds_ok と同じ） */
+/**
+ * 1 券種のオッズが、票の入った分を全部含んでいるか（2026-12-27）。
+ *   オッズ = 0.75 × 全部の票 ÷ その組の票（0.1 未満は切り捨て）なので、票のある組を全部読めていれば、1/オッズ の合計は
+ *   必ず 1/0.75 = 1.333 以上。読み損ねた組があれば、その組の票の割合だけ小さくなる。票の無い組はオッズが付かず、
+ *   無くても合計は変わらない。data/odds の 12/8〜26 の単勝 1,834 レース（票の無い艇のある 405 を含む）で、下回ったものは 0。
+ *   いちばん低いオッズが 1.0 の時は、本当の値が 1 を切っていても 1.0 と出るので、合計では確かめられない（読めたものとする）。
+ */
+export const MIN_INV_SUM = 1.3;
+export function oddsComplete(o) {
+  const v = o && typeof o === 'object' ? Object.values(o).map(Number).filter((x) => x > 0 && Number.isFinite(x)) : [];
+  return Math.min(...v) <= 1 || v.reduce((a, x) => a + 1 / x, 0) >= MIN_INV_SUM;
+}
+
+/**
+ * 控えの 1 レース分 → labPicks のオッズ。読めなかった券種が 1 つでもあれば null。
+ *   票の無い艇・組は、オッズが無いまま渡す（オッズを使う買い方は、その組を買わない。その艇が勝てば、ふつうに外れ）。
+ *   過去の表 (bet_compare.py の odds_ok) は確定オッズなので、単勝は 6 艇そろったレースだけのまま。
+ */
 export function oddsOf(r) {
-  if (!r) return null;
-  const n = (o) => (o && typeof o === 'object' ? Object.values(o).filter((v) => +v > 0).length : 0);
-  if (n(r.w) < 6 || n(r.t) < 100 || n(r.x) < 25 || n(r.q) < 12 || n(r.r) < 16) return null;
+  if (!r || ![r.w, r.x, r.q, r.t, r.r].every(oddsComplete)) return null;
   return { win: r.w, exacta: r.x, quinella: r.q, trifecta: r.t, trio: r.r };
 }
 
@@ -124,13 +140,13 @@ export function racesOfDocs(docs) {
 }
 
 /** 締切の分 → そのレースを取った回の分（lab_odds.js の labTickFor と同じ） */
-export const tickFor = (closeMin) => closeMin - 1 - ((((closeMin - 3) % 5) + 5) % 5);
+export const tickFor = (closeMin) => closeMin - 2 - ((((closeMin - 4) % 5) + 5) % 5);
 
 /**
  * 締切前オッズを数えられなかったレースの理由（2026-12-25。控えの文書の m = lab_odds.js が残す）。k = '場-R'、closeMin = 締切の分
  *   to / late / h403 / net / stop / none … = その理由で取れなかった券種がある（2 つ以上なら + でつなぐ）
  *   nodoc = その回の文書が無い（途中で止まったか、書けなかった）/ norow = 文書はあるが、そのレースが無い
- *   after = 取り終えたのが締切の後 / few = 取れたが、オッズの数が足りない（欠場の艇がある時など）/ old = 理由を残す前の文書
+ *   after = 取り終えたのが締切の後 / few = 取れたが、オッズの一部を読めていない（oddsComplete）/ old = 理由を残す前の文書
  */
 export function missReason(docs, k, closeMin) {
   const all = docs || {};
@@ -185,6 +201,10 @@ export async function fetchOdds(ymd, fetchFn = fetch) {
 
 // ---------- 表に足す ----------
 
+// pre の数え方の版。変えたら上げる（控えの残っている日を、1 回だけ数え直す）
+//   2 = 票の無い艇・組のあるレースも数える（2026-12-27。1 = 単勝 6 艇・3連単 100 組…がそろったレースだけ）
+export const PRE_RULE = 2;
+
 const emptyTable = (strategies) => ({ strategies, races: 0, months: [], rows: [] });
 
 export function newState(strategies) {
@@ -192,7 +212,7 @@ export function newState(strategies) {
     version: VERSION, updated_at: null, from: FIRST_DAY, stake: 100, types: TYPES,
     stadiums: Array.from({ length: 24 }, (_, i) => i + 1),
     all: emptyTable(strategies.filter((s) => !s.odds)), pre: emptyTable(strategies),
-    days: [], pending: [],
+    days: [], pending: [], pre_rule: PRE_RULE,
   };
 }
 
@@ -342,7 +362,7 @@ export async function update(state, deps) {
   if (state.version !== VERSION || !same(state.pre, strategies) || !same(state.all, strategies.filter((s) => !s.odds))) {
     throw new Error('recent.json の版か、買い方の一覧が違う（作り直す: ファイルを消して流す）');
   }
-  const done = { added: [], odds: [] };
+  const done = { added: [], odds: [], recount: null };
   const pending = [];
   const byDay = new Map(state.days.map((x) => [x.d, x]));
   const addPre = (rec, races, got, day) => {
@@ -366,6 +386,49 @@ export async function update(state, deps) {
     if (rec.os === 'ok' && Object.keys(why).length) rec.mi = why;
   };
   const oddsLeft = (ymd) => daysBetween(ymd, today) < ODDS_KEEP_DAYS;
+  // pre の数え方が変わった時: 控えの残っている日を、全部そろって読めた時だけ、まとめて数え直す。
+  //   1 日でも読めなければ何も変えない（前の数え方と混ぜない）。次の回にまたやる。
+  const recountPre = async () => {
+    const jobs = [];
+    for (const rec of state.days) {
+      if (rec.skip || rec.os !== 'ok') continue;
+      if (!oddsLeft(rec.d) || rec.d <= trained) {
+        jobs.push({ rec, lost: true });
+        continue;
+      }
+      const got = await getOdds(rec.d);
+      const day = got.os === 'error' ? null : await getDay(rec.d);
+      const form = day ? getForm(rec.d) : null;
+      if (!form) return rec.d + (got.os === 'error' ? ' の控えを読めない' : ' の予想を作り直せない');
+      jobs.push({ rec, got, day, races: predict({ ymd: rec.d, day, form, warm: warmOf(rec.d) }) });
+    }
+    const before = state.pre;
+    state.pre = emptyTable(strategies);
+    const rows = [];
+    const drift = [];
+    for (const j of jobs) {
+      const o = j.rec.o;
+      if (j.lost) {
+        Object.assign(j.rec, { os: 'old', o: 0 });
+        delete j.rec.mi;
+      } else {
+        addPre(j.rec, j.races, j.got, j.day);
+        drift.push(...driftOf(j.races, j.got));
+      }
+      rows.push({ d: j.rec.d, n: j.rec.n, before: o, after: j.rec.o });
+    }
+    done.recount = { rows, before, after: state.pre, drift };
+    return null;
+  };
+  if ((state.pre_rule || 1) !== PRE_RULE) {
+    const why = await recountPre();
+    if (why) {
+      log('::warning::締切前オッズの数え直しができないので、今回は何も足さない（' + why + '）');
+      return done;
+    }
+    state.pre_rule = PRE_RULE;
+    recountText(done.recount).forEach(log);
+  }
   let used = 0;
   for (let ymd = state.from; ymd < today; ymd = ymdAdd(ymd, 1)) {
     const old = byDay.get(ymd);
@@ -445,6 +508,52 @@ export async function update(state, deps) {
   state.pending = pending;
   for (const t of [state.all, state.pre]) t.rows.sort((a, b) => a[1] - b[1] || a[0] - b[0] || a[2] - b[2]);
   return done;
+}
+
+// ---------- 数え直しの記録（ログだけ） ----------
+
+/** 買い方ごとの [数えたレース, 回収率] */
+export function roiOf(table) {
+  const out = {};
+  table.strategies.forEach((s, j) => {
+    const t = table.rows.reduce((a, r) => [a[0] + r[3][j][0], a[1] + r[3][j][1], a[2] + r[3][j][3]], [0, 0, 0]);
+    out[s.id] = [t[0], t[1] ? t[2] / (t[1] * 100) : 0];
+  });
+  return out;
+}
+
+/** 当たった組の、控えのオッズと確定した払戻の差。[{lead: 締切まで何分の時に取ったか, kind, x: ln(払戻/100 ÷ 控え)}] */
+export function driftOf(races, got) {
+  const out = [];
+  for (const r of races) {
+    const k = r.s + '-' + r.r;
+    const tick = Object.keys(got.docs || {}).filter((t) => got.docs[t].r && got.docs[t].r[k]).map(Number).pop();
+    const o = oddsOf(got.races[k]);
+    if (!tick || !o) continue;
+    for (const [kind, key] of [['ex', 'exacta'], ['tri', 'trifecta']]) {
+      const hit = Object.entries(r.win[kind] || {});
+      if (hit.length === 1 && o[key][hit[0][0]] > 0) out.push({ lead: got.races[k].c - tick, kind, x: Math.log(hit[0][1] / 100 / o[key][hit[0][0]]) });
+    }
+  }
+  return out;
+}
+
+export function recountText({ rows, before, after, drift }) {
+  const a = roiOf(before), b = roiOf(after);
+  const med = (v) => v.sort((p, q) => p - q)[v.length >> 1];
+  const out = ['締切前オッズの数え直し: ' + before.races + ' → ' + after.races + ' レース'];
+  for (const r of rows) out.push('  ' + r.d + ': ' + r.before + ' → ' + r.after + '（' + r.n + ' レース中）');
+  for (const s of after.strategies) {
+    const [n0, r0] = a[s.id], [n1, r1] = b[s.id];
+    out.push('  ' + s.id + (s.odds ? ' *' : '') + ': ' + n0 + ' レース ' + r0.toFixed(3) + ' → ' + n1 + ' レース ' + r1.toFixed(3));
+  }
+  for (const kind of ['ex', 'tri'])
+    for (let lead = 1; lead <= 6; lead++) {
+      const v = drift.filter((x) => x.kind === kind && x.lead === lead).map((x) => x.x);
+      if (v.length) out.push('  控えと確定の差 ' + GROUP[kind] + ' 締切まで ' + lead + ' 分: ' + v.length + ' レース・真ん中 '
+        + med(v.slice()).toFixed(3) + '・大きさの真ん中 ' + med(v.map(Math.abs)).toFixed(3) + '（ln）');
+    }
+  return out;
 }
 
 // ---------- CLI ----------

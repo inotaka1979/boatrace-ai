@@ -2,7 +2,7 @@
 //
 //   利用者の依頼「それだといいのかの比較ができない」→「作って」。アプリが取るオッズは、アプリを開いている間の
 //   レースだけなので、買い方ごとに数えるレースがばらばらになっていた。ここでは Worker の毎分の cron のうち
-//   5 分に 1 回（分の 1 の位が 2 と 7 の回）、締切まで 1〜5 分のレースのオッズ（単勝・2連単・2連複・3連単・3連複）を
+//   5 分に 1 回（分の 1 の位が 2 と 7 の回）、締切まで 2〜6 分のレースのオッズ（単勝・2連単・2連複・3連単・3連複）を
 //   boatrace.jp から取り、KV に 1 回分まとめて置く（labodds:<日付>:<分>）。アプリ（src/reporting/lab_picks.js の
 //   _labArchivePass）は、締切の時点で作った予想と、このオッズで、選んだ買い方を全部同じレースで判定する。
 //
@@ -36,9 +36,14 @@
 //     欠け（263 件のうち少なくとも 117 件）を調べるため。書込は回ごとに 1 件のまま。直前のレースが全部取れなかった回も、
 //     理由だけの文書を書く（文書が無い回 = 途中で止まった・書けなかった、と見分ける）。
 
+// 2026-12-27: 取るレースを、締切まで 1〜5 分 → 2〜6 分にずらした。締切まで 1 分のレースは、取り終える前に締切が来て
+//   ほとんど残らなかった（12/26 は 25 レースのうち 21 が late とみられる）。回の時刻・ページの数・書込の数は同じ。
+//   アプリの _labTickFor は前の式のままだが、前後 2 回の文書も探すので見つかる（test_worker_lab_odds.mjs で確かめる）。
+
 export const LAB_ODDS_EVERY_MIN = 5;
 export const LAB_ODDS_PHASE = 2; // 分 % 5 がこの値の回に取る（データ更新の cron = 5 分の区切りとずらす）
-export const LAB_ODDS_LEAD_MAX = 5; // 締切まで 1〜5 分のレース
+export const LAB_ODDS_LEAD_MIN = 2; // 締切まで 2〜6 分のレース（5 分ごとの回で 1 回ずつ当たる）
+export const LAB_ODDS_LEAD_MAX = 6;
 export const LAB_ODDS_MAX_RACES = 8;
 export const LAB_ODDS_EARLY_LEAD_MIN = 11; // 少し前の単勝: 締切まで 11〜15 分のレース（5 分ごとの回で 1 回ずつ当たる）
 export const LAB_ODDS_EARLY_LEAD_MAX = 15;
@@ -58,9 +63,9 @@ export function labOddsKey(hd, tickMin) {
   return 'labodds:' + hd + ':' + tickMin;
 }
 
-// 締切の分（epoch 分）→ そのレースを取った回の分。アプリの _labTickFor と同じ式
+// 締切の分（epoch 分）→ そのレースを取る回の分
 export function labTickFor(closeMin) {
-  const e = closeMin - 1;
+  const e = closeMin - LAB_ODDS_LEAD_MIN;
   return e - ((((e - LAB_ODDS_PHASE) % LAB_ODDS_EVERY_MIN) + LAB_ODDS_EVERY_MIN) % LAB_ODDS_EVERY_MIN);
 }
 
@@ -355,9 +360,9 @@ function raceJobs(d, row, miss) {
 }
 
 // この回に取るレース。index = 通知の索引 {r: [[場, R, 締切の分, …]]}（push.js の buildPushIndex）
-//   lo〜hi = 締切までの分（既定は直前の 1〜5 分）、max = 取るレースの数
+//   lo〜hi = 締切までの分（既定は直前の 2〜6 分）、max = 取るレースの数
 export function labOddsDue(index, tickMin, lo, hi, max) {
-  const from = lo == null ? 1 : lo;
+  const from = lo == null ? LAB_ODDS_LEAD_MIN : lo;
   const to = hi == null ? LAB_ODDS_LEAD_MAX : hi;
   const rows = index && Array.isArray(index.r) ? index.r : [];
   const out = [];

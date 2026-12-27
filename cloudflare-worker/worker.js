@@ -2468,7 +2468,7 @@ export default {
       } catch (e) {
         console.error('push tick failed:', String(e && e.message ? e.message : e).slice(0, 200));
       }
-      // 2026-12-15: 裏ページの買い方を全レース同じ条件で比べるため、締切 1〜5 分前のオッズを控える（lab_odds.js）。
+      // 2026-12-15: 裏ページの買い方を全レース同じ条件で比べるため、締切 2〜6 分前のオッズを控える（lab_odds.js）。
       //   5 分に 1 回だけ働き、KV の書込はその回に 1 件まで。通知とは別の try で、失敗しても通知に響かない。
       try {
         const lr = await labOddsTick(env, event.scheduledTime, PUSH_KEYS.index);
