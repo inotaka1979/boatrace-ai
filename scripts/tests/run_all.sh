@@ -337,6 +337,9 @@ step "scrape-all workflow: starts from the branch tip / once-a-day cron lines / 
 # 2026-12-08: Dependabot の自動マージが、この job 自身のチェックを待って毎回 25 分で時間切れになっていた
 step "Dependabot auto-merge: waits for the other checks (not itself), merges only when gate is green" \
      "python3 -m unittest scripts.tests.test_dependabot_automerge_workflow"
+# 2026-12-28: iPhone の夜の確認が、GitHub の Mac を借りられずに 7 回中 6 回、始まる前に打ち切られていた
+step "iOS nightly smoke: retries only when no Mac was assigned, never hides a real failure" \
+     "python3 -m unittest scripts.tests.test_ios_smoke_nightly"
 step "Worker: programs from the evening before / rows of another day never mix into today's" \
      "node scripts/tests/test_worker_programs_eve.mjs"
 # 2026-12-06: 場が遅らせた・早めた締切を、公式のページの「締切予定時刻」から番組表と通知の索引に入れる

@@ -1,12 +1,17 @@
 name: iOS Simulator Smoke (nightly)
+run-name: iOS Simulator Smoke (${{ inputs.tag || 'manual' }})
 
 # L2: 実 iOS Simulator (Safari WebKit) で smoke。public repo なら macOS runner も無料。
-#   nightly cron + workflow_dispatch のみ実行（毎 PR は L1 WebKit smoke で十分）
+#   毎晩の分は ios-smoke-nightly.yml が始める（2026-12-28。Mac を借りられない夜にやり直すため、ここの schedule を移した）。
+#   手動の実行もできる（毎 PR は L1 WebKit smoke で十分）
 
 on:
-  schedule:
-    - cron: '0 18 * * *'    # JST 03:00 (= UTC 18:00)
   workflow_dispatch:
+    inputs:
+      tag:
+        description: '自動で始めた時の目印（手動の時は空のまま）'
+        required: false
+        default: ''
 
 permissions:
   contents: read
