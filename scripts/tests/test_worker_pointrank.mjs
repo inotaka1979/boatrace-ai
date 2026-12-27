@@ -536,16 +536,74 @@ await t(
     );
   }
 );
+// 戸田の得点率の XML の形（2026-12-28 に cloud browser で見た /xml/kaisai/20261228/point_ranking.xml を、人を減らして手で組んだもの）。
+//   トップの「得点率」ボタンを押すと、assets/js/point_ranking.js がこれを読んで表を書く。
+function todaXml(recs, kbn = '0', recs2 = []) {
+  const one = (tag, r) =>
+    `<${tag}><rank>${r[0]}</rank><toban>${r[1]}</toban><name>${r[2]}</name><kyu>A1</kyu><syussoukai>${r[3]}</syussoukai>` +
+    `<tokutenritsu>${r[4]}</tokutenritsu><chaku>12</chaku><tokuten>${r[5]}</tokuten><genten>${r[6]}</genten><age>40</age><sex>0</sex></${tag}>`;
+  return (
+    '<?xml version="1.0" encoding="UTF-8"?><table><yosen_last/><kbn>' +
+    kbn +
+    '</kbn><kousin>2026/12/28</kousin>' +
+    recs.map((r) => one('record', r)).join('') +
+    recs2.map((r) => one('record2', r)).join('') +
+    '</table>'
+  );
+}
+const TODA_RECS = [
+  [1, 3737, '上平　真二', 2, '10.00', 20, 0],
+  [2, 5297, '南　　彩寧', 1, '10.00', 10, 0],
+  [3, 5191, '飛田　江己', 2, '9.50', 19, 0],
+  [4, 4295, '小坂　尚哉', 2, '9.00', 18, 0],
+  [5, 4702, '三浦　敬太', 2, '9.00', 18, 0],
+  [6, 3995, '重野　哲之', 1, '9.00', 9, 0],
+  [7, 4000, '減点　例', 2, '-1.50', 7, 10],
+];
 await t(
-  '場のサイト: 場所が見つからない場（戸田）は venue_no_page で場のサイトに行かない。場のサイトの 403 では boatrace.jp を休まない',
+  '場のサイト: 戸田は日付のフォルダーの point_ranking.xml を読む（得点は 得点 − 減点）。レース前の全員 0 は venue_no_data',
   async () => {
-    page = '<html>表なし</html>';
+    page = '<html><title>得点率一覧</title><body>※ データはありません。</body></html>';
+    const url = 'https://www.boatrace-toda.jp/xml/kaisai/' + TODAY + '/point_ranking.xml';
+    venue[url] = todaXml(TODA_RECS);
     calls = [];
     const j = await (await get('?jcd=02&hd=' + TODAY)).json();
-    assert.deepStrictEqual([j.ok, j.reason], [false, 'venue_no_page']);
-    assert.strictEqual(calls.length, 1, '戸田は boatrace.jp だけ');
-    assert.strictEqual(PO.VENUE_PATH['02'], undefined);
-    assert.strictEqual(Object.keys(PO.VENUE_PATH).length, 23);
+    assert.strictEqual(j.ok, true, JSON.stringify(j));
+    assert.deepStrictEqual([j.source, j.diag.venue.url, j.diag.xml, j.diag.kousin], ['venue', url, true, '2026/12/28']);
+    assert.strictEqual(j.rows.length, 7);
+    assert.deepStrictEqual(j.rows[0], { no: 3737, name: '上平 真二', rank: 1, rate: 10, pts: 20, n: 2 });
+    assert.deepStrictEqual(j.rows[6], { no: 4000, name: '減点 例', rank: 7, rate: -1.5, pts: -3, n: 2 });
+    assert.deepStrictEqual(
+      calls.map((c) => c.url),
+      [`https://www.boatrace.jp/owpc/pc/race/pointrank?jcd=02&hd=${TODAY}`, url]
+    );
+    // 節の初日のレース前（12/27 の朝）: 名前は並ぶが、全員 出走 0・得点率 0.00
+    store.clear();
+    venue[url] = todaXml(TODA_RECS.map((r) => [r[0], r[1], r[2], 0, '0.00', 0, 0]));
+    const j2 = await (await get('?jcd=02&hd=' + TODAY)).json();
+    assert.deepStrictEqual([j2.ok, j2.reason], [false, 'venue_no_data']);
+    // 開催の無い日はファイルが無い（404）
+    store.clear();
+    delete venue[url];
+    const j3 = await (await get('?jcd=02&hd=' + TODAY)).json();
+    assert.deepStrictEqual([j3.ok, j3.reason], [false, 'venue_http_404']);
+  }
+);
+await t('読む: 戸田の XML で kbn が 1・2 の時（男子・女子など）は、record と record2 を別の表（g）にする', () => {
+  const two = TODA_RECS.slice(0, 6).map((r) => [r[0], r[1] + 1000, r[2], r[3], r[4], r[5], r[6]]);
+  const p = PO.parsePointRankXml(todaXml(TODA_RECS.slice(0, 6), '1', two));
+  assert.strictEqual(p.ok, true);
+  assert.deepStrictEqual([p.rows.length, p.diag.groups, p.diag.kbn], [12, 2, '1']);
+  assert.deepStrictEqual([p.rows[0].g, p.rows[6].g, p.rows[6].no], [0, 1, 4737]);
+  const one = PO.parsePointRankXml(todaXml(TODA_RECS));
+  assert.strictEqual(one.rows[0].g, undefined, '組が 1 つなら g を付けない');
+  assert.strictEqual(PO.parsePointRankXml('<table><kbn>0</kbn></table>').reason, 'no_table');
+});
+await t(
+  '場のサイト: 24 場とも場所が決まっている。場のサイトの 403 では boatrace.jp を休まない',
+  async () => {
+    page = '<html>表なし</html>';
+    assert.strictEqual(Object.keys(PO.VENUE_PATH).length, 24);
     assert.strictEqual(PO.VENUE_PATH['24'](TODAY), '/yosou/point.php?day=' + TODAY);
     for (const k of Object.keys(PO.VENUE_PATH)) {
       const p = PO.VENUE_PATH[k];

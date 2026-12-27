@@ -369,6 +369,63 @@ export function parsePointRank(html) {
   return { ok: true, rows, diag };
 }
 
+// 戸田の得点率（2026-12-28）: トップの「得点率」ボタンは、assets/js/point_ranking.js が
+//   /xml/kaisai/YYYYMMDD/point_ranking.xml を読んで表を書く。XML は <table> の中に kousin（更新日）・kbn・
+//   <record>（rank / toban / name / kyu / syussoukai / tokutenritsu / chaku / tokuten / genten）。kbn が 1（男子・女子）か
+//   2（マスターズ・ルーキーズ）の時は、2 つ目の組が <record2>。節の初日のレース前は全員 出走 0・得点率 0.00 なので、データ待ちにする。
+function xmlTag(rec, name) {
+  const m = new RegExp('<' + name + '\\b[^>]*>([\\s\\S]*?)</' + name + '>', 'i').exec(rec);
+  return m ? cellText(m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')) : '';
+}
+export function parsePointRankXml(xml) {
+  const src = String(xml || '');
+  const diag = { xml: true, kousin: xmlTag(src, 'kousin').slice(0, 20), kbn: xmlTag(src, 'kbn').slice(0, 4), rows: 0, read: 0 };
+  const groups = [];
+  for (const tag of ['record', 'record2']) {
+    const rows = [];
+    const seen = new Set();
+    const re = new RegExp('<' + tag + '\\b[^>]*>([\\s\\S]*?)</' + tag + '>', 'gi');
+    let m;
+    while ((m = re.exec(src))) {
+      diag.rows++;
+      const rec = m[1];
+      const no = num(xmlTag(rec, 'toban'));
+      const rate = num(xmlTag(rec, 'tokutenritsu'));
+      if (no === null || no < 1000 || no > 9999 || rate === null || rate < -50 || rate > 15 || seen.has(no)) continue;
+      seen.add(no);
+      const rank = num(xmlTag(rec, 'rank'));
+      const n = num(xmlTag(rec, 'syussoukai'));
+      const tok = num(xmlTag(rec, 'tokuten'));
+      const gen = num(xmlTag(rec, 'genten'));
+      // 得点は 得点 − 減点（減点は正の数で書いてある）
+      const pts = tok !== null ? tok - (gen !== null ? Math.abs(gen) : 0) : null;
+      rows.push({
+        no,
+        name: racerName(xmlTag(rec, 'name')),
+        rank: rank !== null && rank >= 1 && rank <= 99 && Math.floor(rank) === rank ? rank : null,
+        rate,
+        pts: pts !== null && Math.abs(pts) <= 300 ? pts : null,
+        n: n !== null && n >= 0 && n <= 30 && Math.floor(n) === n ? n : null,
+      });
+    }
+    if (rows.length) groups.push(rows);
+  }
+  const rows = [];
+  groups.forEach((g, gi) =>
+    g.forEach((r) => {
+      if (groups.length > 1) r.g = gi;
+      rows.push(r);
+    })
+  );
+  diag.groups = groups.length;
+  diag.read = rows.length;
+  if (!diag.rows) return { ok: false, reason: 'no_table', rows: [], diag };
+  // 節の初日のレース前（全員 出走 0）は、まだ表が無いのと同じ
+  if (rows.length && rows.every((r) => r.n === 0)) return { ok: false, reason: 'no_data', rows: [], diag };
+  if (rows.length < 6) return { ok: false, reason: 'few_rows', rows, diag };
+  return { ok: true, rows, diag };
+}
+
 // ─── 各場のサイト ───────────────────────────────────────────
 // トップページ（scripts/scrape_orig_exhibition.py・worker.js の場のサイトと同じ）
 export const VENUE_BASE = {
@@ -398,8 +455,8 @@ export const VENUE_BASE = {
   24: 'https://omurakyotei.jp',
 };
 // 得点率のページの場所（2026-12-16、各場のサイトのメニューのリンクと、ページの中身で確かめた。※ は同じ作りの
-// サイトからの見込みで、ページはまだ見ていない）。戸田はトップにもメニューにも「得点」のリンクが無い
-// （venue_no_page。12/16 は開催なし）。蒲郡は情報サイトの横のメニューにある（12/17、利用者が教えてくれた）。
+// サイトからの見込みで、ページはまだ見ていない）。戸田はトップの「得点率」ボタンが XML を読んで書く
+// （12/28 に分かった。それまでは venue_no_page）。蒲郡は情報サイトの横のメニューにある（12/17、利用者が教えてくれた）。
 // 大村: グランプリの時（12/16）はメニュー→レース情報→得点率ランキングが boatrace.jp の得点率一覧へのリンクだったが、
 //   一般戦（12/28 に見た）では場のサイトの /yosou/point.php?day=YYYYMMDD を開く（利用者が教えてくれた）。
 // 最初の版はトップページのリンクを辿ったが、本番でそれらの場が全部エラーになった（トップは 100KB を超える）ので、
@@ -407,6 +464,8 @@ export const VENUE_BASE = {
 const RANK_A = '/modules/raceinfo/?page=index_tokutenrank';
 export const VENUE_PATH = {
   '01': '/modules/raceinfo/?page=index_tokuten', // 桐生「予選得点率情報」
+  // 戸田: トップの「得点率」ボタンの中身は、日付のフォルダーの XML（2026-12-28、point_ranking.js で確かめた）
+  '02': (hd) => '/xml/kaisai/' + hd + '/point_ranking.xml',
   '03': '/modules/kouryaku/tokutenritsu.php', // 江戸川「得点率ランキング」
   '04': '/asp/htmlmade/heiwajima/rank/rank.htm', // 平和島「予選得点率」
   '05': RANK_A, // 多摩川
@@ -443,6 +502,8 @@ function decodeBody(buf, contentType) {
     let head = '';
     for (let i = 0; i < Math.min(bytes.length, 4096); i++) head += String.fromCharCode(bytes[i]);
     cs = (/<meta[^>]+charset\s*=\s*["']?([\w-]+)/i.exec(head) || [])[1];
+    // XML の宣言（戸田の point_ranking.xml）
+    if (!cs) cs = (/<\?xml[^>]+encoding\s*=\s*["']([\w-]+)/i.exec(head) || [])[1];
   }
   cs = (cs || 'utf-8').toLowerCase();
   try {
@@ -479,9 +540,10 @@ export async function readVenue(jcd, opt, hd) {
     venue.status = pg.status;
     if (!pg.ok) return { ok: false, reason: 'venue_http_' + pg.status, rows: [], diag: { venue } };
     venue.charset = pg.charset;
-    const p = parsePointRank(pg.html);
-    // 表がまだ無いページ（蒲郡の初日のレース前「ただいまデータはございません」など）は、データ待ちとして返す
-    const noData = !p.ok && NO_DATA.test(pg.html);
+    const isXml = /<tokutenritsu\b/i.test(pg.html);
+    const p = isXml ? parsePointRankXml(pg.html) : parsePointRank(pg.html);
+    // 表がまだ無いページ（蒲郡の初日のレース前「ただいまデータはございません」、戸田の初日のレース前の全員 0 など）は、データ待ちとして返す
+    const noData = !p.ok && (p.reason === 'no_data' || NO_DATA.test(pg.html));
     return {
       ok: p.ok,
       reason: noData ? 'venue_no_data' : p.reason ? 'venue_' + p.reason : undefined,
