@@ -199,7 +199,7 @@
       if (x.skip) return { d: x.d, races: SKIP_TEXT[x.skip] || '数えない', odds: '—' };
       var odds = x.os === 'ok' ? x.o + ' レース' : ODDS_TEXT[x.os] || '—';
       if (x.os === 'error' && labDayDiff(x.d, today) >= 14) odds = '読めなかった';
-      return { d: x.d, races: x.n + ' / ' + x.np + ' レース', odds: odds };
+      return { d: x.d, races: x.n + ' / ' + x.np + ' レース' + (x.nc ? '（中止 ' + x.nc + '）' : ''), odds: odds };
     });
     (rec.pending || []).forEach(function (x) {
       out.push({ d: x.d, races: 'まだ足せない（' + (WAIT_TEXT[x.why] || x.why) + '）', odds: '—' });

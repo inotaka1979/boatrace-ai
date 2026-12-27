@@ -253,6 +253,37 @@ t('結果: 着順の付いた行どうしなら、着順の欄が多い方（上
   const b = { race_stadium_number: 1, race_number: 1, boats: [{ racer_place_number: 1 }], src: 'b' };
   assert.strictEqual(BF.mergeDay([{ results: [a] }, { results: [b] }]).results[0].src, 'a');
 });
+t('中止: どれかの取得元に「レース中止」の印があり、どこにも着順が無い時だけ、採った行に印が付く', () => {
+  const row = (n, o) => ({ race_stadium_number: 1, race_number: n, ...o });
+  const blank = { boats: [1, 2, 3, 4, 5, 6].map(() => ({ racer_place_number: null })) };
+  const done = { boats: [{ racer_boat_number: 1, racer_place_number: 1 }] };
+  const up = { results: [row(1, blank), row(2, blank), row(3, done), row(4, blank)] };
+  const repo = {
+    results: [row(1, { boats: [], race_cancelled: true }), row(3, { boats: [], race_cancelled: true }), row(5, { boats: [], race_cancelled: true })],
+  };
+  for (const order of [[up, repo], [repo, up]]) {
+    const m = BF.mergeDay(order).results;
+    const flag = (n) => BF.isCancelled(m.find((r) => r.race_number === n));
+    assert.deepStrictEqual([1, 2, 3, 4, 5].map(flag), [true, false, false, false, true]);
+    assert.ok(!m.find((r) => r.race_number === 3).race_cancelled, '着順のある行に印を移さない');
+  }
+  assert.ok(!('race_cancelled' in up.results[0]), '元の行は書き換えない');
+  assert.strictEqual(BF.isCancelled({ race_cancelled: true, ...done }), false, '着順があれば中止ではない');
+  assert.strictEqual(BF.isCancelled(row(1, blank)), false, '印が無ければ、まだ取れていないと見る');
+  assert.strictEqual(BF.isCancelled(null), false);
+});
+t('withoutCancelled: 中止のレースだけを番組表から除く（番組表に無い中止は数えない）', () => {
+  const p = (n) => ({ race_stadium_number: 1, race_number: n });
+  const day = {
+    programs: [p(1), p(2), p(2), p(3)],
+    results: [{ ...p(2), race_cancelled: true }, { ...p(3), boats: [] }, { ...p(9), race_cancelled: true }],
+    previews: [],
+  };
+  const h = BF.withoutCancelled(day);
+  assert.deepStrictEqual([h.day.programs.map((x) => x.race_number), h.cancelled], [[1, 3], 1]);
+  assert.strictEqual(day.programs.length, 4);
+  assert.deepStrictEqual(BF.coverage(BF.withoutCancelled(null).day), { np: 0, res: 0, ex: 0 });
+});
 t('展示: 展示タイムの多い行。同じ数なら先の取得元。boats がオブジェクト（アプリ・Worker の形）でも数える', () => {
   const none = { race_stadium_number: 1, race_number: 1, boats: [1, 2, 3, 4, 5, 6].map(() => ({ racer_exhibition_time: 0 })), src: 'none' };
   const obj = {

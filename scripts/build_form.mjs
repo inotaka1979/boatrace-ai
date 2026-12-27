@@ -81,6 +81,11 @@ const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
 export function hasFinisher(row) {
   return boatsOf(row).some((b) => num(b.racer_place_number) >= 1 && num(b.racer_place_number) <= 6);
 }
+// 公式の結果ページに「レース中止」と出ていたレース（自前の取得だけが付ける印。上流は、中止も未確定も同じ空の行）。
+//   着順の付いた艇がいる行は、印があっても中止にしない
+export function isCancelled(row) {
+  return !!row && row.race_cancelled === true && !hasFinisher(row);
+}
 // 着順の欄（コードも含む）が入っている艇の数。上流は着順の付かなかった艇にもコードを入れるので、多い方の行を採る
 function placeCount(row) {
   return boatsOf(row).filter((b) => !Number.isNaN(num(b.racer_place_number))).length;
@@ -93,6 +98,7 @@ function exCount(row) {
 /**
  * 取得元を合わせる。sources = [{ programs, previews, results }]（行の配列。先のものを優先）。
  *   番組表: レースごとに、最初にある行。結果: 着順の付いた行のうち、着順の欄が多いもの。展示: 展示タイムの多いもの。
+ *   どれかの取得元に「中止」の印があり、どこにも着順が無いレースは、採った行に印を移す。
  */
 export function mergeDay(sources) {
   const pick = (kind, score) => {
@@ -108,11 +114,23 @@ export function mergeDay(sources) {
     }
     return Array.from(best.values()).map((x) => x[1]);
   };
+  const cancelled = new Set();
+  for (const s of sources) for (const r of (s && s.results) || []) if (isCancelled(r)) cancelled.add(raceKey(r));
+  const mark = (r) =>
+    cancelled.has(raceKey(r)) && !hasFinisher(r) && !r.race_cancelled ? { ...r, race_cancelled: true } : r;
   return {
     programs: pick('programs', () => 1),
-    results: pick('results', (r) => (hasFinisher(r) ? 100 + placeCount(r) : placeCount(r))),
+    results: pick('results', (r) => (hasFinisher(r) ? 100 + placeCount(r) : placeCount(r))).map(mark),
     previews: pick('previews', exCount),
   };
+}
+
+/** 中止のレースを番組表から除いた日（そろい具合を、行われたレースだけで見るため）。{ day, cancelled: 除いた数 } */
+export function withoutCancelled(day) {
+  const off = new Set(((day && day.results) || []).filter(isCancelled).map(raceKey));
+  const programs = ((day && day.programs) || []).filter((p) => p && !off.has(raceKey(p)));
+  const all = new Set(((day && day.programs) || []).filter(Boolean).map(raceKey));
+  return { day: { ...day, programs }, cancelled: [...all].filter((k) => off.has(k)).length };
 }
 
 /** その日のそろい具合: { np: 番組表のレース, res: 結果のあるレース, ex: 展示（4 艇以上）のあるレース } */

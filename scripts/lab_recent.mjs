@@ -19,6 +19,8 @@
  *   - 集計 (form) は、その日の前の日までのもの。data/db/form.json が 1 日先まで進んでいれば、足す前に戻す（formRevertDay）。
  *     合う日付が無ければ git の履歴から探す（何日か動かなくても、あとから追いつける）。
  *   - 予想は fit_l2_weights.mjs の runFeatures（アプリの実物）、組は src/reporting/lab_picks.js の labPicks（アプリと同じ）。
+ *   - 公式に「レース中止」と出たレースは、そろったかの判定（結果 95%・展示 90%）から外す（2026-12-27。days の nc = 中止の数）。
+ *     印の無い、着順の無いレースは「まだ取れていない」と見て待つ。
  *   - 結果がそろわない日は待つ（pending に理由を書く。画面に出る）。オッズの控えが読めなかった日は、控えが残っている間
  *     （14 日）やり直す。読めないまま過ぎたら、その日は pre に入らない（days の os に残る）。
  *   - オッズを数えられなかったレースは、理由ごとの数を days の mi に残す（2026-12-25。missReason）。
@@ -30,7 +32,7 @@ import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { gatherDay, coverage, ymdAdd, todayJst, KINDS } from './build_form.mjs';
+import { gatherDay, coverage, withoutCancelled, ymdAdd, todayJst, KINDS } from './build_form.mjs';
 import { runFeatures, TRIFECTA_ORDER } from './fit_l2_weights.mjs';
 
 const require = createRequire(import.meta.url);
@@ -395,9 +397,10 @@ export async function update(state, deps) {
       }
     }
     const day = await getDay(ymd);
-    const cov = day ? coverage(day) : { np: 0, res: 0, ex: 0 };
+    const held = withoutCancelled(day);
+    const cov = coverage(held.day); // np = 中止を除いたレースの数
     if (!old) {
-      const full = cov.np > 0 && cov.res >= 0.95 * cov.np && cov.ex >= 0.9 * cov.np;
+      const full = cov.np > 0 ? cov.res >= 0.95 * cov.np && cov.ex >= 0.9 * cov.np : held.cancelled > 0; // 全部中止の日は待たない
       if (!full && age <= WAIT_DAYS) {
         wait(cov.np ? 'results' : 'programs');
         continue;
@@ -426,6 +429,7 @@ export async function update(state, deps) {
       continue;
     }
     const rec = { d: ymd, np: cov.np, n: 0, o: 0, os: 'old', w: trained };
+    if (held.cancelled) rec.nc = held.cancelled;
     for (const r of races) {
       addRace(state.all, r, betsOf(ctx, state.all.strategies, r.dist, null), r.win);
       rec.n++;
@@ -434,7 +438,7 @@ export async function update(state, deps) {
     state.days.push(rec);
     byDay.set(ymd, rec);
     done.added.push(ymd);
-    log('  ' + ymd + ': ' + rec.n + ' / ' + rec.np + ' レース・締切前オッズ ' + rec.o + '（' + rec.os + '）'
+    log('  ' + ymd + ': ' + rec.n + ' / ' + rec.np + ' レース' + (rec.nc ? '（ほかに中止 ' + rec.nc + '）' : '') + '・締切前オッズ ' + rec.o + '（' + rec.os + '）'
       + (rec.mi ? '・取れなかった理由 ' + JSON.stringify(rec.mi) : ''));
   }
   state.days.sort((a, b) => (a.d < b.d ? -1 : 1));
