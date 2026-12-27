@@ -5,11 +5,11 @@
  *   選んだ買い方を数えられるように、毎分の cron のうち 5 分に 1 回、締切まで 1〜5 分のレースのオッズを取って KV に置く。
  *   - 表の読み方はアプリ（assets/app.js）と同じ。2連複・3連複は、アプリの _oddsQuinellaFromRows / _oddsTrioFromRows と
  *     同じ表から同じ答えを出す（両方に同じ HTML を読ませて突き合わせる）
- *   - 取るのは 5 分に 1 回（分 % 5 = 2 の回）、締切まで 1〜5 分のレースだけ、1 回 8 レースまで
+ *   - 取るのは 5 分に 1 回（分 % 5 = 2 の回）、締切まで 2〜6 分のレースだけ（2026-12-27 まで 1〜5 分）、1 回 8 レースまで
  *   - KV の書込はその回に 1 件まで。14 日で消える
  *   - 2026-12-25: 時間切れは送った時から 25 秒、取れなかったページだけ 1 回取り直す、締切より前に終える、
  *     取れなかった理由を同じ文書に残す（直前のレースが全部取れなかった回も、理由だけ書く）
- *   - アプリの _labTickFor と、Worker の labTickFor が同じ回を指す
+ *   - アプリが探す回（_labTickFor と、その前後 2 回）に、Worker が取った回が入っている
  *   - /api/lab-odds で配る（日付と回の分を 40 個まで）
  *
  *   公式ページの実物は、この開発環境から取れなかった（boatrace.jp への接続が許されていない）。
@@ -276,7 +276,7 @@ await t('読めないページ（表が無い・オッズが無い）は null', 
   }
 });
 
-console.log('[5 分に 1 回、締切まで 1〜5 分のレース]');
+console.log('[5 分に 1 回、締切まで 2〜6 分のレース]');
 
 const T0 = Date.UTC(2026, 11, 15, 3, 0, 0); // 12:00 JST。分 % 5 = 0
 const M0 = Math.floor(T0 / 60000);
@@ -292,7 +292,7 @@ await t('取る回: 分 % 5 = 2 の回だけ。ほかの回は何も読まない
   }
 });
 
-await t('締切まで 1〜5 分のレースだけ、締切の近い順に 8 レースまで', async () => {
+await t('締切まで 2〜6 分のレースだけ、締切の近い順に 8 レースまで', async () => {
   const tick = M0 + 2;
   at(tick * 60000 + 500);
   const rows = [];
@@ -302,9 +302,13 @@ await t('締切まで 1〜5 分のレースだけ、締切の近い順に 8 レ�
   assert.strictEqual(due.length, 8);
   assert.deepStrictEqual(
     due.slice(0, 5).map((d) => d.closeMin - tick),
-    [1, 2, 3, 4, 5]
+    [2, 3, 4, 5, 5]
   );
-  assert.ok(due.every((d) => d.closeMin - tick >= 1 && d.closeMin - tick <= 5));
+  assert.ok(due.every((d) => d.closeMin - tick >= 2 && d.closeMin - tick <= 6));
+  assert.deepStrictEqual(
+    L.labOddsDue(JSON.parse(indexWith(rows.slice(0, 9))), tick).map((d) => d.closeMin - tick),
+    [2, 3, 4, 5, 6]
+  );
 });
 
 await t('取ったオッズを 1 件にまとめて書く（14 日で消える）。取れたレースが無ければ書かない', async () => {
@@ -408,7 +412,7 @@ await t('2026-12-20: 1 回に読むページは 32 枚まで（直前のレー�
   ]) {
     const kv = makeKV();
     const rows = [];
-    for (let i = 0; i < nDue; i++) rows.push([1 + i, 1, tick + 1 + (i % 5)]);
+    for (let i = 0; i < nDue; i++) rows.push([1 + i, 1, tick + 2 + (i % 5)]);
     for (let i = 0; i < 10; i++) rows.push([1 + i, 2, tick + 11 + (i % 5)]);
     await kv.put(P.PUSH_KEYS.index, indexWith(rows));
     pages = allPages();
@@ -491,15 +495,16 @@ await t('書込は 5 分に 1 回まで。レースのある時間（8:30〜21:0
   );
 });
 
-await t('アプリの _labTickFor と同じ回を指す（締切まで 1〜5 分の回）', async () => {
+await t('どのレースも 1 回だけ取る（締切まで 2〜6 分の回）。アプリが探す回（_labTickFor と前後 2 回）に入っている', async () => {
   const c = quietCtx();
   for (let cm = M0; cm < M0 + 30; cm++) {
     const w = L.labTickFor(cm);
-    assert.strictEqual(c._labTickFor(cm), w, 'cm ' + cm);
     assert.strictEqual(((w % 5) + 5) % 5, 2);
-    assert.ok(cm - w >= 1 && cm - w <= 5, 'lead ' + (cm - w));
-    // その回に、そのレースを取る
-    assert.ok(L.labOddsDue({ r: [[1, 1, cm]] }, w).length === 1);
+    assert.ok(cm - w >= 2 && cm - w <= 6, 'lead ' + (cm - w));
+    // その回に、そのレースを取る。ほかの回では取らない
+    for (let k = -3; k <= 3; k++)
+      assert.strictEqual(L.labOddsDue({ r: [[1, 1, cm]] }, w + 5 * k).length, k === 0 ? 1 : 0, cm + ' ' + k);
+    assert.ok([0, -5, 5, -10, 10].some((o) => c._labTickFor(cm) + o === w), 'cm ' + cm);
   }
 });
 
@@ -648,7 +653,7 @@ await t('断られたページ（403 / 429）は取り直さない。2 枚断ら
 });
 
 await t('いちばん早い締切より前に、全部終える。締切の後まで取り直さない', async () => {
-  for (const lead of [1, 2, 3, 5]) {
+  for (const lead of [2, 3, 4, 6]) {
     for (const s of [8, 10, 14, 24, 99]) {
       for (const delay of [0, 3000, 20000]) {
         const rows = [
@@ -682,12 +687,12 @@ await t('いちばん早い締切より前に、全部終える。締切の後�
 await t('cron が遅れて間に合わないレースは外し、ほかのレースは取る', async () => {
   const r = await slowTick(
     [
-      [1, 1, 1],
-      [2, 1, 4],
+      [1, 1, 2],
+      [2, 1, 5],
     ],
     () => 9,
     null,
-    50000
+    110000
   );
   assert.deepStrictEqual(Object.keys(r.doc.r), ['2-1']);
   assert.deepStrictEqual(Object.keys(r.doc.r['2-1']).sort(), FULL);

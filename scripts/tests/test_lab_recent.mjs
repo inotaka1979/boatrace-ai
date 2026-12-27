@@ -75,6 +75,7 @@ const fullDay = (n = 10, res = n) => ({
     race_stadium_number: 1, race_number: i + 1, boats: [1, 2, 3, 4, 5, 6].map(() => ({ racer_exhibition_time: 6.8 })),
   })),
 });
+const kvRaceOdds = L.oddsOf(kvRace(1));
 const deps = (o) => ({
   ctx, now: NOW, trained: '20261129',
   getDay: () => fullDay(), getForm: () => ({}), warmOf: () => [],
@@ -118,14 +119,46 @@ await t('控え: 締切の後に取り終えた分は使わない。5 券種そ�
     delete x[k];
     assert.strictEqual(L.oddsOf(x), null, k);
   }
-  const five = kvRace(1);
-  delete five.w[6]; // 単勝が 1 艇でも無ければ使わない
-  assert.strictEqual(L.oddsOf(five), null);
   assert.strictEqual(L.oddsOf(undefined), null);
+});
+await t('oddsComplete: 票の無い艇は無くてもよい。票のある艇を読み損ねていれば使わない（1/オッズ の合計 1.333）', () => {
+  // 票の割合 → 表示のオッズ（0.75 ÷ 割合、0.1 未満は切り捨て、下限 1.0）。票の無い艇は付かない
+  const show = (votes) => {
+    const all = votes.reduce((a, v) => a + v, 0);
+    return Object.fromEntries(votes.map((v, i) => [i + 1, v ? Math.max(1, Math.floor((7.5 * all) / v + 1e-9) / 10) : 0]).filter((x) => x[1]));
+  };
+  const cases = [[50, 20, 10, 10, 5, 5], [60, 20, 20, 0, 0, 0], [40, 30, 0, 20, 10, 0], [55, 45, 0, 0, 0, 0]];
+  for (const v of cases) {
+    const o = show(v);
+    assert.ok(L.oddsComplete(o), JSON.stringify(o));
+    for (const b of Object.keys(o)) {
+      const miss = { ...o };
+      delete miss[b]; // 票のある艇を 1 つ読み損ねた
+      if (Math.min(...Object.values(miss)) > 1) assert.ok(!L.oddsComplete(miss), b + ' ' + JSON.stringify(miss));
+    }
+  }
+  assert.ok(L.oddsComplete({ 1: 1.0 }), '1 番人気が 1.0 倍（下限）の時は、合計では確かめない');
+  assert.ok(!L.oddsComplete({ 1: 1.2 }));
+  for (const x of [null, undefined, {}, { 1: 0 }, { 1: null }]) assert.ok(!L.oddsComplete(x));
+});
+await t('票の無い艇のあるレース: 数える。オッズを使う買い方はその艇を買わず、その艇が勝てば外れ。使わない買い方は変わらない', () => {
+  const r = kvRace(1);
+  r.w = { 1: 1.5, 2: 3.0, 3: 3.0 }; // 4・5・6 号艇に票が無い
+  const odds = L.oddsOf(r);
+  assert.ok(odds);
+  const win6 = L.winnersOf({ payouts: { ...PAY, win: [{ combination: '6', amount: 9000 }] } });
+  const bets = L.betsOf(ctx, S, dist, odds);
+  assert.ok(bets.W_fav.length === 1 && bets.W_fav[0][0] === '1');
+  assert.ok(bets.W_ev12.every((x) => +x[0] <= 3), '票の無い艇は買わない');
+  const tb = { strategies: S, races: 0, months: [], rows: [] };
+  L.addRace(tb, { ...raceRow('20261226', 1, 1), win: win6 }, bets, win6);
+  assert.strictEqual(tb.races, 1);
+  assert.deepStrictEqual(sum(tb, 'W_fav').slice(0, 4), [1, 1, 0, 0], '買って外れ');
+  assert.deepStrictEqual(bets.W_top, L.betsOf(ctx, S, dist, kvRaceOdds).W_top);
 });
 await t('missReason: 数えられなかったレースの理由（Worker が残した理由 / 文書が無い / 行が無い / 締切の後 / 数が足りない / 前の形）', () => {
   const s = [4, 0];
-  const few = { ...kvRace(105), t: { '1-2-3': 5 } };
+  const few = { ...kvRace(105), t: { '1-2-3': 5 } }; // 1/オッズ の合計 0.2 = ほとんど読めていない
   const docs = {
     102: {
       at: 104 * 60000, s,
@@ -258,6 +291,49 @@ await t('締切前オッズを数えられなかったレースの、理由ご�
   assert.strictEqual(mi['20261207'], undefined);
   assert.deepStrictEqual(mi['20261208'], { nodoc: 1 });
   assert.deepStrictEqual(mi['20261209'], { to: 1 });
+});
+await t('数え方を変えた時: 控えの残っている日を 1 回だけ数え直す。1 日でも読めなければ何も変えない。最近の表は変えない', async () => {
+  const mk = async () => {
+    const st = L.newState(S);
+    await L.update(st, deps({ getOdds: () => ({ os: 'ok', races: { '1-1': kvRace(1) } }) }));
+    delete st.pre_rule; // 前の数え方のファイル
+    return st;
+  };
+  const both = { os: 'ok', races: { '1-1': kvRace(1), '1-2': kvRace(1) } };
+  let st = await mk();
+  const n = st.days.length;
+  const all = JSON.stringify(st.all);
+  const keep = JSON.stringify(st);
+  const lines = [];
+  let r = await L.update(st, deps({ log: (x) => lines.push(x), getOdds: (d) => (d === '20261205' ? { os: 'error', races: {} } : both) }));
+  assert.strictEqual(JSON.stringify(st), keep, '読めない日があれば何も変えない');
+  assert.ok(lines.some((x) => /::warning::/.test(x)) && r.added.length === 0);
+  r = await L.update(st, deps({ getForm: () => null, getOdds: () => both }));
+  assert.strictEqual(JSON.stringify(st), keep, '予想を作り直せない日があっても、何も変えない');
+  lines.length = 0;
+  r = await L.update(st, deps({ log: (x) => lines.push(x), getOdds: () => both }));
+  assert.strictEqual(st.pre_rule, L.PRE_RULE);
+  assert.deepStrictEqual([st.pre.races, st.days.map((x) => x.o)], [2 * n, st.days.map(() => 2)]);
+  assert.strictEqual(sum(st.pre, 'W_top')[0], 2 * n);
+  assert.strictEqual(JSON.stringify(st.all), all);
+  assert.ok(lines.some((x) => x.includes(n + ' → ' + 2 * n)));
+  const after = JSON.stringify(st);
+  await L.update(st, deps({ getOdds: () => { throw new Error('もう読まない'); } }));
+  assert.strictEqual(JSON.stringify(st), after, '2 回目は何もしない');
+  // 控えの残っていない日は、オッズの表から外して old にする
+  st = await mk();
+  await L.update(st, deps({ now: Date.parse('2026-12-20T03:00:00Z'), maxDays: 1, getOdds: () => both }));
+  const old = st.days.filter((x) => x.os === 'old').map((x) => x.d);
+  assert.ok(old.includes('20261206') && !old.includes('20261207'));
+  assert.strictEqual(st.pre.races, st.days.reduce((a, x) => a + x.o, 0));
+});
+await t('driftOf: 当たった組の、控えのオッズと払戻の差を、締切まで何分かごとに', () => {
+  const race = raceRow('20261226', 1, 1);
+  const k = Object.keys(race.win.ex)[0];
+  const doc = kvRace(105);
+  const x = L.driftOf([race, raceRow('20261226', 1, 9)], { docs: { 102: { r: { '1-1': doc } } }, races: { '1-1': doc } });
+  assert.deepStrictEqual(x.map((v) => [v.lead, v.kind]), [[3, 'ex'], [3, 'tri']]);
+  assert.ok(Math.abs(x[0].x - Math.log(race.win.ex[k] / 100 / 20)) < 1e-9);
 });
 await t('控えの消えた日は取りに行かない（old）', async () => {
   const st = L.newState(S);

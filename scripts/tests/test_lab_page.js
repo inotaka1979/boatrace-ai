@@ -406,7 +406,7 @@ async function ta(name, fn) {
     assert.strictEqual(ids.tbody.kids.length, 2);
     const names = ids.tbody.kids.map((tr) => tr.kids[0].textContent);
     assert.ok(/固定 3 点/.test(names[0]) && /過去 \d/.test(names[0]), names[0]);
-    assert.ok(/締切 1〜5 分前のオッズで選択/.test(names[1]) && !/過去/.test(names[1]), names[1]);
+    assert.ok(/締切 1〜6 分前のオッズで選択/.test(names[1]) && !/過去/.test(names[1]), names[1]);
   });
   await ta('最近のデータが読めない時は、知らせて過去の表を出す', async () => {
     const { ids } = await runPage({ [B]: PAST });
