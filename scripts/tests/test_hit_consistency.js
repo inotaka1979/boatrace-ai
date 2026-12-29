@@ -57,7 +57,9 @@ function env() {
   c.console = QUIET;
   const day = c.todayStr();
   const iso = day.slice(0, 4) + '-' + day.slice(4, 6) + '-' + day.slice(6, 8);
-  const past = new Date(Date.now() - 3 * 3600 * 1000 + 9 * 3600 * 1000).toISOString().slice(11, 19);
+  // 3 時間前に締め切ったレース。0〜3 時に走らせた時に「今日の 21 時台 = これから」にならないよう、今日の 0 時で止める
+  const ago = new Date(Date.now() - 3 * 3600 * 1000 + 9 * 3600 * 1000).toISOString();
+  const past = ago.slice(0, 10) === iso ? ago.slice(11, 19) : '00:00:00';
   c.programData = c.indexByStadiumRace(
     {
       programs: [1, 2].map((rno) => ({
