@@ -33,7 +33,7 @@ test.beforeEach(async ({ page }) => {
 test('トップページが表示され、開催場カードが存在する', async ({ page }) => {
   await page.goto('/index.html');
   await expect(page).toHaveTitle(/BOATRACE|BoatRace/i);
-  // prerender HTML が即時表示される（PE-11）
+  // 場の一覧の枠が即時表示される（PE-11。2026-12-29 からは日付に関わらない空の枠）
   const cards = page.locator('.stadium-card');
   await expect(cards.first()).toBeVisible({ timeout: 10_000 });
   expect(await cards.count()).toBeGreaterThanOrEqual(1);

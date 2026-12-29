@@ -76,11 +76,13 @@ function _ensureRacerChunk() {
 }
 
 // stats chunk を load して指定 render 関数を呼ぶ (stats / daily 共通)
-function _openStatsChunkPage(renderName) {
+function _openStatsChunkPage(...renderNames) {
   _ensureStatsChunk().then(
     function () {
-      var f = /** @type {any} */ (globalThis)[renderName];
-      if (typeof f === 'function') f();
+      renderNames.forEach(function (n) {
+        var f = /** @type {any} */ (globalThis)[n];
+        if (typeof f === 'function') f();
+      });
     },
     function (err) {
       try {
@@ -126,7 +128,7 @@ function showPage(page) {
   } else if (page === 'stats') {
     document.getElementById('pageStats').classList.add('active');
     _setActive('navStats');
-    _openStatsChunkPage('renderStats');
+    _openStatsChunkPage('renderStats', 'renderStatsChart'); // 2026-12-29: グラフもすぐ描く（90 秒ごとの取得まで空白だった）
   } else if (page === 'daily') {
     // 2026-07-19: 日別成績 (的中率・回収率の推移)。stats chunk に同梱。
     document.getElementById('pageDaily').classList.add('active');

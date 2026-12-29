@@ -222,24 +222,13 @@ case "$MODE" in
         else
             log "WARN: scrape_schedule --quick failed"
         fi
-        # PE-11: racedata 取得後に top page を pre-render（LCP 即時化）
-        if cd "$REPO_DIR" && python3 scripts/prerender_top.py >> "$LOG_FILE" 2>&1; then
-            log "prerender_top: ok"
-        else
-            log "WARN: prerender_top failed"
-        fi
-        git_push_locked "racedata+prerender" || overall=$?
+        git_push_locked "racedata" || overall=$?
         ;;
     schedule)
         # 月次のフル fetch（boatrace.jp HTML スクレイプ、~10s）
         # current.json + next_open.json の両方を更新
         run_scrape "scrape_schedule.py" "schedule" || overall=$?
-        if cd "$REPO_DIR" && python3 scripts/prerender_top.py >> "$LOG_FILE" 2>&1; then
-            log "prerender_top: ok"
-        else
-            log "WARN: prerender_top failed"
-        fi
-        git_push_locked "schedule+prerender" || overall=$?
+        git_push_locked "schedule" || overall=$?
         ;;
     photos)
         # 全選手の写真リフレッシュ（月初想定、~10-15 分）。

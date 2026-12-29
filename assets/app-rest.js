@@ -13009,7 +13009,8 @@ function _toggleRaceWatched(sid, rn){
 }
 
 function _showDetailTab(name){
-  if(!name) name = 'lineup';
+  if(['lineup','ai','odds'].indexOf(name) < 0) name = 'lineup';
+  _detailTab = name;
   var btns = document.querySelectorAll('.detail-tab-btn');
   for(var i=0;i<btns.length;i++){
     var on = btns[i].getAttribute('data-detail-tab') === name;
@@ -13021,6 +13022,8 @@ function _showDetailTab(name){
     var on2 = secs[j].getAttribute('data-detail-section') === name;
     secs[j].classList.toggle('active', on2);
   }
+  var dp = document.getElementById('pageDetail');
+  if(dp && dp.classList && dp.classList.contains('active')) _persistNavState('detail', currentStadium, currentRace);
   // タブ切替で表示位置を上に戻す（長スクロール対策）
   try { window.scrollTo({ top: 0, behavior: 'auto' }); } catch(_) { window.scrollTo(0,0); }
 }
@@ -13028,6 +13031,7 @@ function _showDetailTab(name){
 function _persistNavState(page, sid, rn){
   try {
     var st = { page: page||'top', sid: sid||null, rn: rn||null, ts: Date.now() };
+    if(page === 'detail') st.tab = _detailTab;
     sessionStorage.setItem('boatrace_nav', JSON.stringify(st));
   } catch(_){}
 }
@@ -13050,7 +13054,7 @@ function _restoreNavState(){
   function doRestore(){
     try {
       if(st.page === 'races' && st.sid){ openStadium(st.sid); }
-      else if(st.page === 'detail' && st.sid && st.rn){ openRace(st.sid, st.rn); }
+      else if(st.page === 'detail' && st.sid && st.rn){ openRace(st.sid, st.rn); if(st.tab) _showDetailTab(st.tab); }
       else if(st.page === 'stats' || st.page === 'settings' || st.page === 'backtest' || st.page === 'racer'){ showPage(st.page); }
     } catch(e) {
       try{ reportError({type:'warn', msg:'_restoreNavState failed: '+e.message}); }catch(_){}
@@ -13188,7 +13192,8 @@ function _renderTrioOdds(map){
 }
 
 function renderOddsSection(sid,rn,raceOdds,pred,race){
-  if(!raceOdds) return'';
+  // 2026-12-29: まだ 1 つも取れていない時も、空のままにしない（開いた直後の 10 秒ほど、何も出ていなかった）
+  if(!raceOdds) return '<div class="odds-section odds-empty" id="oddsWaiting">オッズを取りに行っています…<br><span>10 秒ほどかかることがあります</span></div>';
   var html='';
 
   // Build boat name map
@@ -14189,7 +14194,7 @@ function _kickOffLiveOddsRefresh(sid, rn, wantFull){
       if(live) setTimeout(function(){ _kickOffLiveOddsRefresh(sid, rn, true); }, 0);
     }
     _liveOddsWantFull[key] = false;
-    if(!live) return;
+    if(!live){ _oddsNotFound(sid, rn); return; }
     _liveOddsLastFetched[key] = Date.now();
     _liveOddsLastFull[key] = wasFull;
 
@@ -14255,7 +14260,15 @@ function _kickOffLiveOddsRefresh(sid, rn, wantFull){
     }
   }).catch(function(){
     _liveOddsInflight[key] = false;
+    _oddsNotFound(sid, rn);
   });
+}
+
+function _oddsNotFound(sid, rn){
+  if(currentStadium != sid || currentRace != rn) return;
+  var w = document.getElementById('oddsWaiting');
+  if(w) w.innerHTML = 'このレースのオッズは、まだ取れていません。<br><span>発売前か、公式のページが混んでいます</span>' +
+    '<br><button class="odds-refresh-btn" data-action="refreshOdds">オッズ更新</button>';
 }
 
 async function refreshOdds(){

@@ -57,8 +57,8 @@
 <!-- PI-fix: critical + rest の両方を preload して起動を確実にする
      （rest 内に renderStats / predictRace / openRace / calcTodayStats 等
       ユーザ操作で即必要な関数があり、lazy load では race condition の温床） -->
-<link rel="preload" href="assets/app-critical.min.js?v=a6f86ef6" as="script">
-<link rel="preload" href="assets/app-rest.min.js?v=a6f86ef6" as="script">
+<link rel="preload" href="assets/app-critical.min.js?v=1a9c6313" as="script">
+<link rel="preload" href="assets/app-rest.min.js?v=1a9c6313" as="script">
 <!-- PG-8: critical data fetch を preload で先行（HTML parse と並列化） -->
 <link rel="preload" href="https://boatraceopenapi.github.io/programs/v2/today.json" as="fetch" crossorigin>
 <link rel="preload" href="https://boatraceopenapi.github.io/previews/v2/today.json" as="fetch" crossorigin>
@@ -127,16 +127,16 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku
 .stadium-card.active-stadium .stadium-name{color:#fff}
 .stadium-card.active-stadium .stadium-status{color:#fff}
 .stadium-card.active-stadium .stadium-day{color:#fff}
-.stadium-card.loading-stadium{background:#F5F5F5;color:#9E9E9E;border-color:#E0E0E0;animation:loadingPulse 1.4s ease-in-out infinite}
-.stadium-card.loading-stadium .stadium-name{color:#666}
-.stadium-card.loading-stadium .stadium-status{color:#9E9E9E}
+.stadium-card.loading-stadium{min-height:100px;cursor:default;background:#F5F5F5;color:#595959;border-color:#E0E0E0;animation:loadingPulse 1.4s ease-in-out infinite}
+.stadium-card.loading-stadium .stadium-name{color:#595959}
+.stadium-card.loading-stadium .stadium-status{color:#595959}
 @keyframes loadingPulse{0%,100%{opacity:0.9}50%{opacity:0.65}}
 .stadium-card.inactive-stadium{background:#E0E0E0;color:#595959;border-color:#BDBDBD}
 .stadium-card.inactive-stadium .stadium-name{color:#595959}
 .stadium-card.inactive-stadium .stadium-status{color:#595959}
 .stadium-card.inactive-stadium .stadium-next-date{font-size:11px;color:#1565C0;font-weight:600;margin-top:2px;display:block}
 /* 2026-12-24: 今日レースの無い場のカードは、押すとその場のサイトが開く（venue_site.js。::after でカード全体に広げる） */
-/* 後から「サイト ↗」の行が足されても高さが変わらないように、先に場所を取っておく（prerender のカードと同じ高さ） */
+/* 後から「サイト ↗」の行が足されても高さが変わらないように、先に場所を取っておく（起動直後の枠と同じ高さ） */
 .stadium-card.inactive-stadium{min-height:100px}
 .stadium-site{font-size:11px;line-height:14px;color:#1565C0;text-decoration:none}
 .stadium-site::after{content:"";position:absolute;inset:0}
@@ -682,11 +682,10 @@ button.action-btn:active{background:#F0F0F0}
   <div id="topSummary" style="min-height:52px"></div>
   <!-- 2026-11-20: まもなく締切（全場から締切の近い順、src/reporting/soon_strip.js） -->
   <div id="soonStrip"></div>
-  <!-- PE-11: pre-rendered stadium grid (LCP 即時化、JS load 後に上書き) -->
-  <div id="stadiumList" class="stadium-grid"><!-- PRERENDER:STADIUMS:START -->
-  <!-- prerendered at 2026-12-01T22:44:05+09:00 (12/24 active stadiums) -->
-<div class="stadium-card active-stadium" data-sid="1" data-hydrated="true" role="button" tabindex="0" aria-label="桐生 開催中 0/12R 次は1R" data-action="openStadium" data-arg-sid="1"><span class="stadium-grade grade-general">一般</span><span class="stadium-name">桐生</span><span class="stadium-status">0/12R</span><span class="stadium-day">&nbsp;</span><span class="stadium-day">1R</span></div><div class="stadium-card inactive-stadium" data-hydrated="true" data-next-open="2026-12-03" aria-label="戸田 次節（次回開催 12/3(木)）" aria-disabled="true"><span class="stadium-name">戸田</span><span class="stadium-status">次節</span><span class="stadium-next-date">12/3(木)</span></div><div class="stadium-card active-stadium" data-sid="3" data-hydrated="true" role="button" tabindex="0" aria-label="江戸川 開催中 0/12R 次は1R" data-action="openStadium" data-arg-sid="3"><span class="stadium-grade grade-general">一般</span><span class="stadium-name">江戸川</span><span class="stadium-status">0/12R</span><span class="stadium-day">&nbsp;</span><span class="stadium-day">1R</span></div><div class="stadium-card inactive-stadium" data-hydrated="true" data-next-open="2026-12-26" aria-label="平和島 次節（次回開催 12/26(土)）" aria-disabled="true"><span class="stadium-name">平和島</span><span class="stadium-status">次節</span><span class="stadium-next-date">12/26(土)</span></div><div class="stadium-card active-stadium" data-sid="5" data-hydrated="true" role="button" tabindex="0" aria-label="多摩川 開催中 0/12R 次は1R" data-action="openStadium" data-arg-sid="5"><span class="stadium-grade grade-general">一般</span><span class="stadium-name">多摩川</span><span class="stadium-status">0/12R</span><span class="stadium-day">&nbsp;</span><span class="stadium-day">1R</span></div><div class="stadium-card active-stadium" data-sid="6" data-hydrated="true" role="button" tabindex="0" aria-label="浜名湖 開催中 0/12R 次は1R" data-action="openStadium" data-arg-sid="6"><span class="stadium-grade grade-general">一般</span><span class="stadium-name">浜名湖</span><span class="stadium-status">0/12R</span><span class="stadium-day">&nbsp;</span><span class="stadium-day">1R</span></div><div class="stadium-card active-stadium" data-sid="7" data-hydrated="true" role="button" tabindex="0" aria-label="蒲郡 開催中 0/12R 次は1R" data-action="openStadium" data-arg-sid="7"><span class="stadium-grade grade-general">一般</span><span class="stadium-name">蒲郡</span><span class="stadium-status">0/12R</span><span class="stadium-day">&nbsp;</span><span class="stadium-day">1R</span></div><div class="stadium-card inactive-stadium" data-hydrated="true" data-next-open="2026-12-04" aria-label="常滑 次節（次回開催 12/4(金)）" aria-disabled="true"><span class="stadium-name">常滑</span><span class="stadium-status">次節</span><span class="stadium-next-date">12/4(金)</span></div><div class="stadium-card inactive-stadium" data-hydrated="true" data-next-open="2026-12-10" aria-label="津 次節（次回開催 12/10(木)）" aria-disabled="true"><span class="stadium-name">津</span><span class="stadium-status">次節</span><span class="stadium-next-date">12/10(木)</span></div><div class="stadium-card inactive-stadium" data-hydrated="true" data-next-open="2026-12-06" aria-label="三国 次節（次回開催 12/6(日)）" aria-disabled="true"><span class="stadium-name">三国</span><span class="stadium-status">次節</span><span class="stadium-next-date">12/6(日)</span></div><div class="stadium-card active-stadium" data-sid="11" data-hydrated="true" role="button" tabindex="0" aria-label="びわこ 開催中 0/12R 次は1R" data-action="openStadium" data-arg-sid="11"><span class="stadium-grade grade-g3">G3</span><span class="stadium-name">びわこ</span><span class="stadium-status">0/12R</span><span class="stadium-day">&nbsp;</span><span class="stadium-day">1R</span></div><div class="stadium-card active-stadium" data-sid="12" data-hydrated="true" role="button" tabindex="0" aria-label="住之江 開催中 0/12R 次は1R" data-action="openStadium" data-arg-sid="12"><span class="stadium-grade grade-general">一般</span><span class="stadium-name">住之江</span><span class="stadium-status">0/12R</span><span class="stadium-day">&nbsp;</span><span class="stadium-day">1R</span></div><div class="stadium-card active-stadium" data-sid="13" data-hydrated="true" role="button" tabindex="0" aria-label="尼崎 開催中 0/12R 次は1R" data-action="openStadium" data-arg-sid="13"><span class="stadium-grade grade-g3">G3</span><span class="stadium-name">尼崎</span><span class="stadium-status">0/12R</span><span class="stadium-day">&nbsp;</span><span class="stadium-day">1R</span></div><div class="stadium-card active-stadium" data-sid="14" data-hydrated="true" role="button" tabindex="0" aria-label="鳴門 開催中 0/12R 次は1R" data-action="openStadium" data-arg-sid="14"><span class="stadium-grade grade-general">一般</span><span class="stadium-name">鳴門</span><span class="stadium-status">0/12R</span><span class="stadium-day">&nbsp;</span><span class="stadium-day">1R</span></div><div class="stadium-card inactive-stadium" data-hydrated="true" data-next-open="2026-12-05" aria-label="丸亀 次節（次回開催 12/5(土)）" aria-disabled="true"><span class="stadium-name">丸亀</span><span class="stadium-status">次節</span><span class="stadium-next-date">12/5(土)</span></div><div class="stadium-card inactive-stadium" data-hydrated="true" data-next-open="2026-12-10" aria-label="児島 次節（次回開催 12/10(木)）" aria-disabled="true"><span class="stadium-name">児島</span><span class="stadium-status">次節</span><span class="stadium-next-date">12/10(木)</span></div><div class="stadium-card inactive-stadium" data-hydrated="true" data-next-open="2026-12-02" aria-label="宮島 次節（次回開催 12/2(水)）" aria-disabled="true"><span class="stadium-name">宮島</span><span class="stadium-status">次節</span><span class="stadium-next-date">12/2(水)</span></div><div class="stadium-card inactive-stadium" data-hydrated="true" data-next-open="2026-12-03" aria-label="徳山 次節（次回開催 12/3(木)）" aria-disabled="true"><span class="stadium-name">徳山</span><span class="stadium-status">次節</span><span class="stadium-next-date">12/3(木)</span></div><div class="stadium-card active-stadium" data-sid="19" data-hydrated="true" role="button" tabindex="0" aria-label="下関 開催中 0/12R 次は1R" data-action="openStadium" data-arg-sid="19"><span class="stadium-grade grade-general">一般</span><span class="stadium-name">下関</span><span class="stadium-status">0/12R</span><span class="stadium-day">&nbsp;</span><span class="stadium-day">1R</span></div><div class="stadium-card active-stadium" data-sid="20" data-hydrated="true" role="button" tabindex="0" aria-label="若松 開催中 0/12R 次は1R" data-action="openStadium" data-arg-sid="20"><span class="stadium-grade grade-general">一般</span><span class="stadium-name">若松</span><span class="stadium-status">0/12R</span><span class="stadium-day">&nbsp;</span><span class="stadium-day">1R</span></div><div class="stadium-card active-stadium" data-sid="21" data-hydrated="true" role="button" tabindex="0" aria-label="芦屋 開催中 0/12R 次は1R" data-action="openStadium" data-arg-sid="21"><span class="stadium-grade grade-general">一般</span><span class="stadium-name">芦屋</span><span class="stadium-status">0/12R</span><span class="stadium-day">&nbsp;</span><span class="stadium-day">1R</span></div><div class="stadium-card inactive-stadium" data-hydrated="true" data-next-open="2026-12-04" aria-label="福岡 次節（次回開催 12/4(金)）" aria-disabled="true"><span class="stadium-name">福岡</span><span class="stadium-status">次節</span><span class="stadium-next-date">12/4(金)</span></div><div class="stadium-card inactive-stadium" data-hydrated="true" data-next-open="2026-12-03" aria-label="唐津 次節（次回開催 12/3(木)）" aria-disabled="true"><span class="stadium-name">唐津</span><span class="stadium-status">次節</span><span class="stadium-next-date">12/3(木)</span></div><div class="stadium-card inactive-stadium" data-hydrated="true" data-next-open="2026-12-03" aria-label="大村 次節（次回開催 12/3(木)）" aria-disabled="true"><span class="stadium-name">大村</span><span class="stadium-status">次節</span><span class="stadium-next-date">12/3(木)</span></div>
-  <!-- PRERENDER:STADIUMS:END --></div>
+  <!-- PE-11: 場の一覧の枠 (LCP 即時化、JS load 後に上書き) -->
+  <div id="stadiumList" class="stadium-grid"><!-- 2026-12-29: 日付に関わらない空の枠（どの場が開催中かは書かない）。場の一覧が届いたら renderStadiums が置き換える -->
+<div class="stadium-card loading-stadium"><span class="stadium-name">桐生</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">戸田</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">江戸川</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">平和島</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">多摩川</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">浜名湖</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">蒲郡</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">常滑</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">津</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">三国</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">びわこ</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">住之江</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">尼崎</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">鳴門</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">丸亀</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">児島</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">宮島</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">徳山</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">下関</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">若松</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">芦屋</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">福岡</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">唐津</span><span class="stadium-status">読み込み中</span></div><div class="stadium-card loading-stadium"><span class="stadium-name">大村</span><span class="stadium-status">読み込み中</span></div>
+  </div>
   <!-- 2026-11-25: お気に入り選手の出走（場一覧の下、src/reporting/racer_fav.js） -->
   <div id="favStrip"></div>
   <div class="footer-note">予想は統計モデルによる参考情報です。的中を保証するものではありません。</div>
@@ -764,7 +763,7 @@ button.action-btn:active{background:#F0F0F0}
   <div class="card">
     <div style="padding:10px">
       <div style="font-size:11px;color:var(--text-dim);margin-bottom:8px">
-        過去レース履歴に対し EV / Kelly 戦略を後付け適用して ROI を評価します
+        過去の予想の買い目を 1 点 100 円ずつ買っていたら、いくら戻っていたかを計算します
       </div>
       <div class="setting-row" class="b-0">
         <span class="setting-label">期間</span>
@@ -774,30 +773,6 @@ button.action-btn:active{background:#F0F0F0}
           <option value="30">直近 30 日</option>
           <option value="0">全履歴</option>
         </select>
-      </div>
-      <div class="setting-row" class="b-0">
-        <span class="setting-label">EV 最低閾値</span>
-        <select id="btEvMin" aria-label="バックテスト EV 最低閾値">
-          <option value="1.0">1.00</option>
-          <option value="1.05">1.05</option>
-          <option value="1.15" selected>1.15</option>
-          <option value="1.30">1.30</option>
-          <option value="1.50">1.50</option>
-        </select>
-      </div>
-      <div class="setting-row" class="b-0">
-        <span class="setting-label">Kelly 比率</span>
-        <select id="btKellyFrac" aria-label="バックテスト Kelly 比率">
-          <option value="0">0 (均等)</option>
-          <option value="0.25">0.25</option>
-          <option value="0.5" selected>0.5 (half)</option>
-          <option value="1">1.0 (full)</option>
-        </select>
-      </div>
-      <div class="setting-row" class="b-0">
-        <span class="setting-label">資金 (円)</span>
-        <input type="number" id="btBankroll" value="10000" min="1000" step="1000"
-               class="input-num">
       </div>
       <button class="action-btn" data-action="runBacktest" style="width:100%;margin-top:8px">▶ バックテスト実行</button>
     </div>
@@ -994,9 +969,9 @@ button.action-btn:active{background:#F0F0F0}
      旧 lazy 方式は code split 境界で race condition を起こし、ユーザ操作で
      ReferenceError が頻発するため撤廃。?v=N は HTTP cache bypass の
      cache-bust（SW は normalizeRequest で query を剥がす）。 -->
-<script src="assets/app-critical.min.js?v=a6f86ef6" defer></script>
-<script src="assets/app-rest.min.js?v=a6f86ef6" defer></script>
+<script src="assets/app-critical.min.js?v=1a9c6313" defer></script>
+<script src="assets/app-rest.min.js?v=1a9c6313" defer></script>
 <!-- 2026-12-08: 新しい版を公開した後、前の版の JS が動いていたら 1 回だけ読み直す見張り役（assets/app-guard.min.js） -->
-<script src="assets/app-guard.min.js?v=a6f86ef6" defer></script>
+<script src="assets/app-guard.min.js?v=1a9c6313" defer></script>
 </body>
 </html>

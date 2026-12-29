@@ -96,6 +96,13 @@ function _weatherBarHtml(preview) {
 }
 
 function openRace(sid, rn) {
+  // 2026-12-29: 開いているレースの描き直し（オッズ更新・結果や展示が届いた時）では、見ているタブと位置を変えない
+  var _dpg = document.getElementById('pageDetail');
+  var _again =
+    !!(_dpg && _dpg.classList && _dpg.classList.contains('active')) &&
+    String(currentStadium) === String(sid) &&
+    String(currentRace) === String(rn);
+  var _keepY = _again ? window.scrollY || 0 : 0;
   currentStadium = sid;
   currentRace = rn;
   // 直前情報(展示情報テーブル)のオンデマンド補完: bulk previews が朝の一斉展示で
@@ -170,8 +177,8 @@ function openRace(sid, rn) {
   document.getElementById('detailBack').onclick = function () {
     openStadium(sid);
   };
-  // P0-4: 詳細画面を開く度にデフォルトタブ（出走表）にリセット
-  if (typeof _showDetailTab === 'function') _showDetailTab('lineup');
+  // P0-4: 詳細画面を開く度にデフォルトタブ（出走表）にリセット（同じレースの描き直しの時は、そのまま）
+  if (!_again && typeof _showDetailTab === 'function') _showDetailTab('lineup');
 
   var preview = previewData && previewData[sid] && previewData[sid][rn] ? previewData[sid][rn] : null;
   var result = resultData && resultData[sid] && resultData[sid][rn] ? resultData[sid][rn] : null;
@@ -574,6 +581,7 @@ function openRace(sid, rn) {
   document.getElementById('detailOdds').innerHTML = renderOddsSection(sid, rn, raceOdds, pred, race);
 
   showPage('detail');
+  if (_keepY) window.scrollTo(0, _keepY);
 
   // rt-fix3 P0-2 (2026-06-27): 閲覧中レースは常に live オッズ取得を試みる。
   //   従来は bulk oddsData.updated_at が 5 分以内なら skip だったが、bulk 全体が新しくても

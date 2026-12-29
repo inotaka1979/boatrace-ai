@@ -172,6 +172,9 @@
     return '<div class="weather-bar"><span class="weather-item">\u98A8: ' + _windDirLabel(w.wind_direction) + " " + w.wind_speed + 'm</span><span class="weather-item">\u6CE2: ' + w.wave_height + 'cm</span><span class="weather-item">\u6C17\u6E29: ' + (w.temperature || "--") + '\u2103</span><span class="weather-item">\u6C34\u6E29: ' + (w.water_temperature || "--") + "\u2103</span></div>";
   }
   function openRace(sid, rn) {
+    var _dpg = document.getElementById("pageDetail");
+    var _again = !!(_dpg && _dpg.classList && _dpg.classList.contains("active")) && String(currentStadium) === String(sid) && String(currentRace) === String(rn);
+    var _keepY = _again ? window.scrollY || 0 : 0;
     currentStadium = sid;
     currentRace = rn;
     if (typeof globalThis._loadPreviewLive === "function" && typeof globalThis._isPreviewIncomplete === "function") {
@@ -212,7 +215,7 @@
     document.getElementById("detailBack").onclick = function() {
       openStadium(sid);
     };
-    if (typeof _showDetailTab === "function") _showDetailTab("lineup");
+    if (!_again && typeof _showDetailTab === "function") _showDetailTab("lineup");
     var preview = previewData && previewData[sid] && previewData[sid][rn] ? previewData[sid][rn] : null;
     var result = resultData && resultData[sid] && resultData[sid][rn] ? resultData[sid][rn] : null;
     var pred = predictRace(sid, parseInt(rn));
@@ -442,6 +445,7 @@
     });
     document.getElementById("detailOdds").innerHTML = renderOddsSection(sid, rn, raceOdds, pred, race);
     showPage("detail");
+    if (_keepY) window.scrollTo(0, _keepY);
     try {
       _kickOffLiveOddsRefresh(sid, rn);
     } catch (_) {

@@ -556,7 +556,7 @@ function _labBetsFor(pred, sid, rn) {
 //   オッズで組を出すので、買い方ごとに数えるレースがばらばらだった。そこで:
 //   - 予想を残す時に、組を作り直すのに要る印（確率・2着3着の強さ・コース）と、選んだ買い方・予算を lab_m に、
 //     締切の分を lab_cm に残す（_labRecordFor → critical の _predFields）。
-//   - サーバー（cloudflare-worker/lab_odds.js）が、締切 1〜5 分前の全レースのオッズを 5 分ごとに控えている。
+//   - サーバー（cloudflare-worker/lab_odds.js）が、締切 2〜6 分前の全レースのオッズを 5 分ごとに控えている。
 //     締切の後に _labArchivePass がそれを読み（/api/lab-odds）、締切の時点の予想とそのオッズで、選んだ買い方を
 //     全部同じレースで組にする（lab_bets2。組が無い買い方も「買わなかった」として入れる）。lab_m は消す。
 //   - 結果が出たら critical の _labJudge2 が lab_res2 = {id: [投資, 払戻, 的中]} を付け、成績タブが数える。
