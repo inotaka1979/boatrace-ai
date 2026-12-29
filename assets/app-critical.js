@@ -1633,6 +1633,15 @@ var _pvLiveLastAt={};
 /* MOVED: function _loadPreviewLive */
 // 今日 (JST) の "YYYY-MM-DD"（previews の race_date と同じ形）
 /* MOVED: function _todayIsoDate */
+// 2026-12-29: 取得したファイル・行の「対象日」が今日 (JST) でないか。朝の自動取得は、その日の番組表がまだ無いと前の日の
+//   中身のまま updated_at だけを今の時刻にする（止まっていないことの監視用）ので、updated_at では中身の日付が分からない。
+//   race_date は "YYYYMMDD" と "YYYY-MM-DD" の両方がある。無い時は updated_at の日付で見る（どちらも無ければ通す）。
+/* MOVED: function _isOtherDay */
+// 2026-12-29: アプリを開いたまま日付が変わったら、前の日の展示・オッズと「取得済み」の印を捨てる。残っていると、同じ場・
+//   同じレース番号の今日のレースに前の日の値が出て、「取得済み」なので取り直しもされない。
+//   （結果は _mergeResultIndex が日付を見て引き継がないので、ここでは触らない。締切後の保存がまだ使うことがある）
+var _liveDay='';
+/* MOVED: function _dropOtherDay */
 // 2026-11-29: 欠場の艇番 (list) を previewData に書く。新しく印を付けた艇があれば true。
 //   その行がまだ無ければ、欠場の艇だけの行を作る（展示・気象は後から届いた分が足される）。
 /* MOVED: function _notePreviewAbsent */
@@ -4275,6 +4284,7 @@ if(typeof _probeWorkerHealth==='function'){
 //   数時間前の GitHub Pages snapshot で巻き戻されていた。
 //   ルール: (1) snapshot が現 oddsData より古ければ捨てる
 //          (2) 採用時も _live_at が snapshot より新しいレースは温存
+//          (3) 対象日 (race_date) が今日でなければ捨てる（_isOtherDay）
 /* MOVED: function _mergeOddsSnapshot */
 
 // rt-fix2 P0-D (2026-06-11): previewData の展示退行防止マージ。
@@ -4303,6 +4313,7 @@ setManagedInterval(async function(){
       _localPv
     ]);
     function _val(i){ return _settled[i].status==='fulfilled'?_settled[i].value:null; }
+    _dropOtherDay();
     var rawP=_val(0);
     if(rawP){ programData=indexByStadiumRace(rawP,'programs'); _noteUpdatedAt(rawP.updated_at); _noteTodayDataFromRaw(rawP,'programs'); }
     var rawPv=_filterStalePreviews(_val(1));
@@ -4407,6 +4418,39 @@ setManagedInterval(async function(){
 
 
 // === Critical functions ===
+function _todayIsoDate(){
+  var t=(typeof todayStr==='function')?todayStr():'';
+  return /^\d{8}$/.test(t) ? t.slice(0,4)+'-'+t.slice(4,6)+'-'+t.slice(6,8) : '';
+}
+
+function _isOtherDay(doc){
+  var d=String(doc&&doc.race_date||'').replace(/-/g,'');
+  if(!d && doc && doc.updated_at){
+    var t=Date.parse(doc.updated_at);
+    if(!isNaN(t)) d=new Date(t+9*3600000).toISOString().slice(0,10).replace(/-/g,'');
+  }
+  return !!d && d!==todayStr();
+}
+
+function _dropOtherDay(){
+  var d=todayStr();
+  if(d===_liveDay) return;
+  var first=!_liveDay;
+  _liveDay=d;
+  if(first) return;
+  _origExhibIndex={}; _oeLiveTried={};
+  _resLiveTried={}; _resLiveAttempts={}; _resLiveLastAt={};
+  _pvLiveTried={}; _pvLiveAttempts={}; _pvLiveLastAt={};
+  _liveOddsLastFetched={}; _liveOddsLastFull={};
+  oddsData=null;
+  var iso=_todayIsoDate();
+  for(var sid in previewData||{}){
+    for(var rn in previewData[sid]){
+      if((previewData[sid][rn]||{}).race_date!==iso) delete previewData[sid][rn];
+    }
+  }
+}
+
 function sleep(ms){return new Promise(function(r){setTimeout(r,ms)})}
 
 function cacheKey(url){var cleanUrl=url.split('?')[0];var h=0;for(var i=0;i<cleanUrl.length;i++){h=((h<<5)-h)+cleanUrl.charCodeAt(i);h|=0}return'bc_'+Math.abs(h)}
@@ -4495,6 +4539,7 @@ async function forceRefresh(){
     try{ navigator.serviceWorker.getRegistration().then(function(r){ if(r) return r.update(); }).catch(function(){}); }catch(_){}
 
     // 3) Open API + 自前 data/* を再取得
+    _dropOtherDay();
     var t = Date.now();
     var rawP  = await fetchWithFallback(API_BASE+'/programs/v2/today.json?_='+t);
     if(rawP){ programData=indexByStadiumRace(rawP,'programs'); _noteUpdatedAt(rawP.updated_at); _noteTodayDataFromRaw(rawP,'programs'); }
@@ -4746,7 +4791,7 @@ function _shouldApplyLocalMerge(localData){
   //   Worker /api/previews には乗らないため、skip した瞬間「全レース終了したのに
   //   画面が更新されない」体感が発生していた (ユーザー報告 2026-06-11)。
   //   _applyLiveDataMerge 内に十分な保護がある:
-  //     (1) liveDate===todayDate の日付ガード (前日データは弾く)
+  //     (1) 対象日 (race_date) が今日かの日付ガード (_isOtherDay。前日データは弾く)
   //     (2) 展示タイム / ST / チルトは「>0 / 非 null の時だけ上書き」
   //         → Worker の richer data を local stale で退行させない (more-info-wins)
   //     (3) 既存 finished+today の result は _shouldOverwrite=false で上書きしない
@@ -4758,9 +4803,9 @@ function _shouldApplyLocalMerge(localData){
 
 function _applyLiveDataMerge(liveData){
   if(!liveData||!liveData.races||!liveData.races.length) return 0;
-  var liveDate=liveData.updated_at?new Date(new Date(liveData.updated_at).getTime()+9*3600000).toISOString().slice(0,10):'';
-  var todayDate=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
-  if(liveDate&&liveDate!==todayDate){console.warn('公式展示データは古い('+liveDate+' JST), スキップ');return 0;}
+  var todayDate=_todayIsoDate();
+  // 2026-12-29: 中身の日付 (race_date) で見る。updated_at だけで見ていたので、朝に前の日の展示・結果を今日の分として入れていた
+  if(_isOtherDay(liveData)){console.warn('公式展示データは今日の分ではない('+(liveData.race_date||liveData.updated_at)+'), スキップ');return 0;}
   liveData.races.forEach(function(lr){
     var sid=String(lr.stadium);var rn=String(lr.race);
     // 2026-11-27: data/previews の気象（scrape_previews が直前情報ページから読んだもの）
@@ -4779,7 +4824,7 @@ function _applyLiveDataMerge(liveData){
       }
     } else if(lr.boats&&previewData){
       if(!previewData[sid]) previewData[sid]={};
-      previewData[sid][rn]={race_stadium_number:lr.stadium,race_number:lr.race,boats:lr.boats,weather:lw};
+      previewData[sid][rn]={race_stadium_number:lr.stadium,race_number:lr.race,race_date:todayDate,boats:lr.boats,weather:lw};
     }
     if(lr.finished&&lr.result&&lr.result.places&&resultData){
       if(!resultData[sid]) resultData[sid]={};
@@ -4816,6 +4861,7 @@ async function loadAllData(){
   // if(topLoading) topLoading.style.display='block';
 
   try{
+  _dropOtherDay();
   if(msg) msg.textContent='出走表・直前情報を取得中...';
   if(prog) prog.style.width='30%';
 
@@ -5047,7 +5093,8 @@ function _noteTodayDataFromRaw(raw, key){
 }
 
 function _mergeOddsSnapshot(snap){
-  if(!snap || !Array.isArray(snap.odds)) return;
+  _dropOtherDay();
+  if(!snap || !Array.isArray(snap.odds) || _isOtherDay(snap)) return;   // 2026-12-29: 前の日のオッズは入れない（中身の日付で見る）
   if(!oddsData || !Array.isArray(oddsData.odds) || !oddsData.odds.length){
     oddsData = snap; oddsLastFetched = Date.now(); return;
   }

@@ -10576,6 +10576,7 @@ function _loadOrigExhibitionLive(sid,rno){
     var fmt=_OE_VENUES[sid]?'ajax':(_OE_FMT[sid]||null);
     if(!fmt) return;
     var key=sid+'-'+rno;
+    _dropOtherDay();
     if(_oeLiveTried[key]) return; _oeLiveTried[key]=true;
     var hd=(typeof todayStr==='function')?todayStr():'';
     if(!/^\d{8}$/.test(hd)) return;
@@ -10678,6 +10679,7 @@ function _loadResultLive(sid,rno){
     sid=parseInt(sid); rno=parseInt(rno);
     if(!(sid>=1&&rno>=1)) return;
     var key=sid+'-'+rno;
+    _dropOtherDay();
     if(_resLiveTried[key]) return; _resLiveTried[key]=true;
     _resLiveAttempts[key]=(_resLiveAttempts[key]||0)+1;
     _resLiveLastAt[key]=Date.now();
@@ -10770,6 +10772,7 @@ function _loadPreviewLive(sid,rno){
     sid=parseInt(sid); rno=parseInt(rno);
     if(!(sid>=1&&rno>=1)) return;
     var key=sid+'-'+rno;
+    _dropOtherDay();
     if(_pvLiveTried[key]) return; _pvLiveTried[key]=true;
     _pvLiveAttempts[key]=(_pvLiveAttempts[key]||0)+1;
     _pvLiveLastAt[key]=Date.now();
@@ -10828,11 +10831,6 @@ function _loadPreviewLive(sid,rno){
         }
       }).catch(function(){ _retry(); });
   }catch(e){}
-}
-
-function _todayIsoDate(){
-  var t=(typeof todayStr==='function')?todayStr():'';
-  return /^\d{8}$/.test(t) ? t.slice(0,4)+'-'+t.slice(4,6)+'-'+t.slice(6,8) : '';
 }
 
 function _notePreviewAbsent(sid, rno, list){
@@ -12583,12 +12581,8 @@ async function loadDeferredData(rawPrograms, rawPreviews){
       var oddsResp=await fetch('data/odds/today.json?t='+Date.now());
       if(!oddsResp.ok) return;
       var od=await oddsResp.json();
-      if(od.updated_at){
-        var oddsDate=new Date(new Date(od.updated_at).getTime()+9*3600000).toISOString().slice(0,10);
-        var todayDate=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
-        // rt-fix2 P0-A: openStadium の先回り live 取得が先に走るケースがあるためガード付きマージ
-        if(oddsDate===todayDate){_mergeOddsSnapshot(od);}
-      }
+      // rt-fix2 P0-A: openStadium の先回り live 取得が先に走るケースがあるためガード付きマージ（日付も _mergeOddsSnapshot が見る）
+      _mergeOddsSnapshot(od);
     }catch(e){}
   })());
 
@@ -12631,6 +12625,7 @@ async function loadDeferredData(rawPrograms, rawPreviews){
       var oeResp=await fetch('data/orig_exhibition/today.json?t='+Date.now());
       if(oeResp.ok){
         var oe=await oeResp.json();
+        if(_isOtherDay(oe)) oe=null;   // 2026-12-29: 前の日のファイルは入れない
         var idx={};
         (oe&&oe.exhibition||[]).forEach(function(r){
           var sid=r.race_stadium_number, rno=r.race_number;
@@ -13799,6 +13794,7 @@ async function refreshThisRace(){
   if(btn){btn.disabled=true;btn.textContent='⏳ 更新中...';}
 
   try{
+    _dropOtherDay();
     // Open APIから3つとも最新取得
     var ts='?t='+Date.now();
     var rawPg=await fetchWithFallback(API_BASE+'/programs/v2/today.json'+ts);
@@ -13829,14 +13825,10 @@ async function refreshThisRace(){
       var oddsResp=await fetch('data/odds/today.json?t='+Date.now());
       if(oddsResp.ok){
         var od=await oddsResp.json();
-        if(od.updated_at){
-          var oddsDate=new Date(new Date(od.updated_at).getTime()+9*3600000).toISOString().slice(0,10);
-          var todayDate2=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
-          // rt-fix3 P0-3 (2026-06-27): bulk の全置換 (oddsData=od) を撤去し単調性マージへ。
-          //   そのまま代入すると、直前に /odds-proxy で取得した live オッズを GH Pages の
-          //   stale bulk で巻き戻していた（_mergeOddsSnapshot が _live_at を温存する）。
-          if(oddsDate===todayDate2){_mergeOddsSnapshot(od);oddsLastFetched=Date.now();}
-        }
+        // rt-fix3 P0-3 (2026-06-27): bulk の全置換 (oddsData=od) を撤去し単調性マージへ。
+        //   そのまま代入すると、直前に /odds-proxy で取得した live オッズを GH Pages の
+        //   stale bulk で巻き戻していた（_mergeOddsSnapshot が _live_at を温存し、日付も見る）。
+        _mergeOddsSnapshot(od);
       }
       // この 1 レースの live オッズも即時取得（throttle/dedupe 済）
       try{ if(typeof _kickOffLiveOddsRefresh==='function') _kickOffLiveOddsRefresh(currentStadium,currentRace); }catch(e){}
@@ -14108,6 +14100,7 @@ async function _fetchLiveOddsForRace(sid, rn, full){
 }
 
 function _kickOffLiveOddsRefresh(sid, rn, wantFull){
+  _dropOtherDay();
   var key = sid + '-' + rn;
   var now = Date.now();
   // 2026-12-15: 詳細画面で開いているレースは、3連複・拡連複も取る（wantFull: 裏ページで 3連複の期待値の買い方を
