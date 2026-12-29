@@ -511,7 +511,7 @@ async function main() {
       try { acorn = await import('acorn'); } catch(_){ acorn = null; }
       if (!acorn){
         console.error('[lint FAIL] acorn を解決できないため critical→rest 到達性 lint を実行できません');
-        console.error('  対処: cd build && npm ci (acorn は lighthouse 経由で導入されます)');
+        console.error('  対処: cd build && npm ci (acorn は build/package.json の devDependencies)');
         if (CHECK_MODE) process.exit(1);
       } else {
         const { violations, tryGuarded } = lintEagerRestCalls(criticalSrcLint, trulyMoved, acorn);
