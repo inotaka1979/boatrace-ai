@@ -35,11 +35,16 @@ _DATED = re.compile(r"^\d{8}\.json$")
 
 
 def archive_date(obj: dict, now: datetime.datetime) -> str:
-    """アーカイブ日を決める。race_date 優先、無ければ JST 当日。"""
-    rd = obj.get("race_date")
-    if isinstance(rd, str) and len(rd) >= 10:
-        return rd[:10].replace("-", "")
-    return now.strftime("%Y%m%d")
+    """アーカイブ日を決める。中身の race_date 優先（"YYYY-MM-DD" と "YYYYMMDD" の両方）、無ければ JST 当日。
+
+    2026-12-29: results は race_date が各レースの行にだけあるので、行の一番新しい日付を見る。odds / previews の
+      "YYYYMMDD" も読む。それまではどちらも「無い」扱いで、朝や深夜の run が前の日の中身を今日の日付で保存していた。
+    """
+    dates = [obj.get("race_date")]
+    dates += [r.get("race_date") for r in obj.get("results") or [] if isinstance(r, dict)]
+    days = [str(d)[:10].replace("-", "") for d in dates if d]
+    days = [d for d in days if re.fullmatch(r"\d{8}", d)]
+    return max(days) if days else now.strftime("%Y%m%d")
 
 
 def prune(dirpath: str, keep_days: int, now: datetime.datetime) -> int:
@@ -77,7 +82,11 @@ def archive_domain(domain: str, now: datetime.datetime) -> str | None:
         return None
     date = archive_date(obj, now)
     dst = os.path.join("data", domain, f"{date}.json")
-    atomic_write_json(dst, obj)
+    # 2026-12-29: 過ぎた日のファイルがもうあれば触らない（後追い backfill_archive が足した分を消さない）
+    if date < now.strftime("%Y%m%d") and os.path.exists(dst):
+        print(f"  {domain}: {dst} は前の日の分で保存済み → そのまま")
+    else:
+        atomic_write_json(dst, obj)
     pruned = prune(os.path.join("data", domain), KEEP_DAYS_BY_DOMAIN.get(domain, KEEP_DAYS), now)
     print(f"  {domain}: → {dst} (pruned {pruned})")
     return date

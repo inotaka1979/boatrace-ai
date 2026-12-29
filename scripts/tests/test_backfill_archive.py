@@ -132,6 +132,82 @@ class TestRun(unittest.TestCase):
         self.assertTrue(st["source_blocked"])
 
 
+class TestMissingResults(unittest.TestCase):
+    """2026-12-29: 番組表にあるのに結果が無い・途中のレースを埋める（夜の最後のレース）"""
+
+    TODAY = datetime.date(2026, 12, 28)
+
+    @staticmethod
+    def _row(s, r, **kw):
+        return {"race_stadium_number": s, "race_number": r, "race_technique_number": 1, "_parse_v": 2,
+                "boats": [{"racer_boat_number": b, "racer_place_number": b} for b in range(1, 7)], **kw}
+
+    def _day(self, d, date, races, rows):
+        _write(d, "programs", date, {"programs": [{"race_stadium_number": s, "race_number": r} for s, r in races]})
+        _write(d, "results", date, {"updated_at": "x", "results": rows})
+
+    def _run(self, d, got, **kw):
+        """got = {(sid, rno): 結果ページの読み取り結果}。無ければ未確定"""
+        self.seen = []
+
+        def result(f, sid, rno, hd):
+            self.seen.append((hd, sid, rno))
+            r = got.get((sid, rno))
+            return dict(r) if r else None
+
+        with mock.patch.object(bf, "_result_for", side_effect=result), \
+             mock.patch.object(bf, "_preview_for", return_value=None), \
+             mock.patch.object(bf, "_odds_for", return_value={}):
+            return bf.run(data_dir=d, today=self.TODAY, budget_sec=30, **kw)
+
+    def test_plan_lists_missing_and_partial(self):
+        partial = {"race_stadium_number": 1, "race_number": 11, "race_technique_number": None, "boats": []}
+        cancelled = {"race_stadium_number": 1, "race_number": 10, "race_technique_number": None, "race_cancelled": True}
+        with tempfile.TemporaryDirectory() as d:
+            self._day(d, "20261227", [(1, 9), (1, 10), (1, 11), (1, 12)], [self._row(1, 9), cancelled, partial])
+            self.assertEqual(bf.plan("20261227", d)["results"], [(1, 11), (1, 12)])
+            os.remove(os.path.join(d, "programs", "20261227.json"))
+            self.assertEqual(bf.plan("20261227", d)["results"], [], "番組表の無い日は、抜けているか分からない")
+
+    def test_run_fills_and_keeps_existing(self):
+        partial = {"race_stadium_number": 1, "race_number": 11, "race_technique_number": None, "boats": []}
+        with tempfile.TemporaryDirectory() as d:
+            self._day(d, "20261227", [(1, 9), (1, 11), (1, 12), (2, 1)], [self._row(1, 9, mark="old"), partial, self._row(2, 1)])
+            self._run(d, {(1, 11): self._row(1, 11), (1, 12): self._row(1, 12)})
+            rows = _read(d, "results", "20261227")
+            self.assertEqual([(r["race_stadium_number"], r["race_number"]) for r in rows["results"]], [(1, 9), (1, 11), (1, 12), (2, 1)])
+            self.assertEqual(rows["results"][0]["mark"], "old")
+            self.assertTrue(rows["results"][1]["_backfilled"] and rows["results"][2]["_backfilled"])
+            self.assertEqual(rows["updated_at"], "x")
+            self.assertEqual(sorted(self.seen), [("20261227", 1, 11), ("20261227", 1, 12)])
+            self._run(d, {})
+            self.assertEqual(self.seen, [], "埋まったら、もう取らない")
+
+    def test_cancelled_is_saved_and_unfinished_is_not(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._day(d, "20261227", [(1, 11), (1, 12)], [])
+            self._run(d, {(1, 12): {"race_stadium_number": 1, "race_number": 12, "race_technique_number": None, "race_cancelled": True, "boats": []}})
+            rows = _read(d, "results", "20261227")["results"]
+        self.assertEqual([(r["race_number"], r.get("race_cancelled")) for r in rows], [(12, True)])
+
+    def test_goes_back_14_days_within_the_limit(self):
+        with tempfile.TemporaryDirectory() as d:
+            for day in ("20261227", "20261214", "20261213"):
+                self._day(d, day, [(1, r) for r in range(1, 5)], [])
+            s = self._run(d, {}, max_races=6)
+            self.assertEqual({x[0] for x in self.seen}, {"20261227", "20261214"}, "14 日前まで。15 日前は取らない")
+            self.assertEqual([x[0] for x in self.seen].count("20261227"), 4, "新しい日から")
+            self.assertEqual(s["attempted"], 6)
+
+    def test_result_for_reads_real_flags(self):
+        f = mock.Mock()
+        f.get.return_value = "<html/>"
+        for parsed, ok in (({"race_technique_number": 1}, True), ({"race_technique_number": None, "race_cancelled": True}, True),
+                           ({"race_technique_number": None}, False)):
+            with mock.patch.object(bf.res_mod, "parse_raceresult", return_value=parsed):
+                self.assertEqual(bf._result_for(f, 1, 1, "20261227") is not None, ok)
+
+
 class _SlowSite:
     """応答に sec 秒かかる取得元。時計 (time.monotonic) を進めるだけで、実際には待たない。"""
 

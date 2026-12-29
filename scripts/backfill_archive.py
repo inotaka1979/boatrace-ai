@@ -26,6 +26,12 @@
   * 取りに行く順番を、場番号順から日付ごとの決まった擬似乱数順に（_spread）。1 run で取り切れない日に、
     若い場番号ばかりが埋まってアーカイブ（= backtest の標本）が場で偏るのを防ぐ。
 
+2026-12-29:
+  * 結果の抜けも埋める。結果の取得 (scrape_results) は当日の分だけで、GitHub の遅れで最後の昼の run が 19:50〜20:20 に
+    着くと、その後に終わる夜のレースが、日付付きのファイルに 1 行も入らないまま翌日になっていた（12/21〜27 は毎日 5〜13
+    レース）。番組表 (data/programs/日付.json) にあるのに結果が無い・途中のレースを、RESULT_DAYS 日前まで取り直す。
+    1 レース 1 ページで軽く、展示・オッズの後追いも「結果のあるレース」だけが対象なので、結果を先に取る。
+
     python3 scripts/backfill_archive.py [--days 3] [--max-races 40]
 """
 
@@ -56,6 +62,7 @@ MAX_RACES = int(os.environ.get("BACKFILL_MAX_RACES", "40"))
 PAGES_PER_RACE = 3
 SLOW_SEC_PER_PAGE = 10
 BUDGET_SEC = int(os.environ.get("BACKFILL_BUDGET_SEC", "1200"))
+RESULT_DAYS = 14   # 結果の抜けは、この日数だけ前までさかのぼって埋める（埋まっていれば何も取らない）
 JST = datetime.timezone(datetime.timedelta(hours=9))
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
@@ -87,8 +94,22 @@ def _has_exhibition(entry: dict | None) -> bool:
     return sum(1 for b in boats.values() if isinstance(b, dict) and (b.get("racer_exhibition_time") or 0) > 0) >= 4
 
 
+def _result_done(r: dict) -> bool:
+    """確定（決まり手の番号あり）か中止。それ以外は締切の直後に取った途中の行"""
+    return bool(r.get("race_technique_number") or r.get("race_cancelled"))
+
+
+def missing_results(results: dict | None, programs: dict | None) -> list[tuple[int, int]]:
+    """番組表にあるのに、結果が無い・途中のレース (sid, rno)。番組表が無い日は分からないので空。"""
+    done = {(r.get("race_stadium_number"), r.get("race_number"))
+            for r in (results or {}).get("results") or [] if _result_done(r)}
+    return sorted({(int(p["race_stadium_number"]), int(p["race_number"]))
+                   for p in (programs or {}).get("programs") or []
+                   if p.get("race_stadium_number") and p.get("race_number")} - done)
+
+
 def plan(date: str, data_dir: str = DATA) -> dict:
-    """その日の「展示が無い」「三連単オッズが無い」確定レースを返す。"""
+    """その日の「展示が無い」「三連単オッズが無い」確定レースと、結果を取り直すレースを返す。"""
     results = _load(os.path.join(data_dir, "results", date + ".json"))
     odds = _load(os.path.join(data_dir, "odds", date + ".json")) or {}
     prev = _load(os.path.join(data_dir, "previews", date + ".json")) or {}
@@ -102,26 +123,33 @@ def plan(date: str, data_dir: str = DATA) -> dict:
             need_prev.append(k)
     # 2026-11-20: 結果の解析版が古い（決まり手が常に逃げ・進入 = 枠番・登録番号 / ST なし）レースは取り直す。
     #   aggregate_racer_stats は解析版 2 の結果だけを集計する。
-    need_res = sorted(
+    old = {
         (int(r["race_stadium_number"]), int(r["race_number"]))
         for r in (results or {}).get("results") or []
         if r.get("race_technique_number") and (r.get("_parse_v") or 0) < 2
-        and r.get("race_stadium_number") and r.get("race_number"))
+        and r.get("race_stadium_number") and r.get("race_number")}
+    # 2026-12-29: 結果の抜け・途中の行も取る
+    programs = _load(os.path.join(data_dir, "programs", date + ".json"))
+    need_res = sorted(old | set(missing_results(results, programs)))
     return {"odds": need_odds, "previews": need_prev, "results": need_res}
 
 
 def merge_results(date: str, fetched: dict, data_dir: str = DATA) -> int:
-    """取り直した結果 (解析版 2) で同じレースの旧版を置き換える。確定していない取得結果は捨てる。"""
+    """取り直した結果 (解析版 2) で、同じレースの旧版・途中の行を置き換え、無かったレースは足す。
+    確定も中止もしていない取得結果は捨てる。"""
     path = os.path.join(data_dir, "results", date + ".json")
-    cur = _load(path)
-    if not cur:
-        return 0
+    cur = _load(path) or {"results": []}
     n = 0
     out = []
+    seen = set()
     for r in cur.get("results") or []:
         k = (r.get("race_stadium_number"), r.get("race_number"))
         new = fetched.get(k)
-        if new and new.get("race_technique_number") and (new.get("_parse_v") or 0) >= 2 \
+        seen.add(k)
+        if new and _result_done(new) and not _result_done(r):
+            out.append({**new, "_backfilled": True})
+            n += 1
+        elif new and new.get("race_technique_number") and (new.get("_parse_v") or 0) >= 2 \
                 and (r.get("_parse_v") or 0) < 2:
             # 旧版にしか無い項目（払戻など）は残す
             merged = dict(r)
@@ -131,8 +159,12 @@ def merge_results(date: str, fetched: dict, data_dir: str = DATA) -> int:
             n += 1
         else:
             out.append(r)
+    for k, new in fetched.items():
+        if k not in seen and _result_done(new):
+            out.append({**new, "_backfilled": True})
+            n += 1
     if n:
-        cur["results"] = out
+        cur["results"] = sorted(out, key=lambda r: (r.get("race_stadium_number") or 0, r.get("race_number") or 0))
         atomic_write_json(path, cur)
     return n
 
@@ -263,7 +295,7 @@ def _result_for(f: "_Fetcher", sid: int, rno: int, hd: str) -> dict | None:
     if not html:
         return None
     r = res_mod.parse_raceresult(html, sid, rno, hd)
-    return r if r.get("race_technique_number") else None
+    return r if _result_done(r) else None
 
 
 def run(days: int = 3, max_races: int = MAX_RACES, budget_sec: int = BUDGET_SEC, data_dir: str = DATA,
@@ -274,27 +306,50 @@ def run(days: int = 3, max_races: int = MAX_RACES, budget_sec: int = BUDGET_SEC,
     f = _Fetcher(block, time.monotonic() + budget_sec)
     summary = {"dates": {}, "attempted": 0, "updated": 0}
     left = max_races
-    # 新しい日付から（直近の方が backtest の検証期間に入りやすい）
-    for d in range(1, days + 1):
-        if left <= 0 or block.blocked or time.monotonic() >= f.deadline:
+    day = lambda d: (today - datetime.timedelta(days=d)).strftime("%Y%m%d")  # noqa: E731
+    stop = lambda: left <= 0 or block.blocked or time.monotonic() >= f.deadline  # noqa: E731
+    touched: dict[str, set] = {}   # 日付ごとの、結果を取りに行ったレース（上限は 1 レース 1 回で数える）
+    # 1) 結果（新しい日付から）。展示・オッズの後追いは「結果のあるレース」が対象なので先に取る
+    for d in range(1, max(days, RESULT_DAYS) + 1):
+        if stop():
             break
-        date = (today - datetime.timedelta(days=d)).strftime("%Y%m%d")
-        p = plan(date, data_dir)
-        if only == "results":
-            p["odds"], p["previews"] = [], []
-        keys = _spread(date, set(p["odds"]) | set(p["previews"]) | set(p["results"]))[:left]
-        if not keys:
-            continue
-        got_odds, got_prev, got_res = {}, {}, {}
-        for sid, rno in keys:
-            if block.blocked or time.monotonic() >= f.deadline:
+        date = day(d)
+        need = plan(date, data_dir)["results"]
+        got_res = {}
+        for sid, rno in _spread(date, need)[:left]:
+            if stop():
                 break
             summary["attempted"] += 1
             left -= 1
-            if (sid, rno) in p["results"]:
-                rr = _result_for(f, sid, rno, date)
-                if rr:
-                    got_res[(sid, rno)] = rr
+            touched.setdefault(date, set()).add((sid, rno))
+            rr = _result_for(f, sid, rno, date)
+            if rr:
+                got_res[(sid, rno)] = rr
+        if need:
+            c = merge_results(date, got_res, data_dir)
+            summary["updated"] += len(got_res)
+            summary["dates"][date] = {"need_odds": 0, "need_previews": 0, "need_results": len(need),
+                                      "added_odds": 0, "added_previews": 0, "upgraded_results": c}
+            log.info("%s: results +%d (need %d)", date, c, len(need))
+    # 2) 展示・オッズ（新しい日付から（直近の方が backtest の検証期間に入りやすい））
+    for d in range(1, days + 1):
+        if only == "results" or block.blocked or time.monotonic() >= f.deadline:
+            break
+        date = day(d)
+        p = plan(date, data_dir)
+        seen = touched.get(date, set())
+        want = set(p["odds"]) | set(p["previews"])
+        # 結果を取ったばかりのレースは数え済みなので、上限に達していても続けて取る
+        keys = _spread(date, want & seen) + _spread(date, want - seen)[:left]
+        if not keys:
+            continue
+        got_odds, got_prev = {}, {}
+        for sid, rno in keys:
+            if block.blocked or time.monotonic() >= f.deadline:
+                break
+            if (sid, rno) not in seen:
+                summary["attempted"] += 1
+                left -= 1
             if (sid, rno) in p["previews"]:
                 pv = _preview_for(f, sid, rno, date)
                 if pv:
@@ -305,13 +360,12 @@ def run(days: int = 3, max_races: int = MAX_RACES, budget_sec: int = BUDGET_SEC,
                     got_odds[(sid, rno)] = od
         a = merge_odds(date, got_odds, data_dir)
         b = merge_previews(date, got_prev, data_dir)
-        c = merge_results(date, got_res, data_dir)
-        summary["updated"] += len(set(got_odds) | set(got_prev) | set(got_res))
-        summary["dates"][date] = {"need_odds": len(p["odds"]), "need_previews": len(p["previews"]),
-                                  "need_results": len(p["results"]),
-                                  "added_odds": a, "added_previews": b, "upgraded_results": c}
-        log.info("%s: odds +%d (need %d), previews +%d (need %d), results v2 +%d (need %d)",
-                 date, a, len(p["odds"]), b, len(p["previews"]), c, len(p["results"]))
+        summary["updated"] += len((set(got_odds) | set(got_prev)) - seen)
+        row = summary["dates"].setdefault(date, {"need_results": 0, "upgraded_results": 0})
+        row.update({"need_odds": len(p["odds"]), "need_previews": len(p["previews"]),
+                    "added_odds": a, "added_previews": b})
+        log.info("%s: odds +%d (need %d), previews +%d (need %d)",
+                 date, a, len(p["odds"]), b, len(p["previews"]))
     summary["requests"] = f.requests
     summary.update(block.stats())
     write_source_status("backfill", {"attempted": summary["attempted"], "updated": summary["updated"], **block.stats()},

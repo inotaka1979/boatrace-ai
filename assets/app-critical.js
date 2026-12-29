@@ -3346,6 +3346,15 @@ var LOCK_NOT_READY = -1;
 
 /* MOVED: function updateHistoryWithResults */
 
+// 2026-12-29: 前の日までの行に、結果を付ける。resultData は今日の分だけなので、夜の最後のレースの結果が出る前にアプリを閉じると、
+//   翌日に開いても判定されず、成績から抜けたままだった。結果の無い行がある日（7 日前まで）は、保存してある結果
+//   (data/results/日付.json) を読み、そこにも無いレースは Worker から 1 レースずつ取る。予想・買い目は変えない。
+//   1 日に 3 回まで（1 回に取りに行くのは PAST_MAX_FETCH レースまで。中止のレースは結果が無いので残る）。
+var PAST_DAYS=7, PAST_MAX_FETCH=12;
+var _pastDay='', _pastTries=0, _pastBusy=false;
+/* MOVED: function _needsResult */
+/* MOVED: function _judgePastResults */
+
 /* MOVED: function getAccuracy */
 
 // ===============================================
@@ -4383,6 +4392,8 @@ setManagedInterval(async function(){
     try{ if(typeof _refreshFormDBIfStale==='function') _refreshFormDBIfStale(); }catch(e){}
     // 2026-11-20: 全場の締切間近のレースの予想を締切前に保存（事後生成を減らす）
     try{ if(typeof _autoSavePreClosePredictions==='function') _autoSavePreClosePredictions(); }catch(e){}
+    // 2026-12-29: 前の日までの行の結果（1 日 3 回まで。開いたまま日付が変わった時・1 回で取り切れなかった時）
+    try{ if(typeof _judgePastResults==='function') _judgePastResults(); }catch(e){}
     // rt-fix3 P0-1 (2026-06-27): 一覧/詳細を閲覧中は、締切が近づくレースの live オッズを
     //   90 秒毎に継続取得する（openStadium 時の 1 回だけでは閲覧中に締切が近づくレースを
     //   取りこぼす）。_prefetchLiveOddsForUpcoming 内で 400ms stagger + 30s throttle 済。
