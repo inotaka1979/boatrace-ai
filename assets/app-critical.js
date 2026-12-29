@@ -3529,14 +3529,16 @@ var _backfillTimer = null;
   function _ensureRacerChunk() {
     return Promise.all([_ensureRaceDetailChunk(), _loadChunk("racer", "app-rest-racer.min.js")]);
   }
-  function _openStatsChunkPage(renderName) {
+  function _openStatsChunkPage(...renderNames) {
     _ensureStatsChunk().then(
       function() {
-        var f = (
-          /** @type {any} */
-          globalThis[renderName]
-        );
-        if (typeof f === "function") f();
+        renderNames.forEach(function(n) {
+          var f = (
+            /** @type {any} */
+            globalThis[n]
+          );
+          if (typeof f === "function") f();
+        });
       },
       function(err) {
         try {
@@ -3578,7 +3580,7 @@ var _backfillTimer = null;
     } else if (page === "stats") {
       document.getElementById("pageStats").classList.add("active");
       _setActive("navStats");
-      _openStatsChunkPage("renderStats");
+      _openStatsChunkPage("renderStats", "renderStatsChart");
     } else if (page === "daily") {
       document.getElementById("pageDaily").classList.add("active");
       _setActive("navDaily");
@@ -3950,11 +3952,13 @@ var _WATCHED_MAX = 100;
 /* MOVED: function _toggleRaceWatched */
 
 // P0-4: 詳細画面のタブ切替（lineup / ai / odds）
+var _detailTab = 'lineup';   // 今出しているタブ
 /* MOVED: function _showDetailTab */
 
 // P0-5: ナビ状態の保存/復元（PWA 再起動時のページ位置保持）
 //   sessionStorage は同一タブセッション内のみ保持されるため、
 //   タブを閉じれば消える。安全 / シンプル / quota も別枠。
+//   2026-12-29: 詳細はどのタブを見ていたかも残す（上の「更新」で読み込み直すと出走表に戻っていた）
 /* MOVED: function _persistNavState */
 /* MOVED: function _restoreNavState */
 
@@ -4161,6 +4165,8 @@ var _liveOddsLastFull = {};      // {"22-5": true} — 前回の取得で 3連�
 var _liveOddsWantFull = {};      // 取得中に詳細画面で開かれた → 終わったらもう 1 回 (full で) 取る
 
 /* MOVED: function _kickOffLiveOddsRefresh */
+// 2026-12-29: 取りに行ったが取れなかった時、「取りに行っています」を出したままにしない
+/* MOVED: function _oddsNotFound */
 
 /* MOVED: function refreshOdds */
 

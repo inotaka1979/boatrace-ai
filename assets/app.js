@@ -4838,9 +4838,6 @@ function runBacktest(){
 
   var opt = {
     periodDays: parseInt(document.getElementById('btPeriod').value, 10),
-    evMin: parseFloat(document.getElementById('btEvMin').value),
-    kellyFrac: parseFloat(document.getElementById('btKellyFrac').value),
-    bankroll: parseInt(document.getElementById('btBankroll').value, 10),
     stakePerBet: 100,
   };
   // 2026-12-08: 成績と同じく、同じレースの行は 1 つにしてから数える
@@ -4885,7 +4882,6 @@ function runBacktest(){
     dh += '</tbody></table>';
     dh += '<div style="font-size:11px;color:var(--text-dim);margin-top:8px">'
        + '※ 簡易バックテスト: 各推奨買い目を ¥'+opt.stakePerBet+' ずつ均等購入したと仮定。'
-       + '<br>※ EV/Kelly モードの精密再現には当時オッズの履歴アーカイブが必要（X7+α で実装予定）。'
        + '</div>';
     dh += '</div></div>';
 
@@ -14592,14 +14588,16 @@ function racerBadges(boat,form,divergence){
   function _ensureRacerChunk() {
     return Promise.all([_ensureRaceDetailChunk(), _loadChunk("racer", "app-rest-racer.min.js")]);
   }
-  function _openStatsChunkPage(renderName) {
+  function _openStatsChunkPage(...renderNames) {
     _ensureStatsChunk().then(
       function() {
-        var f = (
-          /** @type {any} */
-          globalThis[renderName]
-        );
-        if (typeof f === "function") f();
+        renderNames.forEach(function(n) {
+          var f = (
+            /** @type {any} */
+            globalThis[n]
+          );
+          if (typeof f === "function") f();
+        });
       },
       function(err) {
         try {
@@ -14641,7 +14639,7 @@ function racerBadges(boat,form,divergence){
     } else if (page === "stats") {
       document.getElementById("pageStats").classList.add("active");
       _setActive("navStats");
-      _openStatsChunkPage("renderStats");
+      _openStatsChunkPage("renderStats", "renderStatsChart");
     } else if (page === "daily") {
       document.getElementById("pageDaily").classList.add("active");
       _setActive("navDaily");
@@ -16947,8 +16945,10 @@ function _toggleRaceWatched(sid, rn){
 }
 
 // P0-4: 詳細画面のタブ切替（lineup / ai / odds）
+var _detailTab = 'lineup';   // 今出しているタブ
 function _showDetailTab(name){
-  if(!name) name = 'lineup';
+  if(['lineup','ai','odds'].indexOf(name) < 0) name = 'lineup';
+  _detailTab = name;
   var btns = document.querySelectorAll('.detail-tab-btn');
   for(var i=0;i<btns.length;i++){
     var on = btns[i].getAttribute('data-detail-tab') === name;
@@ -16960,6 +16960,8 @@ function _showDetailTab(name){
     var on2 = secs[j].getAttribute('data-detail-section') === name;
     secs[j].classList.toggle('active', on2);
   }
+  var dp = document.getElementById('pageDetail');
+  if(dp && dp.classList && dp.classList.contains('active')) _persistNavState('detail', currentStadium, currentRace);
   // タブ切替で表示位置を上に戻す（長スクロール対策）
   try { window.scrollTo({ top: 0, behavior: 'auto' }); } catch(_) { window.scrollTo(0,0); }
 }
@@ -16967,9 +16969,11 @@ function _showDetailTab(name){
 // P0-5: ナビ状態の保存/復元（PWA 再起動時のページ位置保持）
 //   sessionStorage は同一タブセッション内のみ保持されるため、
 //   タブを閉じれば消える。安全 / シンプル / quota も別枠。
+//   2026-12-29: 詳細はどのタブを見ていたかも残す（上の「更新」で読み込み直すと出走表に戻っていた）
 function _persistNavState(page, sid, rn){
   try {
     var st = { page: page||'top', sid: sid||null, rn: rn||null, ts: Date.now() };
+    if(page === 'detail') st.tab = _detailTab;
     sessionStorage.setItem('boatrace_nav', JSON.stringify(st));
   } catch(_){}
 }
@@ -16991,7 +16995,7 @@ function _restoreNavState(){
   function doRestore(){
     try {
       if(st.page === 'races' && st.sid){ openStadium(st.sid); }
-      else if(st.page === 'detail' && st.sid && st.rn){ openRace(st.sid, st.rn); }
+      else if(st.page === 'detail' && st.sid && st.rn){ openRace(st.sid, st.rn); if(st.tab) _showDetailTab(st.tab); }
       else if(st.page === 'stats' || st.page === 'settings' || st.page === 'backtest' || st.page === 'racer'){ showPage(st.page); }
     } catch(e) {
       try{ reportError({type:'warn', msg:'_restoreNavState failed: '+e.message}); }catch(_){}
@@ -17081,6 +17085,9 @@ async function _loadNextOpen(){
     return '<div class="weather-bar"><span class="weather-item">\u98A8: ' + _windDirLabel(w.wind_direction) + " " + w.wind_speed + 'm</span><span class="weather-item">\u6CE2: ' + w.wave_height + 'cm</span><span class="weather-item">\u6C17\u6E29: ' + (w.temperature || "--") + '\u2103</span><span class="weather-item">\u6C34\u6E29: ' + (w.water_temperature || "--") + "\u2103</span></div>";
   }
   function openRace(sid, rn) {
+    var _dpg = document.getElementById("pageDetail");
+    var _again = !!(_dpg && _dpg.classList && _dpg.classList.contains("active")) && String(currentStadium) === String(sid) && String(currentRace) === String(rn);
+    var _keepY = _again ? window.scrollY || 0 : 0;
     currentStadium = sid;
     currentRace = rn;
     if (typeof globalThis._loadPreviewLive === "function" && typeof globalThis._isPreviewIncomplete === "function") {
@@ -17121,7 +17128,7 @@ async function _loadNextOpen(){
     document.getElementById("detailBack").onclick = function() {
       openStadium(sid);
     };
-    if (typeof _showDetailTab === "function") _showDetailTab("lineup");
+    if (!_again && typeof _showDetailTab === "function") _showDetailTab("lineup");
     var preview = previewData && previewData[sid] && previewData[sid][rn] ? previewData[sid][rn] : null;
     var result = resultData && resultData[sid] && resultData[sid][rn] ? resultData[sid][rn] : null;
     var pred = predictRace(sid, parseInt(rn));
@@ -17351,6 +17358,7 @@ async function _loadNextOpen(){
     });
     document.getElementById("detailOdds").innerHTML = renderOddsSection(sid, rn, raceOdds, pred, race);
     showPage("detail");
+    if (_keepY) window.scrollTo(0, _keepY);
     try {
       _kickOffLiveOddsRefresh(sid, rn);
     } catch (_) {
@@ -21131,7 +21139,8 @@ function _renderTrioOdds(map){
 // Macour-style Odds Section (3d trifecta + 3e exacta + 3f controls)
 // ===============================================
 function renderOddsSection(sid,rn,raceOdds,pred,race){
-  if(!raceOdds) return'';
+  // 2026-12-29: まだ 1 つも取れていない時も、空のままにしない（開いた直後の 10 秒ほど、何も出ていなかった）
+  if(!raceOdds) return '<div class="odds-section odds-empty" id="oddsWaiting">オッズを取りに行っています…<br><span>10 秒ほどかかることがあります</span></div>';
   var html='';
 
   // Build boat name map
@@ -21674,7 +21683,7 @@ function _rateColor(rate){
       h += '<div class="card-header-row" style="margin-top:8px">\u{1F9EA} \u8A18\u9332\u304C\u6B8B\u3063\u3066\u3044\u308B ' + nDays + " \u65E5\u5206</div>";
       h += table(all);
     }
-    h += '<div style="font-size:11px;color:var(--text-dim);padding:6px 8px">\u3069\u306E\u8CB7\u3044\u65B9\u3082\u540C\u3058\u30EC\u30FC\u30B9\u3067\u6570\u3048\u307E\u3059\u3002\u7D44\u306F\u7DE0\u5207\u306E\u6642\u70B9\u306E\u4E88\u60F3\u3068\u3001\u30B5\u30FC\u30D0\u30FC\u304C\u7DE0\u5207 1\u301C5 \u5206\u524D\u306B\u53D6\u3063\u305F\u30AA\u30C3\u30BA\u3067\u4F5C\u308A\u307E\u3059\uFF08\u30A2\u30D7\u30EA\u3092\u958B\u3044\u3066\u3044\u306A\u304B\u3063\u305F\u6642\u9593\u306E\u30EC\u30FC\u30B9\u3082\u3001\u305D\u306E\u65E5\u306E\u3046\u3061\u306B\u4E00\u5EA6\u30A2\u30D7\u30EA\u3092\u958B\u3051\u3070\u6570\u3048\u307E\u3059\uFF09\u3002\u7684\u4E2D\u7387\u306E\u5206\u6BCD\u306F\u8CB7\u3063\u305F\u30EC\u30FC\u30B9\u306E\u6570\u3002\u6255\u623B\u306F\u8CED\u3051\u305F\u91D1\u984D\u306B\u6BD4\u4F8B\u3002\u4E0A\u306E\u5238\u7A2E\u5225\u30FB\u5408\u8A08\u3068\u306F\u5225\u306B\u6570\u3048\u3066\u3044\u307E\u3059\u3002</div>';
+    h += '<div style="font-size:11px;color:var(--text-dim);padding:6px 8px">\u3069\u306E\u8CB7\u3044\u65B9\u3082\u540C\u3058\u30EC\u30FC\u30B9\u3067\u6570\u3048\u307E\u3059\u3002\u7D44\u306F\u7DE0\u5207\u306E\u6642\u70B9\u306E\u4E88\u60F3\u3068\u3001\u30B5\u30FC\u30D0\u30FC\u304C\u7DE0\u5207 2\u301C6 \u5206\u524D\u306B\u53D6\u3063\u305F\u30AA\u30C3\u30BA\u3067\u4F5C\u308A\u307E\u3059\uFF08\u30A2\u30D7\u30EA\u3092\u958B\u3044\u3066\u3044\u306A\u304B\u3063\u305F\u6642\u9593\u306E\u30EC\u30FC\u30B9\u3082\u3001\u305D\u306E\u65E5\u306E\u3046\u3061\u306B\u4E00\u5EA6\u30A2\u30D7\u30EA\u3092\u958B\u3051\u3070\u6570\u3048\u307E\u3059\uFF09\u3002\u7684\u4E2D\u7387\u306E\u5206\u6BCD\u306F\u8CB7\u3063\u305F\u30EC\u30FC\u30B9\u306E\u6570\u3002\u6255\u623B\u306F\u8CED\u3051\u305F\u91D1\u984D\u306B\u6BD4\u4F8B\u3002\u4E0A\u306E\u5238\u7A2E\u5225\u30FB\u5408\u8A08\u3068\u306F\u5225\u306B\u6570\u3048\u3066\u3044\u307E\u3059\u3002</div>';
     return h + "</div>";
   }
   globalThis.renderStats = renderStats;
@@ -22679,7 +22688,7 @@ function _kickOffLiveOddsRefresh(sid, rn, wantFull){
       if(live) setTimeout(function(){ _kickOffLiveOddsRefresh(sid, rn, true); }, 0);
     }
     _liveOddsWantFull[key] = false;
-    if(!live) return;
+    if(!live){ _oddsNotFound(sid, rn); return; }
     _liveOddsLastFetched[key] = Date.now();
     _liveOddsLastFull[key] = wasFull;
 
@@ -22745,7 +22754,15 @@ function _kickOffLiveOddsRefresh(sid, rn, wantFull){
     }
   }).catch(function(){
     _liveOddsInflight[key] = false;
+    _oddsNotFound(sid, rn);
   });
+}
+// 2026-12-29: 取りに行ったが取れなかった時、「取りに行っています」を出したままにしない
+function _oddsNotFound(sid, rn){
+  if(currentStadium != sid || currentRace != rn) return;
+  var w = document.getElementById('oddsWaiting');
+  if(w) w.innerHTML = 'このレースのオッズは、まだ取れていません。<br><span>発売前か、公式のページが混んでいます</span>' +
+    '<br><button class="odds-refresh-btn" data-action="refreshOdds">オッズ更新</button>';
 }
 
 async function refreshOdds(){

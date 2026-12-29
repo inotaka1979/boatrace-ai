@@ -188,9 +188,6 @@ t('日別: 一部のレースだけ 2連単を買った日は、買ったレー�
 async function btHtml(c) {
   for (const [id, v] of [
     ['btPeriod', '0'],
-    ['btEvMin', '1.0'],
-    ['btKellyFrac', '0.25'],
-    ['btBankroll', '10000'],
   ])
     c.document.getElementById(id).value = v;
   c.runBacktest();

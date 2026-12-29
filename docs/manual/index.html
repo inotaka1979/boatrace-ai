@@ -151,7 +151,7 @@ footer{
   <li>レースタイプ自動判定: <span class="badge honmei">⚡本命</span> / <span class="badge middle">📊混戦</span> / <span class="badge ana">🔥穴</span></li>
   <li>EV ベース買い目 (期待値≥1.15 のみ推奨) と Kelly 比率による資金配分</li>
   <li>成績トラッカー: 日別 / 場別 / レースタイプ別の的中率と回収率</li>
-  <li>戦略バックテスト: 過去履歴に EV/Kelly 戦略を後付け適用して ROI 評価</li>
+  <li>戦略バックテスト: 過去の予想の買い目を 1 点 100 円ずつ買っていた時の回収率</li>
   <li>Federated Learning オプトイン（GitHub Issues 経由でモデル改善に貢献）</li>
 </ul>
 <h3>動作環境</h3>
@@ -391,16 +391,13 @@ footer{
   </figure>
   <div class="desc">
     <p>
-      過去のレース履歴に対して EV/Kelly 戦略を後付け適用し、
-      設定変更が ROI にどう効くかを評価できます。
+      過去の予想の買い目を 1 点 100 円ずつ買っていたら、
+      いくら戻っていたかを計算します。
     </p>
     <h4>パラメータ</h4>
     <table>
       <tr><th>項目</th><th>説明</th></tr>
       <tr><td>期間</td><td>直近7日 / 14日 / 30日 / 全履歴 から選択</td></tr>
-      <tr><td>EV 最低閾値</td><td>1.05 / 1.10 / 1.15 (推奨) / 1.20 / 1.25 — 厳しいほど少点・的中率高め</td></tr>
-      <tr><td>Kelly 比率</td><td>0.25 (quarter) / 0.5 (half 推奨) / 1.0 (full) — 高いほどリスク高</td></tr>
-      <tr><td>資金 (円)</td><td>初期資金。Kelly 比率の計算ベース</td></tr>
     </table>
     <h4>出力</h4>
     <ul>
@@ -408,11 +405,6 @@ footer{
       <li>レースタイプ別 / 場別の内訳</li>
       <li>資金推移グラフ</li>
     </ul>
-    <div class="callout tip">
-      <strong>💡 使い方の例</strong>
-      EV 閾値を 1.10 → 1.20 に変えてみて回収率がどう変わるか比較。
-      自分の目に合う閾値を見つけたら設定画面の「EV 最低閾値」に同じ値を入れると本番にも反映されます。
-    </div>
   </div>
 </div>
 </section>

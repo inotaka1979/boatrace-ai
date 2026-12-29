@@ -330,10 +330,6 @@ def _backfill_archive() -> int:
     return _run_subprocess("backfill_archive.py", ["--budget-sec", str(budget)], timeout_sec=timeout)
 
 
-def _prerender_top() -> int:
-    return _run_subprocess("prerender_top.py", timeout_sec=120)
-
-
 def _racedata_has_empty(path: str) -> bool:
     """racedata に boats が空の entry が残っているか。
 
@@ -587,7 +583,6 @@ def main() -> int:
             "programs": _scrape_programs,
             "schedule": _scrape_schedule_quick,
             "tide": _scrape_tide,
-            "prerender": _prerender_top,
             "backfill": _backfill_archive,
             "day_labels": _scrape_day_labels,
             "tomorrow": _scrape_tomorrow,
