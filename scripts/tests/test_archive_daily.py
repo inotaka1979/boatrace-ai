@@ -27,6 +27,14 @@ class TestArchiveDate(unittest.TestCase):
         self.assertEqual(ad.archive_date({"race_date": None}, now), "20260726")
 
 
+    def test_reads_both_forms_and_result_rows(self):
+        # 2026-12-29: odds / previews は "YYYYMMDD"、results は行にだけ日付がある
+        now = datetime.datetime(2026, 12, 29, 8, 14)
+        self.assertEqual(ad.archive_date({"race_date": "20261228", "odds": []}, now), "20261228")
+        self.assertEqual(ad.archive_date({"results": [{"race_date": "2026-12-28"}, {"race_date": None}]}, now), "20261228")
+        self.assertEqual(ad.archive_date({"results": []}, now), "20261229")
+
+
 class TestPrune(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -86,6 +94,26 @@ class TestArchiveDomain(unittest.TestCase):
         self.assertTrue(os.path.exists("data/programs/20260726.json"))
         with open("data/programs/20260726.json", encoding="utf-8") as f:
             self.assertEqual(json.load(f)["programs"], [{"x": 1}])
+
+    def test_yesterday_content_never_lands_on_today_nor_overwrites(self):
+        # 2026-12-29 の朝: today.json の中身はまだ前の日。今日の日付で保存せず、後追いで足した前の日のファイルも消さない
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(tmp.name)
+        os.makedirs("data/results")
+        with open("data/results/today.json", "w", encoding="utf-8") as f:
+            json.dump({"results": [{"race_date": "2026-12-28", "n": 1}]}, f)
+        now = datetime.datetime(2026, 12, 29, 8, 14)
+        ad.archive_domain("results", now)
+        self.assertFalse(os.path.exists("data/results/20261229.json"))
+        self.assertTrue(os.path.exists("data/results/20261228.json"), "まだ無ければ保存する")
+        with open("data/results/20261228.json", "w", encoding="utf-8") as f:
+            json.dump({"results": ["後追いで足した分"]}, f, ensure_ascii=False)
+        ad.archive_domain("results", now)
+        with open("data/results/20261228.json", encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["results"], ["後追いで足した分"])
 
     def test_archive_domain_missing_today_returns_none(self):
         tmp = tempfile.TemporaryDirectory()

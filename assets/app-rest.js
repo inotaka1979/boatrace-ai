@@ -12388,6 +12388,75 @@ function updateHistoryWithResults(){
   }catch(e){console.warn('history update error:', e)}   // R2-07: silent pass を解消
 }
 
+function _needsResult(h){
+  if(!h.actual || !h.actual.length) return true;
+  return !!((h.trifecta_hit && !h.payout3) || (h.exacta_hit && !h.payout2) || (h.ana_hit && !h.ana_payout));   // 払戻がまだの的中
+}
+
+async function _judgePastResults(){
+  var today=todayStr();
+  if(_pastDay!==today){ _pastDay=today; _pastTries=0; }
+  if(_pastBusy || _pastTries>=3) return 0;
+  _pastBusy=true;
+  var n=0;
+  try{
+    var from=jstYmd(-PAST_DAYS), days={};
+    safeParse('boatrace_history', []).forEach(function(h){
+      if(!h || !(h.date>=from && h.date<today) || !_needsResult(h)) return;
+      (days[h.date]=days[h.date]||{})[parseInt(h.stadium)+'-'+parseInt(h.race)]=1;
+    });
+    var list=Object.keys(days).sort().reverse(), got={}, left=PAST_MAX_FETCH;
+    if(!list.length){ _pastTries=3; return 0; }
+    _pastTries++;
+    // indexResults は今日の行だけを通すので、日付を確かめてから外して渡す
+    var conv=function(row, d){
+      if(!row || String(row.race_date||'').replace(/-/g,'')!==d) return null;
+      var ix=indexResults({results:[Object.assign({}, row, {race_date:''})]});
+      return _raceOutcome(ix && ix[row.race_stadium_number] && ix[row.race_stadium_number][row.race_number]);
+    };
+    for(var i=0;i<list.length;i++){
+      var d=list[i], want=days[d];
+      try{
+        var r=await fetch('data/results/'+d+'.json');
+        var doc=r.ok ? await r.json() : null;
+        ((doc&&doc.results)||[]).forEach(function(row){
+          var k=row.race_stadium_number+'-'+row.race_number;
+          if(!want[k]) return;
+          if(row.race_cancelled){ delete want[k]; return; }
+          var out=conv(row, d);
+          if(out){ got[d+'_'+k]=out; delete want[k]; }
+        });
+      }catch(_){}
+      var ks=Object.keys(want);
+      for(var j=0;j<ks.length && left>0;j++){
+        left--;
+        try{
+          var a=ks[j].split('-');
+          var q=await fetch(WORKER_BASE+'/result-proxy?jcd='+a[0]+'&race='+a[1]+'&hd='+d, {cache:'no-store'});
+          var o=q.ok ? conv(await q.json(), d) : null;
+          if(o) got[d+'_'+ks[j]]=o;
+        }catch(_){}
+      }
+    }
+    // 読んでから書くまで await を挟まない（ほかの保存と競合しない）
+    var hist=safeParse('boatrace_history', []);
+    hist.forEach(function(h){
+      var out=h && got[h.date+'_'+parseInt(h.stadium)+'-'+parseInt(h.race)];
+      if(!out || h.res_sig===out.sig || !_needsResult(h)) return;
+      _judgeEntry(h, out);
+      n++;
+    });
+    if(n){
+      safeSet('boatrace_history', hist);
+      _refreshTopSummary();
+      var sp=document.getElementById('pageStats');
+      if(sp && sp.classList && sp.classList.contains('active') && typeof renderStats==='function') renderStats();
+    }
+  }catch(e){ console.warn('past results error:', e); }
+  finally{ _pastBusy=false; }
+  return n;
+}
+
 async function buildInitialDB(){
   if(Object.keys(racerDB).length>100) return;
   var days=14;
@@ -12712,6 +12781,7 @@ async function _runLazyBackfillOnce(reason){
   try {
     await _backfillTodayPredictions();
     updateHistoryWithResults();
+    _judgePastResults();   // 2026-12-29: 前の日までの、結果の付いていない行
   } catch(e) {
     console.warn('[PF-3] lazy backfill failed:', e);
     _backfillDone = false;   // 失敗時はリトライ可能化

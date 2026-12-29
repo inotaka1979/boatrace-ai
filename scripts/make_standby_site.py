@@ -54,6 +54,8 @@ DATA_FILES = [
     "data/tide/today.json",
 ]
 DATA_DIRS = ["data/db/racer_log"]
+# 日付ごとのファイル (YYYYMMDD.json) のうち、新しい方からこの数だけ（2026-12-29: 前の日までの結果。アプリは 7 日前まで読む）
+RECENT_DIRS = {"data/results": 8}
 
 # 写真を入れる選手を決める番組表（今日・明日）
 PROGRAM_FILES = ["data/programs/today.json", "data/schedule/programs_tomorrow.json"]
@@ -115,6 +117,9 @@ def collect(root: Path, max_files: int = DEFAULT_MAX_FILES) -> tuple[list[str], 
     for d in DATA_DIRS:
         for p in sorted((root / d).glob("*.json")) if (root / d).is_dir() else []:
             files.append(p.relative_to(root).as_posix())
+    for d, n in RECENT_DIRS.items():
+        dated = sorted(p for p in (root / d).glob("*.json") if re.fullmatch(r"\d{8}", p.stem)) if (root / d).is_dir() else []
+        files.extend(p.relative_to(root).as_posix() for p in dated[-n:])
 
     room = max_files - len(files) - 1  # 404.html の分
     ids = racer_ids(root)

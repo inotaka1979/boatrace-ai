@@ -180,11 +180,19 @@ class RealRepoTest(unittest.TestCase):
         for rel in files:
             self.assertTrue((ROOT / rel).is_file(), rel)
 
+    def test_recent_results_are_included_and_bounded(self):
+        """前の日までの結果（アプリの _judgePastResults が読む）は、新しい方から 8 日分だけ入れる。"""
+        files, _ = m.collect(ROOT)
+        dated = [f for f in files if re.fullmatch(r"data/results/\d{8}\.json", f)]
+        want = sorted(p.name for p in (ROOT / "data/results").glob("*.json") if re.fullmatch(r"\d{8}", p.stem))[-8:]
+        self.assertEqual([f.rsplit("/", 1)[1] for f in dated], want)
+        self.assertEqual(len(dated), 8)
+
     def test_every_data_path_the_app_reads_is_listed(self):
         """アプリが同じサイトから読むデータを足したら、この一覧にも足す（予備の置き場で 404 になる）。"""
         app = (ROOT / "assets/app.js").read_text(encoding="utf-8")
         used = {p.lstrip("./") for p in re.findall(r"""['"`]((?:\./)?data/[A-Za-z0-9_/.\-]*)""", app)}
-        known = set(m.DATA_FILES) | {d + "/" for d in m.DATA_DIRS} | {"data/photos/"}
+        known = set(m.DATA_FILES) | {d + "/" for d in m.DATA_DIRS} | {d + "/" for d in m.RECENT_DIRS} | {"data/photos/"}
         self.assertEqual(sorted(used - known), [], "make_standby_site.py の DATA_FILES に無いデータ")
 
 

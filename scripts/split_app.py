@@ -146,7 +146,7 @@ REST_ANCHORS = {
     # 2026-12-08: 同じレースの行を 1 つにする（getAccuracy は typeof で呼ぶ）・版の入れ替え（_setupServiceWorker は
     #   typeof で呼ぶ）・更新の知らせ。どれも起動の描画には要らない（critical 予算）。
     '_dedupHistory', '_pageVer', '_swAskVer', '_swWireUpdates', '_swWireController', 'showUpdateToast',
-    '_listResultJudge',
+    '_listResultJudge', '_judgePastResults', '_needsResult',
 }
 
 

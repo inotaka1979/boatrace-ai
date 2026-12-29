@@ -13545,6 +13545,80 @@ function updateHistoryWithResults(){
   }catch(e){console.warn('history update error:', e)}   // R2-07: silent pass を解消
 }
 
+// 2026-12-29: 前の日までの行に、結果を付ける。resultData は今日の分だけなので、夜の最後のレースの結果が出る前にアプリを閉じると、
+//   翌日に開いても判定されず、成績から抜けたままだった。結果の無い行がある日（7 日前まで）は、保存してある結果
+//   (data/results/日付.json) を読み、そこにも無いレースは Worker から 1 レースずつ取る。予想・買い目は変えない。
+//   1 日に 3 回まで（1 回に取りに行くのは PAST_MAX_FETCH レースまで。中止のレースは結果が無いので残る）。
+var PAST_DAYS=7, PAST_MAX_FETCH=12;
+var _pastDay='', _pastTries=0, _pastBusy=false;
+function _needsResult(h){
+  if(!h.actual || !h.actual.length) return true;
+  return !!((h.trifecta_hit && !h.payout3) || (h.exacta_hit && !h.payout2) || (h.ana_hit && !h.ana_payout));   // 払戻がまだの的中
+}
+async function _judgePastResults(){
+  var today=todayStr();
+  if(_pastDay!==today){ _pastDay=today; _pastTries=0; }
+  if(_pastBusy || _pastTries>=3) return 0;
+  _pastBusy=true;
+  var n=0;
+  try{
+    var from=jstYmd(-PAST_DAYS), days={};
+    safeParse('boatrace_history', []).forEach(function(h){
+      if(!h || !(h.date>=from && h.date<today) || !_needsResult(h)) return;
+      (days[h.date]=days[h.date]||{})[parseInt(h.stadium)+'-'+parseInt(h.race)]=1;
+    });
+    var list=Object.keys(days).sort().reverse(), got={}, left=PAST_MAX_FETCH;
+    if(!list.length){ _pastTries=3; return 0; }
+    _pastTries++;
+    // indexResults は今日の行だけを通すので、日付を確かめてから外して渡す
+    var conv=function(row, d){
+      if(!row || String(row.race_date||'').replace(/-/g,'')!==d) return null;
+      var ix=indexResults({results:[Object.assign({}, row, {race_date:''})]});
+      return _raceOutcome(ix && ix[row.race_stadium_number] && ix[row.race_stadium_number][row.race_number]);
+    };
+    for(var i=0;i<list.length;i++){
+      var d=list[i], want=days[d];
+      try{
+        var r=await fetch('data/results/'+d+'.json');
+        var doc=r.ok ? await r.json() : null;
+        ((doc&&doc.results)||[]).forEach(function(row){
+          var k=row.race_stadium_number+'-'+row.race_number;
+          if(!want[k]) return;
+          if(row.race_cancelled){ delete want[k]; return; }
+          var out=conv(row, d);
+          if(out){ got[d+'_'+k]=out; delete want[k]; }
+        });
+      }catch(_){}
+      var ks=Object.keys(want);
+      for(var j=0;j<ks.length && left>0;j++){
+        left--;
+        try{
+          var a=ks[j].split('-');
+          var q=await fetch(WORKER_BASE+'/result-proxy?jcd='+a[0]+'&race='+a[1]+'&hd='+d, {cache:'no-store'});
+          var o=q.ok ? conv(await q.json(), d) : null;
+          if(o) got[d+'_'+ks[j]]=o;
+        }catch(_){}
+      }
+    }
+    // 読んでから書くまで await を挟まない（ほかの保存と競合しない）
+    var hist=safeParse('boatrace_history', []);
+    hist.forEach(function(h){
+      var out=h && got[h.date+'_'+parseInt(h.stadium)+'-'+parseInt(h.race)];
+      if(!out || h.res_sig===out.sig || !_needsResult(h)) return;
+      _judgeEntry(h, out);
+      n++;
+    });
+    if(n){
+      safeSet('boatrace_history', hist);
+      _refreshTopSummary();
+      var sp=document.getElementById('pageStats');
+      if(sp && sp.classList && sp.classList.contains('active') && typeof renderStats==='function') renderStats();
+    }
+  }catch(e){ console.warn('past results error:', e); }
+  finally{ _pastBusy=false; }
+  return n;
+}
+
 function getAccuracy(){
   if(typeof _migrateDropStaleTodayHistory==='function') _migrateDropStaleTodayHistory();
   // 2026-12-08: 成績と同じく、同じレースの行は 1 つにしてから数える（_dedupHistory）
@@ -14330,6 +14404,7 @@ async function _runLazyBackfillOnce(reason){
   try {
     await _backfillTodayPredictions();
     updateHistoryWithResults();
+    _judgePastResults();   // 2026-12-29: 前の日までの、結果の付いていない行
   } catch(e) {
     console.warn('[PF-3] lazy backfill failed:', e);
     _backfillDone = false;   // 失敗時はリトライ可能化
@@ -23267,6 +23342,8 @@ setManagedInterval(async function(){
     try{ if(typeof _refreshFormDBIfStale==='function') _refreshFormDBIfStale(); }catch(e){}
     // 2026-11-20: 全場の締切間近のレースの予想を締切前に保存（事後生成を減らす）
     try{ if(typeof _autoSavePreClosePredictions==='function') _autoSavePreClosePredictions(); }catch(e){}
+    // 2026-12-29: 前の日までの行の結果（1 日 3 回まで。開いたまま日付が変わった時・1 回で取り切れなかった時）
+    try{ if(typeof _judgePastResults==='function') _judgePastResults(); }catch(e){}
     // rt-fix3 P0-1 (2026-06-27): 一覧/詳細を閲覧中は、締切が近づくレースの live オッズを
     //   90 秒毎に継続取得する（openStadium 時の 1 回だけでは閲覧中に締切が近づくレースを
     //   取りこぼす）。_prefetchLiveOddsForUpcoming 内で 400ms stagger + 30s throttle 済。
