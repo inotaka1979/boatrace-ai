@@ -443,20 +443,70 @@ export async function labOddsTick(env, scheduledTime, indexKey) {
   return out;
 }
 
+// 2026-12-29: 読み出し口が KV の無料枠（読み取り 1 日 10 万回）を使い切らないようにする。1 回の呼び出しで 40 個読むので、
+//   2,500 回呼ばれると、番組・予想・結果の配信ごと止まっていた。
+//   - 回の分は、控えがありうるもの（5 分ごとの回・残っている日・その日付）だけを読む
+//   - 読んだ控えは、同じ実行環境の中に覚えておく（控えは書いたら変わらない。無かった分は、書かれるかもしれない間は短く）
+//   - 1 つの実行環境で 1 時間に読むのは LAB_ODDS_READS_PER_HOUR 個まで（超えたら 429。アプリも表の更新も後でやり直す）
+//   Cloudflare は実行環境を複数動かすので全体の上限ではないが、同じ所から大量に呼ばれる時はほぼ 1 つに集まる。
+export const LAB_ODDS_READS_PER_HOUR = 2000;
+const LAB_ODDS_MEM_MAX = 400;
+const labMem = new Map(); // 鍵 → { v: 文字列 | null, until: ms }
+let labReads = { from: 0, n: 0 };
+export function resetLabOddsMemory() {
+  labMem.clear();
+  labReads = { from: 0, n: 0 };
+}
+/** 控えがありうる回か。now = ms */
+export function labTickValid(t, hd, now) {
+  const ms = t * 60000;
+  return (
+    t % LAB_ODDS_EVERY_MIN === LAB_ODDS_PHASE &&
+    ms > now - LAB_ODDS_TTL_SEC * 1000 - 86400000 &&
+    ms < now + 3600000 &&
+    jstYmd(ms) === hd
+  );
+}
+
 // GET /api/lab-odds?hd=YYYYMMDD&t=<分>,<分>,…
 export async function handleLabOdds(env, url, cors) {
   const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=60', ...cors };
   const hd = url.searchParams.get('hd') || '';
-  const ts = (url.searchParams.get('t') || '')
-    .split(',')
-    .filter((x) => /^\d{7,9}$/.test(x))
-    .slice(0, LAB_ODDS_MAX_KEYS);
-  if (!/^\d{8}$/.test(hd) || !ts.length) {
+  const asked = (url.searchParams.get('t') || '').split(',').filter((x) => /^\d{7,9}$/.test(x));
+  if (!/^\d{8}$/.test(hd) || !asked.length) {
     return new Response(JSON.stringify({ error: 'bad params' }), { status: 400, headers });
   }
+  const now = Date.now();
+  const ts = [...new Set(asked)].filter((x) => labTickValid(+x, hd, now)).slice(0, LAB_ODDS_MAX_KEYS);
   if (!env || !env.BOATRACE_KV) return new Response(JSON.stringify({ error: 'kv' }), { status: 503, headers });
   const docs = {};
-  const vals = await Promise.all(ts.map((t) => env.BOATRACE_KV.get(labOddsKey(hd, t)).catch(() => undefined)));
+  const need = ts.filter((t) => !(labMem.has(labOddsKey(hd, t)) && labMem.get(labOddsKey(hd, t)).until > now));
+  if (now - labReads.from >= 3600000) labReads = { from: now, n: 0 };
+  if (labReads.n + need.length > LAB_ODDS_READS_PER_HOUR) {
+    return new Response(JSON.stringify({ error: 'busy' }), {
+      status: 429,
+      headers: { ...headers, 'cache-control': 'no-store', 'retry-after': '600' },
+    });
+  }
+  labReads.n += need.length;
+  const read = new Set(need);
+  const vals = await Promise.all(
+    ts.map((t) => {
+      const k = labOddsKey(hd, t);
+      if (!read.has(t)) return labMem.get(k).v;
+      return env.BOATRACE_KV.get(k).then(
+        (v) => {
+          // 書き終えた後の回（10 分前より前）は変わらない。それより新しい「無い」は 1 分だけ覚える
+          const settled = v || t * 60000 < now - 600000;
+          labMem.delete(k);
+          labMem.set(k, { v: v || null, until: now + (settled ? 3600000 : 60000) });
+          if (labMem.size > LAB_ODDS_MEM_MAX) labMem.delete(labMem.keys().next().value);
+          return v;
+        },
+        () => undefined
+      );
+    })
+  );
   let failed = false;
   ts.forEach((t, i) => {
     const v = vals[i];
@@ -471,8 +521,9 @@ export async function handleLabOdds(env, url, cors) {
       /* 壊れた文書は無いものとして扱う */
     }
   });
-  if (failed && !Object.keys(docs).length) {
-    return new Response(JSON.stringify({ error: 'kv' }), { status: 503, headers });
+  // 2026-12-29: 1 つでも読めなければ 503。一部だけを 200 で返すと、アプリは「サーバーが取れなかった」と記録して数えなくなる
+  if (failed) {
+    return new Response(JSON.stringify({ error: 'kv' }), { status: 503, headers: { ...headers, 'cache-control': 'no-store' } });
   }
   return new Response(JSON.stringify({ hd, docs }), { headers });
 }

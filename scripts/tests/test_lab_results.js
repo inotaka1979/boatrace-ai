@@ -412,6 +412,56 @@ t('同じ条件: 1 分に 1 回まで（force でなければ）', async () => {
   assert.strictEqual(srv.calls.length, 1);
 });
 
+// 2026-12-29: 終わったレースの詳細は、記録した組（成績が数える組）を出す。前は今の設定とオッズで作り直していた
+const chips = (html) => [...html.matchAll(/class="bet-chip">([^<]+)<span[^>]*>¥([\d,]+)</g)].map((m) => [m[1], +m[2].replace(/,/g, '')]);
+t('終わったレースの詳細: 成績が数える組と同じ組を出す（選び直しても・オッズが変わっても変わらない）', async () => {
+  const c = env(10);
+  pick(c, ['W_top', 'W_ev12', 'X_p3', 'T_ev15']);
+  c.savePrediction(c._day, SID, 1, pred(), null);
+  c.savePrediction(c._day, SID, 1, null, result(c, 1, [1, 3, 2, 4, 5, 6], FULL));
+  const cm = rowOf(c, 1).lab_cm;
+  await c._labArchivePass({ force: true, fetch: fakeServer(c, { [SID + '-1']: { c: cm, w: WIN_ODDS, t: { '1-2-3': 1.1 } } }).f });
+  const e = rowOf(c, 1);
+  pick(c, ['R_box4']); // 後で選び直した
+  c.oddsData = { updated_at: new Date().toISOString(), odds: [{ stadium: SID, race: 1, win: { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 99 } }] };
+  const lk = c._findLockedPred(SID, 1, pred());
+  const html = c._renderLabPicks(lk, c.getOddsForRace(SID, 1));
+  const want = Object.values(e.lab_bets2).flatMap((b) => b.t.map((x) => [b.k === 'win' ? x[0] + '号艇' : x[0], x[1]]));
+  assert.ok(want.length > 3);
+  assert.deepStrictEqual(chips(html), plain(want));
+  assert.ok(html.includes('該当なし'), '組の無い買い方 (T_ev15)');
+  const total = Object.values(e.lab_res2).reduce((a, r) => a + r[0], 0);
+  assert.ok(html.includes('合計 ¥' + total.toLocaleString()), '成績の投資と同じ');
+  assert.ok(!html.includes('4 点') && !html.includes(c.labStrategyLabel('R_box4')), '選び直した買い方は出さない');
+});
+t('終わったレースの詳細: 控えのオッズの読み込み待ち・取れなかった時は、その旨を出す。記録が無ければ何も出さない', async () => {
+  const c = env(10);
+  pick(c, ['W_top', 'W_ev12']);
+  c.savePrediction(c._day, SID, 1, pred(), null);
+  c.savePrediction(c._day, SID, 1, null, result(c, 1, [1, 3, 2, 4, 5, 6], FULL));
+  let html = c._renderLabPicks(c._findLockedPred(SID, 1, pred()), null);
+  assert.ok(html.includes('読み込むと') && !chips(html).length, html);
+  const H = hist(c);
+  const h = H.find((x) => String(x.race) === '1');
+  delete h.lab_m;
+  h.lab_na = 1;
+  c.safeSet('boatrace_history', H);
+  html = c._renderLabPicks(c._findLockedPred(SID, 1, pred()), null);
+  assert.ok(html.includes('成績では数えません') && !chips(html).length, html);
+  c.savePrediction(c._day, SID, 2, pred(), null);
+  const H2 = hist(c);
+  const h2 = H2.find((x) => String(x.race) === '2');
+  ['lab_m', 'lab_bets', 'lab_na', 'lab_bets2'].forEach((k) => delete h2[k]);
+  c.safeSet('boatrace_history', H2);
+  assert.strictEqual(c._renderLabPicks(c._findLockedPred(SID, 2, pred()), null), '');
+});
+t('これからのレースの詳細は、今までどおり今の選びとオッズの組を出す', () => {
+  const c = env(-30);
+  pick(c, ['W_top', 'X_p1']);
+  const html = c._renderLabPicks(pred(), null);
+  assert.ok(html.includes('1号艇') && html.includes('1-2') && html.includes('40.0%'), html);
+});
+
 t('成績タブに組み込まれている（券種別の表の下）', () => {
   const fs = require('fs');
   const path = require('path');

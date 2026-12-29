@@ -497,6 +497,8 @@
         scenarios: snap.scenarios || lp.scenarios,
         locked: true,
         restored: !!snap.restored,
+        // 裏ページで選んだ買い方の、記録した組（lab_picks.js の _renderLabRecord。成績が数える組と同じものを出す）
+        lab: e.lab_bets2 || e.lab_bets || e.lab_m || e.lab_na ? { b2: e.lab_bets2, b1: e.lab_bets, wait: !!e.lab_m, na: e.lab_na } : null,
         backfilled: !!e.backfilled
         // 結果の後に作った予想（2026-12-10 から成績に数える。詳細に小さく添える）
       };

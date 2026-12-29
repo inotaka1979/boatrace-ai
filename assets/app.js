@@ -17410,6 +17410,8 @@ async function _loadNextOpen(){
         scenarios: snap.scenarios || lp.scenarios,
         locked: true,
         restored: !!snap.restored,
+        // 裏ページで選んだ買い方の、記録した組（lab_picks.js の _renderLabRecord。成績が数える組と同じものを出す）
+        lab: e.lab_bets2 || e.lab_bets || e.lab_m || e.lab_na ? { b2: e.lab_bets2, b1: e.lab_bets, wait: !!e.lab_m, na: e.lab_na } : null,
         backfilled: !!e.backfilled
         // 結果の後に作った予想（2026-12-10 から成績に数える。詳細に小さく添える）
       };
@@ -19941,14 +19943,42 @@ async function _loadNextOpen(){
     var s = _labStrategy(id);
     return s ? s.label : String(id);
   }
+  function _labEsc(x) {
+    return typeof escText === "function" ? escText(x) : String(x).replace(/[&<>"']/g, "");
+  }
+  function _renderLabRecord(rec) {
+    if (!rec) return "";
+    var bets = rec.b2 || (rec.wait || rec.na ? null : rec.b1);
+    var h = '<div style="margin-top:12px;padding:8px;background:rgba(25,118,210,0.06);border-left:3px solid var(--accent);border-radius:6px"><div class="bet-label" style="color:var(--accent)">\u{1F9EA} \u88CF\u30DA\u30FC\u30B8\u3067\u9078\u3093\u3060\u8CB7\u3044\u65B9 <span style="font-size:11px;color:var(--text-dim);font-weight:400">\u7DE0\u5207\u306E\u6642\u70B9\u306E\u8A18\u9332</span></div>';
+    var note = "";
+    if (rec.wait) note = "\u7DE0\u5207\u524D\u306E\u30AA\u30C3\u30BA\u3092\u8AAD\u307F\u8FBC\u3080\u3068\u3001\u6210\u7E3E\u3067\u6570\u3048\u308B\u7D44\u304C\u51FA\u307E\u3059\uFF081\u301C2 \u5206\uFF09\u3002";
+    else if (rec.na) note = "\u7DE0\u5207\u524D\u306E\u30AA\u30C3\u30BA\u304C\u53D6\u308C\u306A\u304B\u3063\u305F\u306E\u3067\u3001\u6210\u7E3E\u3067\u306F\u6570\u3048\u307E\u305B\u3093\u3002";
+    else if (!bets) return "";
+    var total = 0;
+    Object.keys(bets || {}).forEach(function(id) {
+      var b = bets[id];
+      if (!b || !Array.isArray(b.t)) return;
+      h += '<div style="font-size:12px;font-weight:700;margin-top:6px">' + _labEsc(labStrategyLabel(id)) + "</div>";
+      if (!b.t.length) h += '<div style="font-size:11px;color:var(--text-dim)">\u3053\u306E\u30EC\u30FC\u30B9\u306F\u8A72\u5F53\u306A\u3057</div>';
+      else {
+        h += '<div class="bet-combos">';
+        b.t.forEach(function(t) {
+          total += +t[1] || 0;
+          h += '<span class="bet-chip">' + _labEsc(b.k === "win" ? t[0] + "\u53F7\u8247" : t[0]) + '<span style="font-size:11px;color:var(--accent);font-weight:700;margin-left:4px">\xA5' + (+t[1] || 0).toLocaleString() + "</span></span>";
+        });
+        h += "</div>";
+      }
+    });
+    if (bets) note = "\u5408\u8A08 \xA5" + total.toLocaleString() + (rec.b2 ? "\u3002\u6210\u7E3E\u30BF\u30D6\u306F\u3053\u306E\u7D44\u3067\u6570\u3048\u307E\u3059\u3002" : "\u3002");
+    return h + '<div style="font-size:11px;color:var(--text-dim);margin-top:6px">' + note + "</div></div>";
+  }
   function _renderLabPicks(pred, raceOdds) {
+    if (pred && pred.locked) return _renderLabRecord(pred.lab);
     var plan = _labPlanFor(pred, raceOdds);
     if (!plan) return "";
     var sel = plan.sel;
     if (!plan.rows.length) return "";
-    var esc = typeof escText === "function" ? escText : function(x) {
-      return String(x).replace(/[&<>"']/g, "");
-    };
+    var esc = _labEsc;
     var h = '<div style="margin-top:12px;padding:8px;background:rgba(25,118,210,0.06);border-left:3px solid var(--accent);border-radius:6px"><div class="bet-label" style="color:var(--accent)">\u{1F9EA} \u88CF\u30DA\u30FC\u30B8\u3067\u9078\u3093\u3060\u8CB7\u3044\u65B9 <span style="font-size:11px;color:var(--text-dim);font-weight:400">' + (sel.budget > 0 ? "\u4E88\u7B97 \xA5" + sel.budget.toLocaleString() + " \u3092\u5272\u308A\u632F\u308A" : "\u4E88\u7B97\u306A\u3057\uFF081\u70B9100\u5186\uFF09") + "</span></div>";
     plan.rows.forEach(function(r) {
       h += '<div style="font-size:12px;font-weight:700;margin-top:6px">' + esc(r.s.label) + "</div>";

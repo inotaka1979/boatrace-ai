@@ -746,12 +746,81 @@ await t('/api/lab-odds: 日付と回の分で読む。40 個まで。日付の�
   assert.strictEqual(res.status, 400);
   res = await worker.fetch(new Request(`https://w.example/api/lab-odds?hd=${HD}`), env, {});
   assert.strictEqual(res.status, 400);
-  const many = Array.from({ length: 60 }, (_, i) => M0 + i * 5).join(',');
+  const many = Array.from({ length: 60 }, (_, i) => M0 + 2 - i * 5).join(',');
+  L.resetLabOddsMemory(); // 上で読んだ分を覚えているので
   let gets = 0;
   const kv2 = { get: async () => (gets++, null) };
   res = await worker.fetch(new Request(`https://w.example/api/lab-odds?hd=${HD}&t=${many}`), { BOATRACE_KV: kv2 }, {});
   assert.strictEqual(res.status, 200);
   assert.strictEqual(gets, 40);
+});
+
+// 2026-12-29: 読み出し口が KV の無料枠（読み取り 1 日 10 万回）を使い切らないようにする
+const askLab = (kv, ts, hd) => worker.fetch(new Request(`https://w.example/api/lab-odds?hd=${hd || HD}&t=${ts.join(',')}`), { BOATRACE_KV: kv }, {});
+await t('/api/lab-odds: 控えのありえない回（5 分の回でない・日付違い・古い・先）は KV を読まない', async () => {
+  at((M0 + 60) * 60000);
+  L.resetLabOddsMemory();
+  let gets = 0;
+  const kv = { get: async () => (gets++, null) };
+  const res = await askLab(kv, [M0, M0 + 1, M0 + 2 - 1440, M0 + 2 - 20 * 1440, M0 + 2 + 200, '99999999']);
+  assert.strictEqual(res.status, 200);
+  assert.deepStrictEqual((await res.json()).docs, {});
+  assert.strictEqual(gets, 0);
+  await askLab(kv, [M0 + 2, M0 + 2, M0 + 2]);
+  assert.strictEqual(gets, 1, '同じ回は 1 度だけ');
+});
+await t('/api/lab-odds: 読んだ控えは覚えておく。無かった新しい回は 1 分後に読み直す', async () => {
+  L.resetLabOddsMemory();
+  const kv = makeKV();
+  const real = kv.get.bind(kv);
+  let gets = 0;
+  kv.get = (k) => (gets++, real(k));
+  await kv.put(`labodds:${HD}:${M0 + 2}`, JSON.stringify({ v: 1, r: { a: 1 } }));
+  at((M0 + 8) * 60000);
+  for (let i = 0; i < 50; i++) assert.deepStrictEqual(Object.keys((await (await askLab(kv, [M0 + 2, M0 + 7])).json()).docs), [String(M0 + 2)]);
+  assert.strictEqual(gets, 2);
+  await kv.put(`labodds:${HD}:${M0 + 7}`, JSON.stringify({ v: 1, r: {} }));
+  at((M0 + 9) * 60000 + 1000);
+  assert.strictEqual(Object.keys((await (await askLab(kv, [M0 + 2, M0 + 7])).json()).docs).length, 2, '後から書かれた分が読める');
+  assert.strictEqual(gets, 3);
+});
+await t('/api/lab-odds: 1 時間に読む数を超えたら 429（KV を読まない）。次の時間には戻る', async () => {
+  L.resetLabOddsMemory();
+  let gets = 0;
+  const kv = { get: async () => (gets++, null) };
+  const day = (d) => {
+    const ms = (M0 - d * 1440) * 60000;
+    return new Date(ms + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '');
+  };
+  at((M0 + 60) * 60000);
+  let last;
+  for (let n = 0; n < 80; n++) {
+    const d = n % 14, from = M0 - d * 1440 + 2 - Math.floor(n / 14) * 200;
+    last = await askLab(kv, Array.from({ length: 40 }, (_, i) => from - i * 5).filter((x) => new Date((x + 540) * 60000).toISOString().slice(0, 10).replace(/-/g, '') === day(d)), day(d));
+    if (last.status === 429) break;
+  }
+  assert.strictEqual(last.status, 429);
+  assert.ok(gets <= L.LAB_ODDS_READS_PER_HOUR && gets > L.LAB_ODDS_READS_PER_HOUR - 41, String(gets));
+  assert.strictEqual(last.headers.get('cache-control'), 'no-store');
+  at((M0 + 60 + 61) * 60000);
+  assert.strictEqual((await askLab(kv, [M0 + 2])).status, 200);
+  L.resetLabOddsMemory();
+});
+await t('/api/lab-odds: 1 つでも読めなければ 503（一部だけを返さない）。次は読み直す', async () => {
+  L.resetLabOddsMemory();
+  at((M0 + 60) * 60000);
+  let bad = true;
+  const kv = { get: async (k) => { if (bad && k.endsWith(String(M0 + 7))) throw new Error('kv'); return JSON.stringify({ v: 1, r: {} }); } };
+  const res = await askLab(kv, [M0 + 2, M0 + 7]);
+  assert.strictEqual(res.status, 503);
+  assert.strictEqual(res.headers.get('cache-control'), 'no-store');
+  bad = false;
+  assert.strictEqual(Object.keys((await (await askLab(kv, [M0 + 2, M0 + 7])).json()).docs).length, 2);
+});
+await t('/api/lab-odds: 裏ページの表の更新 (scripts/lab_recent.mjs) が読む回は、全部通る', async () => {
+  const { ticksOfDay } = await import(pathToFileURL(path.join(ROOT, 'scripts', 'lab_recent.mjs')).href);
+  const now = (M0 + 1440) * 60000;
+  for (const x of ticksOfDay(HD)) assert.ok(L.labTickValid(x, HD, now), String(x));
 });
 
 await t('毎分の cron から呼ばれる（分 % 5 = 2 の回に控えを書く）。データ更新の cron では動かない', async () => {
