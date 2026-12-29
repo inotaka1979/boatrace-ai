@@ -213,6 +213,38 @@ const respond = (c, map) => {
     assert.match(between('async function refreshThisRace', 'programData=indexByStadiumRace'), /_dropOtherDay\(\)/);
   });
 
+  console.log('[前の日の結果で判定してしまった今日の行]');
+  // 締切 = 今から min 分後
+  const closeAt = (min) => new Date(Date.now() + 9 * 3600000 + min * 60000).toISOString().slice(0, 19).replace('T', ' ');
+  const hist = (c) => c.safeParse('boatrace_history', []);
+  const judged = (race, date) => ({ date: date || jst(0), stadium: 7, race, predicted: [1, 2, 3, 4, 5, 6], trifecta_bets: ['1-2-3'], exacta_bets: [], ana_bets: [], actual: [1, 2, 3, 4, 5, 6], trifecta_hit: true, res_sig: 'x', backfilled: true });
+  const withHist = (rows, progs) => {
+    const c = ctx();
+    c.safeSet('boatrace_history', rows);
+    c.programData = { 7: {} };
+    progs.forEach(([rno, min, date]) => (c.programData[7][rno] = { race_stadium_number: 7, race_number: rno, race_date: date || jst(0, true), race_closed_at: closeAt(min) }));
+    c.resultData = {};
+    c._cleanStaleHistoryToday();
+    return plain(hist(c)).map((h) => h.date + '-' + h.race);
+  };
+  await t('締切前のレースに結果が付いている行は捨てる。締切後・予想だけ・別の日の行は残す', () => {
+    const plan = Object.assign(judged(3), { actual: undefined, res_sig: undefined });
+    const got = withHist([judged(1), judged(2), plan, judged(1, jst(-1))], [[1, 30], [2, -30], [3, 30]]);
+    assert.deepStrictEqual(got, [jst(0) + '-2', jst(0) + '-3', jst(-1) + '-1']);
+  });
+  await t('番組表が前の日のまま・締切が分からない時は、捨てない', () => {
+    assert.deepStrictEqual(withHist([judged(1)], [[1, 30, jst(-1, true)]]), [jst(0) + '-1']);
+    assert.deepStrictEqual(withHist([judged(1)], []), [jst(0) + '-1']);
+  });
+  await t('締切後の行は、本物の結果が届いたら判定し直す', () => {
+    const c = ctx();
+    c.safeSet('boatrace_history', [judged(2)]);
+    c.resultData = c.indexResults({ results: [{ race_stadium_number: 7, race_number: 2, race_date: jst(0, true), race_technique_number: 1, boats: [6, 5, 4, 3, 2, 1].map((b, i) => ({ racer_boat_number: b, racer_place_number: i + 1 })), payouts: {} }] });
+    c.updateHistoryWithResults();
+    assert.deepStrictEqual(plain(hist(c)[0].actual), [6, 5, 4, 3, 2, 1]);
+    assert.strictEqual(hist(c)[0].trifecta_hit, false);
+  });
+
   console.log(`\n合計: ${pass} PASS / ${fail} FAIL`);
   process.exit(fail === 0 ? 0 : 1);
 })();

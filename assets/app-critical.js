@@ -3251,6 +3251,8 @@ var _formSyncedTo = null, _formSynced = null;
 // 起動時に呼ばれる: history 内の「entry.date=今日 だが内容は別日」の
 // 不整合エントリを除去（昨日の _backfillTodayPredictions が「今日」として
 // 保存してしまった garbage を一掃）。resultData ロード後のみ実行。
+// 2026-12-29: 今日の番組表で、まだ締切前のレースか。番組表が今日のものでない・締切が分からない時は false
+/* MOVED: function _beforeCloseToday */
 /* MOVED: function _cleanStaleHistoryToday */
 
 // TOP を表示中なら成績サマリー (判定済 / 的中 / 的中率) だけを描き直す (2026-11-14)。
@@ -4728,8 +4730,15 @@ function _migrateDropStaleTodayHistory(){
   try { localStorage.setItem(key, '1'); } catch(e){}
 }
 
+function _beforeCloseToday(sid, rn, today){
+  var p = programData && programData[sid] && programData[sid][rn];
+  if(!p || String(p.race_date||'').replace(/-/g,'') !== today) return false;
+  var ms = typeof _closedAtMs === 'function' ? _closedAtMs(p.race_closed_at) : null;
+  return ms != null && Date.now() < ms;
+}
+
 function _cleanStaleHistoryToday(){
-  if(!resultData || Object.keys(resultData).length===0) return;
+  if((!resultData || Object.keys(resultData).length===0) && !programData) return;
   var today = todayStr();
   var hist = safeParse('boatrace_history', []);
   var before = hist.length;
@@ -4737,7 +4746,10 @@ function _cleanStaleHistoryToday(){
     if(!h) return false;                         // 2026-12-08: 壊れた行（null）は捨てる（残すと下で例外 → TOP が描けない）
     if(h.date !== today) return true;            // 今日扱い以外はそのまま
     if(!h.actual || h.actual.length === 0) return true; // 予想のみで結果未出は touch しない
-    var res = resultData[h.stadium] && resultData[h.stadium][h.race];
+    var res = resultData && resultData[h.stadium] && resultData[h.stadium][h.race];
+    // 2026-12-29: 締切前で、今日の結果もまだ無いのに結果が付いている = 前の日の結果で判定した行。捨てれば、締切までに今の
+    //   予想で作り直される（残すと「確定済み」なので予想も更新されず、今日の成績に前の日の結果で数えられたままになる）
+    if(!(res && res.isFinished) && _beforeCloseToday(parseInt(h.stadium), parseInt(h.race), today)) return false;
     // rt-fix2-hotfix (2026-06-11): 旧版は「resultData にこのレースが居ない」だけで
     //   actual あり確定済み履歴を削除していた。Worker live 縮退や上流 openapi の
     //   揺らぎで一瞬 resultData から消えた瞬間に確定履歴を破壊するため、
@@ -4752,6 +4764,11 @@ function _cleanStaleHistoryToday(){
     safeSet('boatrace_history', hist);
     console.warn('[history] cleaned '+(before-hist.length)+' stale "today" entries');
   }
+}
+
+function _closedAtMs(s){
+  var m = s && /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})(?::(\d{2}))?/.exec(s);
+  return m ? Date.UTC(+m[1],+m[2]-1,+m[3],+m[4]-9,+m[5],+(m[6]||0)) : null;
 }
 
 function getAccuracy(){

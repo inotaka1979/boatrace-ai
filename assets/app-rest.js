@@ -11832,11 +11832,6 @@ function _refreshTopSummary(){
   }catch(e){}
 }
 
-function _closedAtMs(s){
-  var m = s && /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})(?::(\d{2}))?/.exec(s);
-  return m ? Date.UTC(+m[1],+m[2]-1,+m[3],+m[4]-9,+m[5],+(m[6]||0)) : null;
-}
-
 async function _autoSavePreClosePredictions(){
   if(_autoSaveBusy || !programData) return 0;
   _autoSaveBusy = true;
