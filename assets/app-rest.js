@@ -6194,7 +6194,7 @@
     var _lift = _baseline > 0 ? topProb / _baseline : 1;
     bets.confLift = Math.round(_lift * 100) / 100;
     bets.confStars = _lift >= 1.35 ? 5 : _lift >= 1.2 ? 4 : _lift >= 1.08 ? 3 : _lift >= 0.95 ? 2 : 1;
-    bets.ana = function() {
+    bets.ana = (function() {
       var anaTopN = Math.min(6, _parseBetCount(settings.betCountAna, 3));
       if (anaTopN === 0) return [];
       var excludeCombos = (bets.trifecta || []).map(function(t) {
@@ -6204,7 +6204,7 @@
       return pickAnaBets(marks, anaOdds, { topN: anaTopN, excludeCombos }).picks.map(function(p) {
         return p.combo;
       });
-    }();
+    })();
     return bets;
   }
   var ODDS_STALE_EV_MIN = 10;
