@@ -759,18 +759,58 @@ function labStrategyLabel(id) {
   return s ? s.label : String(id);
 }
 
-/** レース詳細の買い目の下に出す欄。選びが無ければ ''。 */
+function _labEsc(x) {
+  return typeof escText === 'function' ? escText(x) : String(x).replace(/[&<>"']/g, '');
+}
+
+/**
+ * 終わったレースの詳細に出す欄（2026-12-29）。記録した組だけを出す。
+ *   前は表示のたびに今の設定とオッズで組を作り直していたので、成績が数えた組と違う組が出ていた（記録の印には 2 着・3 着の
+ *   強さが無く、オッズも締切の後のものになる）。
+ * @param {{b2?: Object, b1?: Object, wait?: boolean, na?: number}|null|undefined} rec - _findLockedPred の lab
+ */
+function _renderLabRecord(rec) {
+  if (!rec) return '';
+  var bets = rec.b2 || (rec.wait || rec.na ? null : rec.b1);
+  var h =
+    '<div style="margin-top:12px;padding:8px;background:rgba(25,118,210,0.06);border-left:3px solid var(--accent);border-radius:6px">' +
+    '<div class="bet-label" style="color:var(--accent)">🧪 裏ページで選んだ買い方 <span style="font-size:11px;color:var(--text-dim);font-weight:400">締切の時点の記録</span></div>';
+  var note = '';
+  if (rec.wait) note = '締切前のオッズを読み込むと、成績で数える組が出ます（1〜2 分）。';
+  else if (rec.na) note = '締切前のオッズが取れなかったので、成績では数えません。';
+  else if (!bets) return '';
+  var total = 0;
+  Object.keys(bets || {}).forEach(function (id) {
+    var b = bets[id];
+    if (!b || !Array.isArray(b.t)) return;
+    h += '<div style="font-size:12px;font-weight:700;margin-top:6px">' + _labEsc(labStrategyLabel(id)) + '</div>';
+    if (!b.t.length) h += '<div style="font-size:11px;color:var(--text-dim)">このレースは該当なし</div>';
+    else {
+      h += '<div class="bet-combos">';
+      b.t.forEach(function (/** @type {any} */ t) {
+        total += +t[1] || 0;
+        h +=
+          '<span class="bet-chip">' +
+          _labEsc(b.k === 'win' ? t[0] + '号艇' : t[0]) +
+          '<span style="font-size:11px;color:var(--accent);font-weight:700;margin-left:4px">¥' +
+          (+t[1] || 0).toLocaleString() +
+          '</span></span>';
+      });
+      h += '</div>';
+    }
+  });
+  if (bets) note = '合計 ¥' + total.toLocaleString() + (rec.b2 ? '。成績タブはこの組で数えます。' : '。');
+  return h + '<div style="font-size:11px;color:var(--text-dim);margin-top:6px">' + note + '</div></div>';
+}
+
+/** レース詳細の買い目の下に出す欄。選びが無ければ ''。終わったレースは記録した組を出す（_renderLabRecord）。 */
 function _renderLabPicks(pred, raceOdds) {
+  if (pred && pred.locked) return _renderLabRecord(pred.lab);
   var plan = _labPlanFor(pred, raceOdds);
   if (!plan) return '';
   var sel = plan.sel;
   if (!plan.rows.length) return '';
-  var esc =
-    typeof escText === 'function'
-      ? escText
-      : function (x) {
-          return String(x).replace(/[&<>"']/g, '');
-        };
+  var esc = _labEsc;
   var h =
     '<div style="margin-top:12px;padding:8px;background:rgba(25,118,210,0.06);border-left:3px solid var(--accent);border-radius:6px">' +
     '<div class="bet-label" style="color:var(--accent)">🧪 裏ページで選んだ買い方 <span style="font-size:11px;color:var(--text-dim);font-weight:400">' +
